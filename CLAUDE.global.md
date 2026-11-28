@@ -3,13 +3,13 @@
 本文件是各机器全局 `CLAUDE.md`（`$CLAUDE_CONFIG_DIR/CLAUDE.md`，默认 `~/.claude/CLAUDE.md`）里 `common-global` 标记块的正本。全局文件对本机**所有目录、所有会话**生效，包括没有接入正本的目录（例如直接在工作盘根目录开的会话），所以这里只放一份**自包含的摘录**：语言（第 1 条）、子代理派发政策（`AGENTS.md` 第 26 条与 `CLAUDE.md`「Workflow 与 Agent 模型」）、跨会话沟通（第 28 条）、uv（第 3 条）、detached tmux（第 7 条）、Monitor（`CLAUDE.md`「Monitor 工具」）、git 提交纪律（第 11 条）、开工与提交后的同步检查（第 29 条与 `CLAUDE.md`「hook 配置」）、对外发送确认（第 30 条）、文件传输与 CPU 任务（第 31 条）、产出归档（第 32 条）、等待点并行（第 33 条）。不 `@` 导入正本——双份注入每会话多占约 30k token（见 README「维护规则」）。
 
 - **优先级**：接入正本的仓库里以仓库内 `AGENTS.md` / `CLAUDE.md` 标记块为准（更完整），本块只是兜底，两者冲突按仓库内规则执行。
-- **维护**：改第 1、3、7、11、26、28、29、30、31、32、33、34 条或 `CLAUDE.md` Agent／Monitor／hook 节时，**同一正本 commit 里同步改本文件**，不得只改一处；回流机制见 `AGENTS.md` 第 25 条「全局配置也是回流目标」（目标名 `global-claude`；全局文件不能用子模块，每次开工在本机正本 clone 里 fetch 快进后 `check`／`apply --repo global-claude`）。
+- **维护**：改第 1、3、7、11、26、28、29、30、31、32、33、34、35 条或 `CLAUDE.md` Agent／Monitor／hook 节时，**同一正本 commit 里同步改本文件**，不得只改一处；回流机制见 `AGENTS.md` 第 25 条「全局配置也是回流目标」（目标名 `global-claude`；全局文件不能用子模块，每次开工在本机正本 clone 里 fetch 快进后 `check`／`apply --repo global-claude`）。
 - **机器专属**内容（路径、集群有无、凭据、配置目录、正本 clone 位置）写在全局文件的标记外，骨架见 [`templates/CLAUDE.global.md`](templates/CLAUDE.global.md)，MacBook 用 [`templates/CLAUDE.global.macbook.md`](templates/CLAUDE.global.macbook.md)。
 
 <!-- AGENTMETARULES:BEGIN common-global -->
 ## 通用规则（AgentMetaRules 正本摘录，勿手改）
 
-本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
+本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34、35 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
 
 ### 语言：始终使用简体中文
 
@@ -145,4 +145,11 @@
 - **做法**：要据此下结论，尽可能派一个只读子代理独立读原文（重抓同一 URL 或读已存的本地原文），逐条核对拟用陈述并引原文出处；委派只给 URL、待核陈述与只读范围，不把主代理的判断当结论交下去。交回 `FETCH_VERIFY=PASS|FAIL urls=<n> claims=<n> mismatches=<n>`，FAIL 或读不到的陈述不进最终结论。
 - **模型**：一般 Claude `haiku`／非 AWS Codex Luna；原文长、需判断或对抗验证时可用 `sonnet`／Sol；AWS Codex 一律 `gpt-6-astra` + `ultra`。多个来源并发派出。
 - **做不到时**：子代理不可用或原文取不回，结论里标「未经子代理复核」及原因，不写成已核实。
+### 不修改不在 git 仓库里的文件（`AGENTS.md` 第 35 条摘录，2026-11-28）
+
+- **适用**：对文件的一切新增、修改、删除、重命名与覆盖。目标路径不在任何 git 仓库的工作树内（`git -C <目录> rev-parse --show-toplevel` 失败）即属「仓库外」。
+- **做法**：动手前先判定；仓库外的一律不改，停下问用户一句：收进哪个仓库再改，还是授权原地改。收进仓库时连同它需要的产物（引用的媒体、生成脚本、数据清单）一起放进去，逐路径提交并推送，此后只改仓库里那一份；授权只覆盖用户点名的目录与当次任务。
+- **不算违反**：scratchpad／`/tmp` 的用后即弃文件；宿主与工具自己管理的文件（计划文件、auto-memory、会话记录）；`<STORE_ROOT>` 下按规则不进 git 的派生数据、权重、缓存、日志与被 gitignore 的编译产物；全局配置从正本回流；边界内的文件传输与下载。读取、预览、运行仓库外的内容不受限。
+- **手工备份不是替代**：不得以「已备份」为由在仓库外改；体量大到不宜进 git 时把体量和可选做法报给用户选，不自行留在仓库外。
+- **汇报**：涉及仓库外路径时写 `GIT_TRACKED=PASS|STOP path=<路径> repo=<仓库根或 none>`，STOP 时附所问的那一句。
 <!-- AGENTMETARULES:END common-global -->
