@@ -30,6 +30,7 @@
   | 规划、写代码、改文件、解冲突 | `opus` | 写入型一律 `isolation: "worktree"`；Plan 代理也用 `opus` |
   | 运行型（启动长任务、提交 job） | `opus` | 不加 worktree，在有环境与产物的主检出启动；只启动、验证起跑、交回句柄；不得改代码、配置、脚本、依赖或参数，不得自行派修复代理 |
   | 审查、对抗验证、文档与代码评审 | `sonnet` | 只读；钉死 BASE／TIP sha；同一 finding 只派一个审查者，不并行复制、不靠多数票 |
+  | 操作电脑（computer-use、浏览器、模拟器） | `opus` 或更高 | 凡看屏、点击、输入的代理（`mcp__computer-use__*`、`app_*`、`mcp__Claude_Browser__*`、`mcp__claude-in-chrome__*`、iOS 模拟器）一律 `opus`，即使只读页面也不用 `haiku`／`sonnet`；「更高」受白名单限制，当前即 `opus`；不可用停止派发并报告，不降档（第 26 条 2026-11-28 子项） |
   | 画图（内联 SVG、SVG／PNG） | `fable` | 第 2 条 2026-10-12 用户指定的唯一 Fable 例外；交付前主会话必须渲染成位图目视复查重叠／对齐／溢出／图例 |
 
   - Claude Code 除画图外**不派 `fable`／Astra 或白名单外模型**；子代理及递归子代理档位不得高于本次用户主请求。大角色不降档给 Haiku，探索不升档。
