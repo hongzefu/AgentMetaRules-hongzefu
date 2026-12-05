@@ -8,3 +8,9 @@
 | Codex Sol | 交互界面，tmux 会话 `cc-codex-review-12051712`，只读沙箱；提示词见 `sol-prompt.md` | `gpt-6.2-sol`／`high`（读自会话记录 `01a24841-f123-7bb2-bc80-aa6a1c2be39a`）；自行派出 2 个 `gpt-6-luna`／`high` 子代理；耗时 4 分 28 秒 | `SOL_PLAN_REVIEW=FAIL findings=22 blocking=11`，原文见 `sol-review.md` |
 
 主会话核实：Sol 第 3、12 条（每轮单独记录模型强度、续接不继承命令行覆盖）已回会话记录与 `codex exec resume --help` 核实属实；第 1 条的 9 个同目录同秒会话即当日冒烟所留。逐条处置见计划第二版第二部分第五节。
+
+## 第二轮（对 8fd33ff，用户开工令之后）
+
+2026-12-05 美东 17:31–17:36。`sonnet`：`PLAN_CONSISTENCY_REVIEW=FAIL base=8fd33ff findings=10 blocking=3`（`sonnet-review-round2.md`）。Sol（`gpt-6.2-sol`／`high`，只读，交互界面，调用编号写在提示词首行，`sol-prompt-round2.md`）：`SOL_PLAN_REVIEW=FAIL base=8fd33ff findings=19 blocking=10`（`sol-review-round2.md`）。
+
+主会话核实：第 38 条已被占用（`bcfb4db`）、AWS 机器键名为 `ip-10-242-11-177`、`sync_rules.py` 必须带子命令三条已逐一核实属实。29 条都是落实上的漏改，无需用户重新取舍，已在计划第三版改完，处置见计划第二部分第五节「第二轮的处置」。

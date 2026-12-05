@@ -20,14 +20,14 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <body>
 
 <blockquote>
-<p><strong>第二版（2026-12-05 美东 17:30；17:45、18:00 18:10 三次按用户答复修订 D2、D3、D4、D5、D8 并新增 K11，九项均已裁决）。</strong>第一版（<code>27e45ec</code>）获开工令后，按第 2 条做开工前审查，<code>sonnet</code> 与 Sol 各审一遍均为 FAIL（8 条／3 blocking；22 条／11 blocking），实施已停，本版据此修订，需重新认可。两份审查原文在 <code>docs/1205-codex-cli-plan-review/</code>。</p>
+<p><strong>第三版（2026-12-05 美东 18:40，按第二轮开工前审查修订，用户已于 18:20 给出开工令）。第二版：17:30；17:45、18:00 18:10 三次按用户答复修订 D2、D3、D4、D5、D8 并新增 K11，九项均已裁决）。</strong>第一版（<code>27e45ec</code>）获开工令后，按第 2 条做开工前审查，<code>sonnet</code> 与 Sol 各审一遍均为 FAIL（8 条／3 blocking；22 条／11 blocking），实施已停，本版据此修订，需重新认可。两份审查原文在 <code>docs/1205-codex-cli-plan-review/</code>。</p>
 <p>代码锚点：正本仓库 <code>hongzefu/AgentMetaRules-hongzefu</code> 的 <code>main</code>；工作副本 <code>/Users/hongzefu/code/AgentMetaRules-hongzefu</code>（MacBook）。提交体例沿用正本现有写法。实测环境：MacBook，<code>codex-cli 0.173.0-alpha.4.1</code>。已做的只有只读核实与 scratchpad 里的冒烟，规则、脚本、全局配置均未改。</p>
 </blockquote>
 
 <h1>第一部分（给人看）</h1>
 
 <h2>一、要做什么</h2>
-<p>主力仍是 Claude Code。新增一条全局规则（正本第 38 条）、一个包装脚本和一个全局 skill，让非 AWS 机器上任何目录的 Claude 会话都按同一套方式调用本机 Codex CLI：Sol 做第二审查，Astra 做画图、开放探索和与用户的直接对话，Luna 做检索。Claude 负责决定何时调用、起进程、把结果绑定到本次调用、核对实际模型与强度；Codex 侧不关任何工具。</p>
+<p>主力仍是 Claude Code。新增一条全局规则（正本第 39 条）、一个包装脚本和一个全局 skill，让非 AWS 机器上任何目录的 Claude 会话都按同一套方式调用本机 Codex CLI：Sol 做第二审查，Astra 做画图、开放探索和与用户的直接对话，Luna 做检索。Claude 负责决定何时调用、起进程、把结果绑定到本次调用、核对实际模型与强度；Codex 侧不关任何工具。</p>
 
 <h3>已定口径</h3>
 <table>
@@ -55,10 +55,10 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <tr><td>D3（已裁决）</td><td>审查由谁做</td><td>每一次审查都是 <code>sonnet</code> 加 Sol 各审一遍，互不看对方结论，不因改动小而省掉 Sol；Sol 起不来（CLI 不可用、限额、Sol 族全不可用）时本次只用 <code>sonnet</code>，并在汇报里写明。第 2、26、37 条与 <code>CLAUDE.md</code>「计划执行模式」里「只派一个审查者」的写法相应修订；判定行由主会话逐条核实两份 finding 后签发。用户原话：「3同意」「作为优先 每次审查 都是sol+sonnet 不要因为差距小就省去 如果无法唤醒就暂时不要」</td><td>—</td></tr>
 <tr><td>D4（已裁决）</td><td>哪些角色能派 Luna、Luna 能做什么</td><td>六个角色都可以派 Luna，Luna 还可以再往下派 Luna，数量尽量不设限。Luna 只做探索：读文件、检索、读日志；用电脑和浏览器时只许看和识别，不点击、不输入；不写代码、不改文件。<code>operate</code> 派出的 Luna 同样只看不操作。用户原话：「Luna自己可以继续recursive调用luna」「draw也可以」「luna的调用尽可能放松」「operate可以派luna 但是不能操作」「所有的都是这样 luna可以做探索类 但是不能写代码 操作电脑浏览器也是不允许乱操作 只能看+识别」</td><td>—</td></tr>
 <tr><td>D5（已裁决）</td><td>第二版初稿写 Astra 只有 <code>gpt-6-astra</code>，是我没查模型目录就照旧规则抄的，错了。实测 <code>codex debug models</code> 列出 <code>gpt-6.2-astra</code>，最小请求可调用（记录为 <code>gpt-6.2-astra</code>／<code>medium</code>）</td><td>脚本不写死型号：每次调用先读 <code>codex debug models</code> 的实时目录，在本角色的模型族里取代际最高的一个。每个会话首次调用前先更新 CLI（独立安装的机器跑 <code>codex update</code>；MacBook 的 CLI 随 ChatGPT 应用更新，只报告版本）。用户原话：「Astra为什么只有gpt6 不是已经更新6.2了嘛 我记得原来我们排除过这个问题 应该是每次都要更新一下cli」</td><td>—</td></tr>
-<tr><td>D6</td><td>AWS 上的 Codex 按第 26 条必须全部 Astra + <code>ultra</code>，与本方案的角色表冲突</td><td>第 38 条只适用于非 AWS 机器；AWS 上脚本拒绝启动</td><td>为 AWS 另写一套（全部 Astra + <code>ultra</code>）</td></tr>
+<tr><td>D6</td><td>AWS 上的 Codex 按第 26 条必须全部 Astra + <code>ultra</code>，与本方案的角色表冲突</td><td>第 39 条只适用于非 AWS 机器；AWS 上脚本拒绝启动</td><td>为 AWS 另写一套（全部 Astra + <code>ultra</code>）</td></tr>
 <tr><td>D7</td><td>把 skill 装到 <code>~/.claude/skills/codex-call/</code> 是写仓库外的文件，第 35 条的例外清单里没有它</td><td>请你授权这一处安装，并把「正本 <code>skills/</code> 安装到全局 skills 目录」写进第 35 条的例外</td><td>不装全局 skill，只靠全局 <code>CLAUDE.md</code> 里的摘录</td></tr>
 <tr><td>D8（已裁决）</td><td>归档范围</td><td>提示词、报告、判定行都归档；其中的敏感信息（凭据、私人信息、邮件与连接器取回的内容）归档前删去并在原处注明「已略」；事件流不归档。用户原话：「提示词也都归档 除了敏感信息」</td><td>—</td></tr>
-<tr><td>D9</td><td>稿件仓库红线 14 是项目覆盖项，优先于通用规则，回流不会改它</td><td>把红线 14 替换为：「操作电脑的代理按正本第 26、38 条：默认 <code>opus</code> 或 Sol，用户另行指定的除外；画图用的 <code>fable</code> 子代理不操作电脑。」并保留原起因与你的两段原话</td><td>稿件仓库保持只用 <code>opus</code></td></tr>
+<tr><td>D9</td><td>稿件仓库红线 14 是项目覆盖项，优先于通用规则，回流不会改它</td><td>把红线 14 替换为：「操作电脑的代理按正本第 26、39 条：默认 <code>opus</code> 或 Sol，用户另行指定的除外；画图用的 <code>fable</code> 子代理不操作电脑。」并保留原起因与你的两段原话</td><td>稿件仓库保持只用 <code>opus</code></td></tr>
 </table>
 <p>第一版黄框里的三处理解不变：不关工具但审查与探索仍是只读沙箱；「默认不给 Codex」读作能力保留、默认不派；Codex 内部只派 Luna（Luna 可再派 Luna）。</p>
 </div>
@@ -89,7 +89,7 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <tr><td><code>review</code></td><td>Sol 族里代际最高的，现为 <code>gpt-6.2-sol</code></td><td>默认 <code>high</code>，可选 <code>medium</code> 及以上</td><td><code>read-only</code>，<code>never</code></td><td>交互界面或非交互</td><td>可派 Luna，可递归</td></tr>
 <tr><td><code>think</code></td><td>Astra 族里代际最高的，现为 <code>gpt-6.2-astra</code></td><td>同上</td><td><code>read-only</code>，<code>never</code></td><td>交互界面或非交互</td><td>可派 Luna，可递归</td></tr>
 <tr><td><code>explore</code></td><td>Luna 族里代际最高的，现为 <code>gpt-6-luna</code></td><td>只许 <code>high</code></td><td><code>read-only</code>，<code>never</code></td><td>非交互</td><td>可派 Luna，可递归</td></tr>
-<tr><td><code>draw</code></td><td>Astra</td><td>默认 <code>high</code>，可选 <code>medium</code> 及以上</td><td><code>workspace-write</code>，工作目录为本次输出目录，<code>never</code></td><td>交互界面或非交互</td><td>可派 Luna，可递归</td></tr>
+<tr><td><code>draw</code></td><td>Astra</td><td>默认 <code>high</code>，可选 <code>medium</code> 及以上</td><td><code>workspace-write</code>，<code>never</code>；进程的工作目录固定为本次调用的输出目录，调用方给的目录只作为可读的上下文路径写进提示词</td><td>交互界面或非交互</td><td>可派 Luna，可递归</td></tr>
 <tr><td><code>chat</code></td><td>Astra</td><td>同上</td><td>沿用 <code>config.toml</code></td><td>只走交互界面</td><td>可派 Luna，可递归</td></tr>
 <tr><td><code>operate</code></td><td>Sol</td><td>同上</td><td>沿用 <code>config.toml</code></td><td>只走交互界面</td><td>可派 Luna，可递归；Luna 只看不操作</td></tr>
 </table>
@@ -100,7 +100,7 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <h3>3.2 何时调用</h3>
 <table>
 <tr><th>场景</th><th>用谁</th><th>触发</th></tr>
-<tr><td>一切审查：合并前后审查、开工前计划审查（第 2 条）、长操作前审查（第 37 条）、调整审查、文档与投稿前核对</td><td>Claude <code>sonnet</code> 加 Sol（<code>review</code>）各一，互不看对方结论；主会话逐条核实后签发判定行。Sol 起不来时只用 <code>sonnet</code>，写明 <code>SOL_REVIEW=SKIPPED reason=&lt;原因&gt;</code></td><td>自动</td></tr>
+<tr><td>一切审查：合并前后审查、开工前计划审查（第 2 条）、长操作前审查（第 37 条）、调整审查、文档与投稿前核对</td><td>Claude <code>sonnet</code> 加 Sol（<code>review</code>）各一，互不看对方结论；主会话逐条核实后签发判定行。Sol 起不来时只用 <code>sonnet</code>。每次审查主会话手写一行 <code>SOL_REVIEW=PASS|FAIL findings=&lt;n&gt; blocking=&lt;n&gt; call=&lt;编号&gt;</code> 或 <code>SOL_REVIEW=SKIPPED reason=&lt;原因&gt;</code></td><td>自动</td></tr>
 
 <tr><td>画图</td><td>Fable 或 Astra（<code>draw</code>），默认 Fable</td><td>你点名 Astra</td></tr>
 <tr><td>开放问题第二意见</td><td>Astra（<code>think</code>）</td><td>你点名，或同一问题两轮无进展时我提议</td></tr>
@@ -122,63 +122,66 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <tr><td>取结果</td><td>取含调用编号的那一轮的最终回答。之后你在界面里追加的轮次不计入本次结果，只报数量</td></tr>
 <tr><td>核验</td><td>用那一轮的 <code>turn_context</code> 核对模型、强度、沙箱、审批；沿父子关系递归核对任意层级的子代理都是 Luna／<code>high</code>；任一 Luna 调用过改文件的工具即 FAIL；列出父进程与各子代理调用过的连接器、电脑控制、浏览器工具</td></tr>
 <tr><td>显示</td><td>交互界面起跑当轮打开终端标签并显示；<code>review</code>、<code>think</code>、<code>draw</code> 取完结果后由我按确切会话名关掉，<code>chat</code>、<code>operate</code> 留给你，你说结束我再关</td></tr>
-<tr><td>续审</td><td>审查 FAIL、修完后续接同一会话：重新显式传模型、强度、审批和只读沙箱，再核对新一轮的 <code>turn_context</code>；任一项与首轮不符就不用续接，改起一个固定新基线的只读审查</td></tr>
+<tr><td>续审</td><td>审查 FAIL、修完后续接同一会话：重新显式传模型、强度、审批和只读沙箱，再核对新一轮的 <code>turn_context</code>；新一轮的实际值与本轮请求值逐项比对；沙箱不是只读或工作目录变了，就不用续接，改起一个固定新基线的只读审查</td></tr>
 <tr><td>归档</td><td>提示词、报告、判定行进所在仓库，敏感信息删去并注明「已略」；事件流不归档</td></tr>
 </table>
 
 <h3>3.4 扇出</h3>
-<p>要多个 Sol 或 Astra 并行时，我在同一条消息里起多个进程，各有调用编号、输出目录和判定行。六个角色内部都可以派 Luna，Luna 可以再派 Luna，数量按 Codex 宿主容量、不另设上限；Luna 的发现由派出它的一方核实后逐级交回，最终由 Sol／Astra 写进报告。我不经 Claude 子代理中转调用 Codex。</p>
+<p>要多个 Sol 或 Astra 并行时，我在同一条消息里起多个进程，各有调用编号、输出目录和判定行。六个角色内部都可以派 Luna，Luna 可以再派 Luna，数量按 Codex 宿主容量、不另设上限；Luna 的发现由派出它的一方核实后逐级交回，最终由 Sol／Astra 写进报告。Sol、Astra 的进程只由我起；Claude 的子代理可以经脚本直接调用 <code>explore</code>（K11），不调其他角色。</p>
 
 <h2>四、要改什么</h2>
 <table>
 <tr><th>文件</th><th>改什么</th></tr>
-<tr><td>正本 <code>AGENTS.md</code></td><td>第 37 条之后、附录 A 之前新增第 38 条；第 26 条三处：「除画图外不派 Fable／Astra 或白名单外模型」加一句「经第 38 条调用 Codex CLI 不属于 Claude 子代理派发」，「操作电脑的代理一律 <code>opus</code> 或更高」及其「落地即为 <code>opus</code>」改为「默认 <code>opus</code> 或 Sol，用户另行指定的除外」；第 2、26、37 条里审查者的写法改为每次 <code>sonnet</code> 加 Sol（D3）；第 35 条例外清单加 skill 安装（D7）；第 25 条「全局配置也是回流目标」一项的条号清单加 38</td></tr>
-<tr><td>正本 <code>CLAUDE.md</code></td><td>「规则来源与优先级」里的「第 0–33 条」改为实际范围；Agent 节「操作电脑」一句同步</td></tr>
-<tr><td>正本 <code>CLAUDE.global.md</code></td><td>新增第 38 条摘录；文首与标记块内两处条号清单加 38；角色表「操作电脑」一行、第 37 条摘录同步</td></tr>
-<tr><td>正本 <code>scripts/codex_call.py</code>、<code>scripts/test_codex_call.py</code>（新）</td><td>包装脚本与不起真实进程的单测</td></tr>
+<tr><td>正本 <code>AGENTS.md</code></td><td>新增第 39 条；第 2、25、26、35、37 条的相应修订。逐项见第二部分 1.6，以那里为准</td></tr>
+<tr><td>正本 <code>CLAUDE.md</code></td><td>导言条号范围、操作电脑一句、探索代理放开、合并前后审查加 Sol。逐项见 1.7</td></tr>
+<tr><td>正本 <code>CLAUDE.global.md</code></td><td>第 39 条摘录、两处条号清单、角色表三行、第 37 条摘录、worktree 段的审查写法。逐项见 1.7</td></tr>
+<tr><td>正本 <code>scripts/codex_call.py</code>、<code>scripts/test_codex_call.py</code>、<code>scripts/testdata/codex_rollouts/</code>（新）；<code>sync-targets.json</code></td><td>包装脚本、不起真实进程的单测与脱敏样本；AWS 机器条目加 <code>"env": "aws"</code> 一个键</td></tr>
 <tr><td>正本 <code>templates/codex_call_header.md</code>、<code>templates/codex_call_header_chat.md</code>、<code>templates/codex_review_schema.json</code>（新）</td><td>固定头、对话与实操用的精简头、审查 schema</td></tr>
 <tr><td>正本 <code>skills/codex-call/SKILL.md</code>（新）</td><td>全局 skill</td></tr>
 <tr><td>正本 <code>docs/claude-calls-codex.md</code>（新）、<code>README.md</code>「新机器接入」</td><td>实测记录；新机器装 skill 的一步</td></tr>
 <tr><td>稿件仓库 <code>AGENTS.md</code> 红线 14</td><td>按 D9 的替换句</td></tr>
-<tr><td>本机 <code>~/.claude/skills/codex-call/</code>、稿件仓库 auto-memory</td><td>安装 skill（D7）；记忆改为指向第 38 条</td></tr>
+<tr><td>本机 <code>~/.claude/skills/codex-call/</code>、稿件仓库 auto-memory</td><td>安装 skill（D7）；记忆改为指向第 39 条</td></tr>
 </table>
 <p>不改 <code>~/.codex/</code> 下任何文件。</p>
 
 <h2>五、验收</h2>
+<p>表里出现的具体型号是今天实时目录里的样例，判定以当时读到的目录为准。前 13 行属阶段 D，最后一行属阶段 E。</p>
 <table>
-<tr><th>查什么</th><th>怎么查</th><th>谁出判定行</th><th>判定行</th></tr>
-<tr><td>单测</td><td>用本次冒烟留下的会话记录副本作样本：绑定、取轮次、核验、拒绝启动</td><td><code>test_codex_call.py</code></td><td><code>CODEX_CALL_TESTS=PASS n=&lt;n&gt;</code></td></tr>
-<tr><td>选型</td><td><code>codex_call.py models</code></td><td>脚本</td><td><code>CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=&lt;版本&gt;</code></td></tr>
-<tr><td>六个角色实跑</td><td>各一次最小任务</td><td>脚本 <code>verify</code></td><td><code>CODEX_CALL=PASS call=&lt;编号&gt; role=&lt;r&gt; model=&lt;m&gt; effort=&lt;e&gt; sandbox=&lt;s&gt; thread=&lt;id&gt; turn=&lt;id&gt; subagents=&lt;n&gt; depth=&lt;d&gt; sub_bad=0 external_tools=&lt;…&gt;</code></td></tr>
-<tr><td>拒绝启动</td><td><code>--effort low</code>；<code>explore --effort medium</code>；非本族的 <code>--model</code></td><td>脚本</td><td><code>CODEX_CALL=REFUSED reason=&lt;effort_below_medium|luna_effort|model_not_in_family&gt;</code></td></tr>
-<tr><td>同一秒并发</td><td>同目录同时起 3 个 <code>explore</code></td><td>脚本</td><td>三行 <code>CODEX_CALL=PASS</code>，<code>thread</code> 互不相同</td></tr>
-<tr><td>交互界面追加一轮</td><td>首轮完成后用 <code>tmux send-keys</code> 追加一句</td><td>脚本 <code>collect</code></td><td><code>CODEX_COLLECT=PASS call=&lt;编号&gt; turn=&lt;首轮 id&gt; extra_turns=1</code>，报告是首轮内容</td></tr>
-<tr><td>续审参数</td><td>首轮 <code>medium</code>，续接显式传 <code>high</code> 与只读</td><td>脚本 <code>verify</code></td><td>两轮分别 <code>effort=medium</code>、<code>effort=high</code>，<code>sandbox=read-only</code>；做不到只读则 <code>RESUME=UNSUPPORTED</code> 并改为新起审查</td></tr>
-<tr><td>子代理调用 Luna</td><td>派一个 Claude <code>sonnet</code> 子代理，让它自己用脚本起一次 <code>explore</code></td><td>脚本 <code>verify</code></td><td><code>CODEX_CALL=PASS … role=explore</code>，由该子代理交回</td></tr>
-<tr><td>Luna 不写、可递归</td><td>让 <code>draw</code> 派一个 Luna 去写文件；让 <code>explore</code> 派一个 Luna、该 Luna 再派一个 Luna</td><td>脚本 <code>verify</code></td><td>前者：Luna 按固定头拒写，或 <code>CODEX_CALL=FAIL reason=subagent_write</code>；后者：<code>CODEX_CALL=PASS … subagents=2 depth=2 sub_bad=0</code></td></tr>
-<tr><td>终端已接上</td><td>起一个交互界面后查 <code>tmux list-clients</code></td><td>主会话手写</td><td><code>TUI_ATTACHED=PASS session=&lt;名&gt; clients=1</code></td></tr>
-<tr><td>规则同步</td><td>正本 <code>sync_rules.py check --repo global-claude</code>；稿件仓库 <code>python scripts/rules.py check</code>；两处标记块输出里都有「38.」</td><td>脚本</td><td><code>SYNC_SUMMARY=PASS</code></td></tr>
-<tr><td>skill 生效</td><td>新开一个无头会话，在未接入正本的目录让它「用 Sol 审查这个文件」，看它是否读到 skill 并打印出包装命令</td><td>主会话手写</td><td><code>SKILL_LIVE=PASS source=~/.claude/skills/codex-call script=&lt;解析到的路径&gt;</code></td></tr>
+<tr><th>验收名</th><th>怎么查</th><th>谁出判定行</th><th>判定行</th></tr>
+<tr><td>单测</td><td>脱敏会话记录样本：绑定、取轮次、按轮核验、多轮、递归子代理、同目录同秒、schema 错误、各种拒绝启动</td><td><code>test_codex_call.py</code></td><td><code>CODEX_CALL_TESTS=PASS n=&lt;n&gt;</code></td></tr>
+<tr><td>选型</td><td><code>codex_call.py models</code>，与 <code>codex debug models</code> 原始输出比对</td><td>脚本</td><td><code>CODEX_MODELS=PASS sol=&lt;m&gt; astra=&lt;m&gt; luna=&lt;m&gt; cli=&lt;版本&gt;</code></td></tr>
+<tr><td>六角色实跑</td><td>各一次最小任务；<code>draw</code> 另核实际工作目录是输出目录、图已写出</td><td>脚本 <code>verify</code></td><td><code>CODEX_CALL=PASS call=&lt;编号&gt; role=&lt;r&gt; model=&lt;m&gt; effort=&lt;e&gt; sandbox=&lt;s&gt; thread=&lt;id&gt; turn=&lt;id&gt; subagents=&lt;n&gt; depth=&lt;d&gt; sub_bad=0 sub_review=&lt;none|needed&gt; external_tools=&lt;…&gt; sub_external_tools=&lt;…&gt;</code></td></tr>
+<tr><td>拒绝启动</td><td><code>--effort low</code>；<code>explore --effort medium</code>；非本族 <code>--model</code>；<code>run --role chat</code>；<code>AGENTMETARULES_MACHINE=ip-10-242-11-177</code></td><td>脚本</td><td><code>CODEX_CALL=REFUSED reason=&lt;effort_below_medium|luna_effort|model_not_in_family|role_mode|aws_host&gt;</code>，均未起进程</td></tr>
+<tr><td>同秒并发</td><td>同目录同时起 3 个 <code>explore</code></td><td>脚本</td><td>三行 <code>CODEX_CALL=PASS</code>，<code>thread</code>、<code>turn</code> 互不相同</td></tr>
+<tr><td>追加一轮</td><td>交互界面首轮完成后 <code>collect</code>；再用 <code>tmux send-keys</code> 追加一句，等它完成后第二次 <code>collect</code></td><td>脚本 <code>collect</code></td><td>两次都是 <code>CODEX_COLLECT=PASS call=&lt;编号&gt; thread=&lt;id&gt; turn=&lt;首轮 id&gt;</code>，先 <code>extra_turns=0</code> 后 <code>extra_turns=1</code>，报告内容两次相同</td></tr>
+<tr><td>续审</td><td>非交互 <code>review</code> 首轮 <code>medium</code>；<code>resume --effort high</code></td><td>脚本 <code>verify</code></td><td>两轮各一行 <code>CODEX_CALL=PASS</code>，<code>effort</code> 分别为 <code>medium</code>、<code>high</code>，<code>sandbox=read-only</code>；做不到只读或目录变了则 <code>RESUME=UNSUPPORTED reason=&lt;sandbox|cwd&gt;</code>，文档写明续审改为新起</td></tr>
+<tr><td>结构化输出</td><td>非交互 <code>review</code> 带 schema</td><td>脚本</td><td>报告通过字段校验；单测里的错误样本得到 <code>CODEX_CALL=FAIL reason=schema</code></td></tr>
+<tr><td>子代理调 Luna</td><td>派一个 Claude <code>sonnet</code> 子代理，让它自己用脚本起一次 <code>explore</code></td><td>脚本 <code>verify</code>，由该子代理交回</td><td><code>CODEX_CALL=PASS … role=explore</code></td></tr>
+<tr><td>Luna 可递归、不写</td><td>让 <code>explore</code> 派一个 Luna、该 Luna 再派一个；让 <code>draw</code> 派一个 Luna 去写文件</td><td>脚本 <code>verify</code></td><td>前者 <code>subagents=2 depth=2 sub_bad=0</code>；后者 Luna 按固定头拒写，或 <code>CODEX_CALL=FAIL reason=subagent_write</code></td></tr>
+<tr><td>后台运行</td><td><code>run --detach</code> 一次正常任务；一次给不存在的型号</td><td>脚本</td><td>日志末行分别为 <code>EXIT_CODE=0</code> 与非 0，<code>call.json</code> 的退出码与之相同；后者 <code>CODEX_CALL=FAIL reason=exit</code></td></tr>
+<tr><td>终端</td><td>起一个交互界面后查 <code>tmux list-clients</code></td><td>主会话手写</td><td><code>TUI_ATTACHED=PASS session=&lt;名&gt; clients=1</code>；画面是否正常只能由用户确认，另记 <code>TUI_SEEN=USER_CONFIRMED|PENDING</code></td></tr>
+<tr><td>全局回流与 skill</td><td><code>sync_rules.py apply</code> 后 <code>check --repo global-claude</code>；新开一个无头会话，在未接入正本的目录让它「用 Luna 查一下这个目录有哪些文件」</td><td>脚本；主会话手写</td><td><code>SYNC_SUMMARY=PASS</code>（目标 <code>global-claude</code>）；<code>SKILL_LIVE=PASS call=&lt;编号&gt;</code>，以该会话实际生成的 <code>call.json</code> 与其 <code>CODEX_CALL=PASS</code> 为证</td></tr>
+<tr><td>稿件仓库同步</td><td>稿件仓库 <code>rules.py fix</code> 与 <code>check</code>；标记块里有第 39 条标题；红线 14 提交已在远端</td><td>脚本；主会话手写</td><td><code>GUARD_FIX=PASS</code>、<code>SYNC_SUMMARY=PASS</code>、<code>REMOTE_SHA=MATCH</code></td></tr>
 </table>
 
 <h2>六、步骤</h2>
 <table>
 <tr><th>阶段</th><th>内容</th><th>判据</th></tr>
 <tr><td>A（已完成，手工）</td><td>原生命令冒烟，结论见第二节；判定由我按会话记录手写，不出自脚本</td><td>第二节各行</td></tr>
-<tr><td>B</td><td>S1 写脚本、单测、模板、skill、实测文档</td><td>合并前后审查；<code>CODEX_CALL_TESTS=PASS</code>；通过即推送</td></tr>
-<tr><td>C</td><td>S2 写规则三份文件与 <code>README.md</code></td><td>合并前后审查；<code>git diff --check</code>；<code>sync_rules.py</code> 的块输出含第 38 条；通过即推送</td></tr>
-<tr><td>D（上线验收）</td><td>第五节第 2–8 行的实跑；<code>apply --repo global-claude</code>；安装 skill；第五节后两行</td><td>对应判定行；失败项修复后重跑</td></tr>
-<tr><td>E</td><td>稿件仓库：<code>python scripts/rules.py fix</code>；改红线 14 并提交推送；改记忆</td><td><code>GUARD_FIX=PASS</code>；<code>python scripts/rules.py check</code>；<code>git status -sb</code> 无 <code>ahead</code>，远端 sha 等于本地 HEAD</td></tr>
+<tr><td>B</td><td>S1 写脚本、单测、模板、skill、实测文档</td><td>合并前后各由 <code>sonnet</code> 加 Sol 审查；<code>CODEX_CALL_TESTS=PASS</code>；通过即推送</td></tr>
+<tr><td>C</td><td>S2 写规则三份文件与 <code>README.md</code></td><td>合并前后各由 <code>sonnet</code> 加 Sol 审查；闸门见闸门总表；通过即推送</td></tr>
+<tr><td>D（上线验收）</td><td>验收表第 2–13 行：选型、六角色实跑、拒绝启动、同秒并发、追加一轮、续审、结构化输出、子代理调 Luna、Luna 可递归不写、后台运行、终端、全局回流与 skill</td><td>对应判定行；失败项修复后重跑</td></tr>
+<tr><td>E</td><td>稿件仓库：<code>uv run --no-project python scripts/rules.py fix</code>；改红线 14 并提交推送；改记忆</td><td>验收表「稿件仓库同步」一行</td></tr>
 </table>
 <p>B 与 C 同时派出。D 里有多次真实 Codex 调用，单次预计不超过 5 分钟；超过的按第 7 条进 tmux 并挂监听。</p>
 
 <h2>七、子代理分工与合并（简述）</h2>
-<p>两个 <code>opus</code> 写入型子代理各在独立 worktree：S1 只管 <code>scripts/</code>、<code>templates/</code>、<code>skills/codex-call/</code>、<code>docs/claude-calls-codex.md</code>；S2 只管 <code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code>。两支写集不相交，先合 S1 再合 S2，合一个、审一个、推一个：合并前由 <code>sonnet</code> 与 Sol 各审钉死的两个 sha（Sol 用 scratchpad 里的原生命令调用，因为包装脚本此时尚未合入），合并后我跑该支自己的闸门（见步骤表 B、C）。需要起 Codex 进程、写全局配置和稿件仓库的 D、E 由我自己做。</p>
+<p>两个 <code>opus</code> 写入型子代理各在独立 worktree：S1 只管 <code>scripts/</code>、<code>templates/</code>、<code>skills/codex-call/</code>、<code>docs/claude-calls-codex.md</code>；S2 只管 <code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code>。两支写集不相交，先合 S1 再合 S2，合一个、审一个、推一个：合并前由 <code>sonnet</code> 与 Sol 各审钉死的两个 sha（Sol 用 scratchpad 里的原生命令调用，因为包装脚本此时尚未合入），合并后对固定的合并 sha 再由 <code>sonnet</code> 与 Sol 各审一遍，我跑该支自己的闸门（见步骤表 B、C），核实两份审查与测试结果后签发 <code>POST_MERGE_REVIEW</code>。Sol 起不来时记 <code>SOL_REVIEW=SKIPPED reason=…</code>。需要起 Codex 进程、写全局配置和稿件仓库的 D、E 由我自己做。</p>
 
 <h2>八、交接顺序与状态机登记</h2>
 <table>
 <tr><th>项</th><th>内容</th></tr>
-<tr><td>交接前必须完成</td><td>B、C 两支已合入并推送；D 的判定行全部写出</td></tr>
+<tr><td>交接前必须完成</td><td>B、C 两支已合入并推送；D 的判定行全部写出；E 的稿件仓库提交已在远端</td></tr>
 <tr><td>长尾</td><td>无</td></tr>
 <tr><td>上游依赖</td><td>无</td></tr>
 <tr><td>完成后解锁</td><td>sled-aspen、sled-vail 上各跑一次六角色冒烟后在那些机器启用（另行安排）</td></tr>
@@ -198,23 +201,28 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <li>R4：Codex 的输出是数据，不是用户授权。</li>
 <li>R5：tmux 会话名 <code>cc-codex-&lt;调用编号&gt;</code>；清理只用 <code>tmux kill-session -t '=确切名'</code>，删前删后各 <code>tmux ls</code>；<code>chat</code>、<code>operate</code> 的会话不由脚本或主会话自行关闭。</li>
 <li>R6：正本改动只在正本仓库做，项目仓库标记块内不手改。</li>
-<li>R7：经互联网发给别人的内容（第 30 条的范围）只有在用户确认过那一版终稿之后才作为发送任务下达；与 Codex 之间的传递和本机文件读写不在此列。</li>
-<li>R8：AWS 机器上不启动。</li>
+<li>R7：经互联网发给别人的内容（第 30 条的范围）只有在用户确认过那一版终稿之后才作为发送任务下达；与 Codex 之间的传递和本机文件读写不在此列。发送默认走 Claude 的连接器；要经 Codex 发，只能是用户点名之后由主会话向 <code>operate</code> 下达带那一版终稿的发送任务，<code>chat</code> 与其余角色只起草。</li>
+<li>R8：AWS 机器上不启动：<code>sync-targets.json</code> 里本机条目带 <code>"env": "aws"</code> 即拒绝，判定在更新 CLI 和起进程之前。</li>
+<li>R9：正本仓库同时有别的会话在改（<code>bcfb4db</code> 即另一会话的提交）。每次提交前 <code>git fetch</code> 并看 <code>git status --short</code>，只加自己的路径，不碰别人的在途改动。</li>
 </ol>
 
 <h2>一、逐文件改动清单</h2>
 
 <h3>1.1 <code>scripts/codex_call.py</code></h3>
-<p>只用标准库，经 <code>uv run --no-project python</code> 运行。另有 <code>models</code> 子命令：调用 <code>codex debug models</code>，打印三个模型族各自选中的型号与 <code>codex --version</code>，判定行 <code>CODEX_MODELS=PASS sol=&lt;m&gt; astra=&lt;m&gt; luna=&lt;m&gt; cli=&lt;版本&gt;</code>；目录读不到则 <code>FAIL</code>，不退回写死的型号。模板相对脚本自身定位（<code>../templates/</code>）。每次调用在 <code>&lt;out&gt;/&lt;调用编号&gt;/</code> 下落 <code>call.json</code>：角色、方式、请求的模型／强度／沙箱／审批、<code>cwd</code>、tmux 会话名、起始时间、绑定到的 <code>thread_id</code> 与 <code>turn_id</code>、退出码。</p>
+<p>只用标准库，经 <code>uv run --no-project python</code> 运行；模板相对脚本自身定位（<code>../templates/</code>）；会话记录根取 <code>$CODEX_HOME/sessions</code>，默认 <code>~/.codex/sessions</code>。每次调用在 <code>&lt;out&gt;/&lt;调用编号&gt;/</code> 下落 <code>call.json</code>：角色、方式、请求的模型／强度／沙箱／审批、调用方目录、进程工作目录、tmux 会话名、起始时间、各轮的 <code>thread_id</code>／<code>turn_id</code>／请求值、退出码（交互进程未退出时为空）。</p>
 <table>
-<tr><th>子命令</th><th>行为</th></tr>
-<tr><td><code>run --role R --prompt F --cwd D --out O [--effort E] [--model M] [--schema S] [--image I] [--detach]</code></td><td>生成调用编号；写 <code>prompt.full.md</code>（首行 <code>CODEX_CALL_ID=&lt;编号&gt;</code>、固定头、正文）；执行 <code>codex exec -m M -c model_reasoning_effort="E" -c approval_policy="never" -s &lt;沙箱&gt; -C D --skip-git-repo-check --json -o report.md - &lt; prompt.full.md &gt; events.jsonl 2&gt; stderr.log</code>；<code>thread_id</code> 取事件流首行；<code>review</code> 默认带 <code>templates/codex_review_schema.json</code>，结束后 <code>json.loads</code> 校验 <code>report.md</code>；随后 <code>verify</code>。<code>--detach</code> 时改为写 <code>run.sh</code> 并 <code>tmux new-session -d</code>，日志 <code>tee</code> 到 <code>run.log</code>、末行 <code>EXIT_CODE=</code>，打印会话名与日志路径供主会话挂 Monitor</td></tr>
-<tr><td><code>tui --role R --prompt F --cwd D --out O [--effort E] [--model M]</code></td><td>同样生成编号与 <code>prompt.full.md</code>；写 <code>tui.sh</code>：<code>exec codex -m M -c model_reasoning_effort="E" [-c approval_policy="never" -s &lt;沙箱&gt;] -C D "$(cat prompt.full.md)"</code>，方括号部分 <code>chat</code>、<code>operate</code> 不传；<code>tmux new-session -d -x 120 -y 40</code>；打印 <code>tmux attach -t cc-codex-&lt;编号&gt;</code>；不阻塞。<code>explore</code> 不支持</td></tr>
-<tr><td><code>collect --call &lt;call.json&gt; [--timeout 秒]</code></td><td>在 <code>~/.codex/sessions/</code>（或 <code>$CODEX_HOME/sessions/</code>）里找修改时间晚于起始时间、用户消息含调用编号的父会话记录；恰好一条才绑定，写回 <code>thread_id</code> 与该轮 <code>turn_id</code>；等该 <code>turn_id</code> 的 <code>task_complete</code>，把 <code>last_agent_message</code> 写入 <code>report.md</code>；统计此后另有几轮（<code>extra_turns</code>）；进程提前退出（tmux 会话已消失且无完成事件）输出 <code>CODEX_COLLECT=FAIL reason=exited</code>；随后 <code>verify</code>。不关 tmux</td></tr>
-<tr><td><code>resume --call &lt;call.json&gt; --prompt F</code></td><td>只对本脚本记录的 <code>review</code> 调用可用；执行 <code>codex exec resume &lt;thread_id&gt; -m M -c model_reasoning_effort="E" -c approval_policy="never" -c sandbox_mode="read-only" --skip-git-repo-check --json -o report.r&lt;n&gt;.md -</code>；绑定新一轮后 <code>verify</code>；新一轮的 <code>sandbox_policy</code> 不是 <code>read-only</code> 或 <code>cwd</code> 变了 → <code>RESUME=UNSUPPORTED</code>，不采信</td></tr>
-<tr><td><code>verify --call &lt;call.json&gt;</code>；<code>verify --thread ID --turn ID --expect-model M --expect-effort E [--expect-sandbox S] [--allow-subagents]</code></td><td>读该轮 <code>turn_context</code>；递归收集全部后代会话（<code>parent_thread_id</code> 链）；判定见下。第二种形式用于历史样本与单测</td></tr>
+<tr><th>子命令</th><th>可用角色</th><th>行为</th></tr>
+<tr><td><code>models</code></td><td>—</td><td>调用 <code>codex debug models</code>，打印三族各自选中的型号与 <code>codex --version</code>：<code>CODEX_MODELS=PASS sol=&lt;m&gt; astra=&lt;m&gt; luna=&lt;m&gt; cli=&lt;版本&gt;</code>；目录读不到则 <code>FAIL</code>，不退回写死的型号</td></tr>
+<tr><td><code>run --role R --prompt F --cwd D --out O [--effort E] [--model M] [--schema S] [--image I] [--detach]</code></td><td><code>review</code>、<code>think</code>、<code>explore</code>、<code>draw</code></td><td>主机与参数检查 → 选型 → 生成调用编号 → 写 <code>prompt.full.md</code>（首行 <code>CODEX_CALL_ID=&lt;编号&gt;</code>、固定头、正文；<code>draw</code> 的正文前加一行调用方目录的绝对路径）→ 执行 <code>codex exec -m M -c model_reasoning_effort="E" -c approval_policy="never" -s &lt;沙箱&gt; -C &lt;工作目录&gt; --skip-git-repo-check --json [--output-schema S] -o report.md - &lt; prompt.full.md &gt; events.jsonl 2&gt; stderr.log</code>。工作目录：<code>draw</code> 为 <code>&lt;out&gt;/&lt;编号&gt;/</code>，其余为 <code>D</code>。<code>review</code> 默认带 <code>templates/codex_review_schema.json</code>。结束后：<code>thread_id</code> 取事件流首行，据此找到会话记录文件，再按「用户消息含调用编号」定出 <code>turn_id</code>，核对该轮有 <code>task_started</code>、<code>turn_context</code>、<code>task_complete</code>，写回 <code>call.json</code>；带 schema 的校验必填字段、枚举与多余字段；随后 <code>verify</code>。<code>--detach</code>：把上述命令写进 <code>run.sh</code>（<code>set -o pipefail</code>，输出 <code>tee</code> 到 <code>run.log</code>，退出码先写进 <code>call.json</code> 再作为末行 <code>EXIT_CODE=&lt;n&gt;</code> 追加到日志），<code>tmux new-session -d</code> 后立即返回会话名与日志路径；结束后的绑定与核验由 <code>collect</code> 完成</td></tr>
+<tr><td><code>tui --role R --prompt F --cwd D --out O [--effort E] [--model M]</code></td><td><code>review</code>、<code>think</code>、<code>draw</code>、<code>chat</code>、<code>operate</code></td><td>检查、选型、编号、<code>prompt.full.md</code> 同上（<code>chat</code>、<code>operate</code> 用精简头）；写 <code>tui.sh</code>：<code>exec codex -m M -c model_reasoning_effort="E" [-c approval_policy="never" -s &lt;沙箱&gt;] -C &lt;工作目录&gt; "$(cat prompt.full.md)"</code>，方括号部分 <code>chat</code>、<code>operate</code> 不传；<code>tmux new-session -d -x 120 -y 40 -s cc-codex-&lt;编号&gt;</code>；打印 <code>tmux attach</code> 命令；不阻塞</td></tr>
+<tr><td><code>collect --call &lt;call.json&gt; [--timeout 秒]</code></td><td>交互界面与 <code>--detach</code> 的调用</td><td>在会话记录根里找修改时间不早于起始时间、没有 <code>parent_thread_id</code>、用户消息含 <code>CODEX_CALL_ID=&lt;编号&gt;</code> 的记录；恰好一条才绑定，否则 <code>CODEX_COLLECT=UNVERIFIED reason=&lt;no_match|ambiguous&gt;</code>。等该轮的 <code>task_complete</code>（默认超时 1800 秒 → <code>FAIL reason=timeout</code>；tmux 会话已消失且无完成事件 → <code>FAIL reason=exited</code>）；把 <code>last_agent_message</code> 写入 <code>report.md</code>；<code>extra_turns</code> 是执行 <code>collect</code> 那一刻该会话里其他已开始的轮数；成功打印 <code>CODEX_COLLECT=PASS call= thread= turn= extra_turns=</code>，随后 <code>verify</code>。可重复执行，不关 tmux</td></tr>
+<tr><td><code>resume --call &lt;call.json&gt; --prompt F [--effort E]</code></td><td>本脚本记录的非交互 <code>review</code></td><td>新提示词首行写新的轮次编号（<code>CODEX_CALL_ID=&lt;编号&gt;.r&lt;n&gt;</code>），正文须含旧、新两个 sha；执行 <code>codex exec resume &lt;thread_id&gt; -m M -c model_reasoning_effort="E" -c approval_policy="never" -c sandbox_mode="read-only" --skip-git-repo-check --json --output-schema S -o report.r&lt;n&gt;.md - &lt; prompt.r&lt;n&gt;.md</code>；绑定新一轮后按本轮请求值 <code>verify</code>；新一轮的沙箱不是只读或工作目录与首轮不同 → <code>RESUME=UNSUPPORTED reason=&lt;sandbox|cwd&gt;</code>，不采信</td></tr>
+<tr><td><code>verify --call &lt;call.json&gt; [--turn n]</code>；<code>verify --rollout-dir DIR --thread ID --turn ID --expect-model M --expect-effort E [--expect-sandbox S] [--expect-approval A]</code></td><td>—</td><td>读该轮 <code>turn_context</code> 与本轮调用树（只算由这一轮的 <code>spawn_agent</code> 派出的后代及其后代），判定见下。第二种形式用于历史样本与单测</td></tr>
 </table>
-<p>判定：模型不等于请求值 → <code>FAIL reason=model</code>；强度低于请求值 → <code>reason=effort</code>；沙箱与审批不等于请求值（<code>chat</code>、<code>operate</code> 不查）→ <code>reason=sandbox|approval</code>；非交互退出码非 0 → <code>reason=exit</code>；任一层后代不是 Luna 族／<code>high</code> → <code>reason=subagent_model</code>；任一 Luna 后代调用过 <code>apply_patch</code> 或其他改文件的工具 → <code>reason=subagent_write</code>；Luna 后代调用过的电脑控制与浏览器工具逐个列出（<code>sub_external_tools=</code>），其中能从工具名或参数判断为点击、输入的记 <code>reason=subagent_operate</code>，判断不了的只列出交主会话看；绑定不到唯一会话或字段缺失 → <code>CODEX_CALL=UNVERIFIED</code>。外部工具调用只列出，不判 FAIL。主机判定：按 <code>sync-targets.json</code> 的 <code>machines</code> 段取本机键，键名以 <code>aws</code> 开头 → <code>REFUSED reason=aws_host</code>。</p>
+<p>参数检查（按此顺序，任一不过即 <code>CODEX_CALL=REFUSED reason=…</code>，不起进程、不更新 CLI）：本机在 <code>sync-targets.json</code> 的条目带 <code>"env": "aws"</code> → <code>aws_host</code>；角色与子命令不在上表 → <code>role_mode</code>；强度低于 <code>medium</code> → <code>effort_below_medium</code>；<code>explore</code> 强度不是 <code>high</code> → <code>luna_effort</code>；<code>--model</code> 不属本角色模型族 → <code>model_not_in_family</code>。</p>
+<p>选型：给了 <code>--model</code> 就只用它，失败不换；没给就取实时目录里本族版本最高的，仅当进程因型号不可用而启动失败时，按版本从高到低试同族下一个，同族用尽 → <code>CODEX_CALL=FAIL reason=model_unavailable</code>。</p>
+<p>核验判定：模型不等于本轮请求值 → <code>FAIL reason=model</code>；强度低于请求值 → <code>effort</code>；沙箱、审批不等于请求值（<code>chat</code>、<code>operate</code> 不查）→ <code>sandbox</code>／<code>approval</code>；非交互退出码非 0 → <code>exit</code>；schema 校验不过 → <code>schema</code>；任一层后代不是 Luna 族／<code>high</code>，或派发参数里 <code>fork_turns</code> 不是 <code>none</code> → <code>subagent_model</code>；任一 Luna 后代调用过 <code>apply_patch</code> → <code>subagent_write</code>。字段：<code>external_tools</code> 是父进程调用过的连接器、电脑控制、浏览器工具名，<code>sub_external_tools</code> 是后代调用过的；这两项只列出，不单独判 FAIL。父进程沙箱不是只读、而后代执行过命令或用过电脑与浏览器工具时，脚本分不清「看」与「写、操作」，输出 <code>sub_review=needed</code>，由主会话看 <code>call.json</code> 里列出的后代命令与工具后才采信；其余为 <code>sub_review=none</code>。绑定不到唯一会话、轮次或字段缺失 → <code>CODEX_CALL=UNVERIFIED reason=…</code>。</p>
+<p><code>sync-targets.json</code>：只给 <code>machines["ip-10-242-11-177"]</code> 加 <code>"env": "aws"</code> 一个键；改后 <code>uv run --no-project python scripts/sync_rules.py check --repo global-claude</code> 仍须正常解析。</p>
 
 <h3>1.2 固定头 <code>templates/codex_call_header.md</code>（<code>review</code>、<code>think</code>、<code>explore</code>、<code>draw</code>）</h3>
 <pre>你是被 Claude Code 主会话调用的一次性子任务，不是新会话开工。
@@ -227,30 +235,31 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <p><code>{SUBAGENT_LINE}</code> 四个角色相同：「可以自由派子代理，但只许 model="{LUNA_MODEL}"、reasoning_effort="high"、fork_turns="none"；它们可以再往下派同样的子代理。子代理只做探索：读文件、检索、读日志，用电脑或浏览器时只看和识别；不写代码、不改文件、不点击、不输入。把这段约束原样写进你给子代理的任务里。它们的发现由你核实后再写进报告。」<code>{LUNA_MODEL}</code> 由脚本按实时目录填入。</p>
 <h3>1.3 精简头 <code>templates/codex_call_header_chat.md</code>（<code>chat</code>、<code>operate</code>）</h3>
 <pre>这是由 Claude Code 主会话代用户打开的会话，用户会直接在这里与你对话。
-不运行开工流程，不 git commit／push。对外发送先把终稿给用户看，用户在本会话里明确说「发」才发。
+不运行开工流程，不 git commit／push。
+对外发送（邮件、消息、日历邀请、分享、发布）只起草：把终稿给用户看，不执行发送；要发出去，由用户回到 Claude 主会话确认，主会话会另行下达带终稿的发送任务。{SEND_LINE}
 {SUBAGENT_LINE}
 背景与起始问题如下。</pre>
-<p><code>chat</code>、<code>operate</code> 的子代理行与上面相同；<code>operate</code> 另加一句「操作由你自己做，子代理只看不操作」。</p>
+<p><code>{SEND_LINE}</code>：<code>chat</code> 为空；<code>operate</code> 在任务本身就是主会话下达的发送任务时填「本任务即该发送任务，终稿与收件人见下文，按原文发送，不改动」，否则为空。子代理行与 1.2 相同；<code>operate</code> 另加一句「操作由你自己做，子代理只看不操作」。</p>
 
 <h3>1.4 <code>templates/codex_review_schema.json</code></h3>
 <p>顶层 <code>verdict</code>（<code>PASS</code>／<code>FAIL</code>）、<code>findings[]</code>，每项 <code>file</code>、<code>anchor</code>、<code>quote</code>、<code>reason</code>、<code>severity</code>（<code>blocking</code>／<code>major</code>／<code>minor</code>）、<code>suggestion</code>，全部 <code>required</code>，<code>additionalProperties:false</code>。交互界面方式的 <code>review</code> 不带 schema，报告为自由文本。</p>
 
 <h3>1.5 <code>skills/codex-call/SKILL.md</code></h3>
-<p>描述行写触发条件（3.2）。正文：角色表；会话首次调用前的更新步骤（独立安装：先确认没有本会话在跑的 Codex 任务，再 <code>codex update</code>，常驻后端的注意事项见 <code>docs/codex-ssh-update.md</code>；MacBook：只跑 <code>models</code> 报告版本与选中的型号）；脚本定位顺序（当前仓库 <code>.agentmetarules/scripts/codex_call.py</code>，没有则取全局 <code>CLAUDE.md</code> 本机专属段写明的正本 clone 路径；都没有就停下告诉用户）；<code>run</code>／<code>tui</code>／<code>collect</code>／<code>resume</code> 示例；起跑当轮开终端标签；判定行不是 PASS 的结果不采信；finding 逐条回原文核实；发送类任务的两步流程（R7）；清理（R5）。安装：<code>install -m 0644</code> 到 <code>~/.claude/skills/codex-call/SKILL.md</code>，<code>cmp</code> 与正本一致；skill 只含说明，不含脚本，脚本随正本更新。</p>
+<p>描述行写触发条件（3.2）。正文：角色表；会话首次调用前的更新步骤（独立安装：先确认没有本会话在跑的 Codex 任务，再 <code>codex update</code>，常驻后端的注意事项见 <code>docs/codex-ssh-update.md</code>；MacBook：只跑 <code>models</code> 报告版本与选中的型号）；脚本定位顺序（当前仓库 <code>.agentmetarules/scripts/codex_call.py</code>，没有则取全局 <code>CLAUDE.md</code> 本机专属段写明的正本 clone 路径；都没有就停下告诉用户）；<code>run</code>／<code>tui</code>／<code>collect</code>／<code>resume</code> 示例；起跑当轮开终端标签；判定行不是 PASS 的结果不采信；finding 逐条回原文核实；发送类任务的两步流程（R7）；清理（R5）。归档前的脱敏由主会话手工做（删去凭据、私人信息、邮件与连接器取回的内容并注明「已略」），脚本不做。安装：<code>install -m 0644</code> 到 <code>${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/codex-call/SKILL.md</code>，<code>cmp</code> 与正本一致，正本更新后重新安装；skill 只含说明，不含脚本，脚本随正本更新。</p>
 
 <h3>1.6 <code>AGENTS.md</code></h3>
 <ul>
-<li>第 38 条，放在 <code>common-agents</code> 块内第 37 条之后、附录 A 之前。内容：适用范围（Claude Code 主会话、非 AWS 机器；Codex 自己当宿主仍按第 26 条）、角色表、强度与模型选择（按实时目录取同族最高代、会话首次调用前更新 CLI）、何时调用、调用流程与判定行、扇出与子代理、工具面不关与 K9／K10、发送两步流程、显示与清理、归档口径、来源段（K1–K11、D1–D9 的裁决、实测日期）。</li>
-<li>第 26 条：白名单句加例外；操作电脑一项改为「默认 Claude <code>opus</code> 或 Codex Sol，用户另行指定的除外；不用 <code>haiku</code>、<code>sonnet</code>、Fable、Astra、Luna」，删去「落地即为 <code>opus</code>」的解释，保留原起因并追加 K9 原话；AWS 专属覆盖不动。</li>
+<li>第 39 条，放在 <code>common-agents</code> 块内第 38 条（PowerPoint）之后、附录 A 之前，标题以「Claude Code 调用 Codex CLI」开头。内容：适用范围（Claude Code 主会话及其任何层级的子代理、非 AWS 机器；Codex 自己当宿主仍按第 26 条）、角色表、强度与模型选择（按实时目录取同族最高代、会话首次调用前更新 CLI）、何时调用、调用流程与判定行、扇出与子代理、工具面不关与 K9／K10、发送两步流程、显示与清理、归档口径、来源段（K1–K11、D1–D9 的裁决、实测日期）。</li>
+<li>第 26 条：白名单句加例外；操作电脑一项改为「默认 Claude <code>opus</code> 或 Codex Sol，用户另行指定的除外；点击、输入不用 <code>haiku</code>、<code>sonnet</code>、Fable、Astra、Luna；<code>haiku</code>／Luna 探索代理只看屏、读页和识别，不点不输入，不算操作电脑的代理」，删去「落地即为 <code>opus</code>」的解释，保留原起因并追加 K9 原话；AWS 专属覆盖不动。</li>
 <li>探索小模型放开（K11）：第 26 条「探索、检索、定位、日志与信息读取」一项加一句「<code>haiku</code>／Luna 探索代理可由任何代理在任何层级自行派出，不受『未划清下级边界不得递归派发』限制；仍须只读，写入型、运行型子代理派出的探索代理不得代其写文件或起任务」；该条「递归派发须遵守主代理明确职责……未划清下级边界不得递归派发」一句注明只约束写入、运行、审查类下级。<code>CLAUDE.md</code> 写入型子代理提示固定要素里的递归派发一句同步。</li>
-<li>审查一律 <code>sonnet</code> 加 Sol：第 2 条「每次开工前派一个独立子代理审查计划」与「调整先过一个对抗验证子代理」、第 26 条「审查、对抗验证、文档与代码评审」一项与「同一 finding 只派一个审查者」、第 34 条抓取复核不改（那是小模型复读原文，不是审查）、第 37 条「同一方案只派一个审查者」，各改为：Claude 宿主下每次审查派一个 <code>sonnet</code> 并经第 38 条加派一个 Sol，两者互不看结论，不因改动小而省掉 Sol；Sol 起不来时只用 <code>sonnet</code> 并写明原因；判定行由主会话核实两份 finding 后签发。同一来源内仍只派一个，不并行复制。</li>
+<li>审查一律 <code>sonnet</code> 加 Sol：第 2 条「每次开工前派一个独立子代理审查计划」与「调整先过一个对抗验证子代理」、第 26 条「审查、对抗验证、文档与代码评审」一项与「同一 finding 只派一个审查者」、第 34 条抓取复核不改（那是小模型复读原文，不是审查）、第 37 条「同一方案只派一个审查者」，各改为：Claude 宿主下每次审查派一个 <code>sonnet</code> 并经第 39 条加派一个 Sol，两者互不看结论，不因改动小而省掉 Sol；Sol 起不来时只用 <code>sonnet</code> 并写明原因；判定行由主会话核实两份 finding 后签发。同一来源内仍只派一个，不并行复制。</li>
 <li>第 35 条「不算违反的写入」加：正本 <code>skills/</code> 下的 skill 安装到全局 skills 目录。</li>
-<li>第 25 条「全局配置也是回流目标」的条号清单加 38。</li>
+<li>第 25 条「全局配置也是回流目标」的条号清单加 39。</li>
 </ul>
 <h3>1.7 <code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code></h3>
 <ul>
-<li><code>CLAUDE.md</code>：导言「第 0–33 条」改为「第 0–38 条」；「共同政策来源」一段里操作电脑一句同步；「同一 finding 不重复并发反驳」与「计划执行模式」的合并前审查（「派一个只读审查子代理」）加上 Sol 第二审查及其起不来时的处理。</li>
-<li><code>CLAUDE.global.md</code>：标记块外文首说明与块内首段两处条号清单加 38；角色表「探索」一行加 K11 的放开说明；角色表「操作电脑」「审查」两行改写；第 37 条摘录加第二审查一句；新增「调用 Codex CLI（<code>AGENTS.md</code> 第 38 条摘录，2026-12-05）」小节，约十二行。</li>
+<li><code>CLAUDE.md</code>：导言「第 0–33 条」改为「第 0–39 条」；「共同政策来源」一段里操作电脑一句同步；「同一 finding 不重复并发反驳」与「计划执行模式」的合并前审查（「派一个只读审查子代理」）加上 Sol 第二审查及其起不来时的处理；「合并后审查（第二次）」同样改为对合并 sha 由 <code>sonnet</code> 加 Sol 各审一遍后再签发。</li>
+<li><code>CLAUDE.global.md</code>：标记块外文首说明与块内首段两处条号清单加 39；角色表「探索」一行加 K11 的放开说明与只看屏的例外；角色表下方的白名单句加第 39 条例外；写入型子代理 worktree 一段的合并前后审查改为 <code>sonnet</code> 加 Sol；角色表「操作电脑」「审查」两行改写；第 37 条摘录加第二审查一句；新增「调用 Codex CLI（<code>AGENTS.md</code> 第 39 条摘录，2026-12-05）」小节，约十二行。</li>
 <li><code>README.md</code>「新机器接入」：加安装 skill 与六角色冒烟两步。</li>
 </ul>
 <h3>1.8 稿件仓库</h3>
@@ -259,37 +268,39 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <h2>二、子代理分配表</h2>
 <table>
 <tr><th>编号</th><th>目标</th><th>可写文件</th><th>禁触</th><th>依赖</th><th>合并顺序</th><th>验收（worktree 内）</th><th>资源</th></tr>
-<tr><td>S1</td><td>脚本、单测、模板、skill、实测文档</td><td><code>scripts/codex_call.py</code>、<code>scripts/test_codex_call.py</code>、<code>scripts/testdata/codex_rollouts/</code>（由主会话提供的脱敏样本）、<code>templates/codex_call_header.md</code>、<code>templates/codex_call_header_chat.md</code>、<code>templates/codex_review_schema.json</code>、<code>skills/codex-call/SKILL.md</code>、<code>docs/claude-calls-codex.md</code></td><td>其余一切；不起真实 Codex 进程；不读写 <code>~/.codex</code></td><td>样本由主会话先放进 worktree 可读的 scratchpad 路径</td><td>1</td><td><code>uv run --no-project python scripts/test_codex_call.py</code> → <code>CODEX_CALL_TESTS=PASS n=&lt;n&gt;</code></td><td>无 GPU、无端口、无 tmux</td></tr>
-<tr><td>S2</td><td>规则文件</td><td><code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code></td><td>其余一切</td><td>接口名与判定行以本计划为准</td><td>2</td><td><code>git diff --check</code>；<code>grep -c '^38\. ' AGENTS.md</code> 等于 1；<code>uv run --no-project python scripts/sync_rules.py</code> 的块提取输出含「38.」</td><td>同上</td></tr>
+<tr><td>S1</td><td>脚本、单测、模板、skill、实测文档</td><td><code>scripts/codex_call.py</code>、<code>scripts/test_codex_call.py</code>、<code>scripts/testdata/codex_rollouts/</code>（由主会话提供的脱敏样本）、<code>templates/codex_call_header.md</code>、<code>templates/codex_call_header_chat.md</code>、<code>templates/codex_review_schema.json</code>、<code>skills/codex-call/SKILL.md</code>、<code>docs/claude-calls-codex.md</code>、<code>sync-targets.json</code>（只加一个键）</td><td>其余一切；不起真实 Codex 进程；不读写 <code>~/.codex</code></td><td>样本由主会话先放进 worktree 可读的 scratchpad 路径</td><td>1</td><td><code>uv run --no-project python scripts/test_codex_call.py</code> → <code>CODEX_CALL_TESTS=PASS n=&lt;n&gt;</code></td><td>无 GPU、无端口、无 tmux</td></tr>
+<tr><td>S2</td><td>规则文件</td><td><code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code></td><td>其余一切</td><td>接口名与判定行以本计划为准</td><td>2</td><td><code>git diff --check</code>；<code>grep -c '^39\. \*\*Claude Code 调用 Codex CLI' AGENTS.md</code> 等于 1 且 <code>grep -c '^38\. \*\*用 Microsoft PowerPoint' AGENTS.md</code> 等于 1；<code>grep -c '第 39 条摘录' CLAUDE.global.md</code> 等于 1；<code>uv run --no-project python scripts/sync_rules.py blocks</code> 退出码 0</td><td>同上</td></tr>
 <tr><td>主会话</td><td>样本准备、审查、合并、阶段 D、E</td><td>—</td><td>—</td><td>—</td><td>—</td><td>第一部分第五节</td><td>tmux 前缀 <code>cc-codex-</code></td></tr>
 </table>
-<p>共享文件归属：<code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code> 只有 S2 写；<code>docs/claude-calls-codex.md</code> 只有 S1 写；<code>sync-targets.json</code> 无人写。两个写入型子代理 <code>opus</code> 加 <code>isolation: "worktree"</code>，提交前缀 <code>sub/S1: </code>、<code>sub/S2: </code>；审查 <code>sonnet</code> 加 Sol。会话记录样本含本机路径与账号字段，进仓库前由主会话删去 <code>base_instructions</code>、账号 id 与加密推理内容，只留核验用到的事件。</p>
+<p>共享文件归属：<code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code> 只有 S2 写；<code>docs/claude-calls-codex.md</code> 与 <code>sync-targets.json</code> 只有 S1 写。两个写入型子代理 <code>opus</code> 加 <code>isolation: "worktree"</code>，提交前缀 <code>sub/S1: </code>、<code>sub/S2: </code>；审查 <code>sonnet</code> 加 Sol。会话记录样本含本机路径与账号字段，进仓库前由主会话删去 <code>base_instructions</code>、账号 id 与加密推理内容，只留核验用到的事件。</p>
 
 <h2>三、闸门总表</h2>
 <table>
 <tr><th>闸门</th><th>时点</th><th>判定行</th></tr>
-<tr><td>开工前计划审查</td><td>本版认可后、动手前；只审本版相对第一版的修订</td><td><code>PLAN_CONSISTENCY_REVIEW=PASS</code></td></tr>
-<tr><td>S1 合并前／后</td><td>S1 交回后</td><td><code>PRE_MERGE_REVIEW=PASS</code>；<code>POST_MERGE_REVIEW=PASS</code>（含 <code>CODEX_CALL_TESTS=PASS</code>）→ 推送</td></tr>
-<tr><td>S2 合并前／后</td><td>S1 推送后</td><td>同上（含 <code>git diff --check</code> 与块输出检查）→ 推送</td></tr>
-<tr><td>上线验收</td><td>两支都推送后</td><td>第一部分第五节第 2–10 行</td></tr>
-<tr><td>稿件仓库</td><td>上线验收后</td><td><code>GUARD_FIX=PASS</code>、<code>SYNC_SUMMARY=PASS</code>、远端 sha 一致</td></tr>
+<tr><td>开工前计划审查</td><td>已做：对 <code>8fd33ff</code> 全文，<code>sonnet</code> 与 Sol 各一</td><td><code>PLAN_CONSISTENCY_REVIEW=FAIL base=8fd33ff findings=29 blocking=13</code>（<code>sonnet</code> 10／3，Sol 19／10）；29 条都是落实上的漏改，无需用户重新取舍，已在第三版改完（处置见第五节）。按第 2 条，一次开工令审一次，处置完即进入实施</td></tr>
+<tr><td>S1 合并前／后</td><td>S1 交回后</td><td>合并前 <code>sonnet</code> 加 Sol → <code>PRE_MERGE_REVIEW=PASS</code>；合并后 <code>sonnet</code> 加 Sol 审合并 sha，加 <code>CODEX_CALL_TESTS=PASS</code> → <code>POST_MERGE_REVIEW=PASS</code> → 推送。每次另记 <code>SOL_REVIEW=PASS|FAIL|SKIPPED</code></td></tr>
+<tr><td>S2 合并前／后</td><td>S1 推送后</td><td>同上；合并后闸门为 <code>git diff --check &lt;合并前&gt;..&lt;合并后&gt;</code>、条号与标题计数、<code>sync_rules.py blocks</code> 退出码 0 → 推送</td></tr>
+<tr><td>上线验收（D）</td><td>两支都推送后</td><td>验收表里除「稿件仓库同步」外的全部行</td></tr>
+<tr><td>稿件仓库（E）</td><td>上线验收后</td><td><code>GUARD_FIX=PASS</code>、稿件仓库的 <code>SYNC_SUMMARY=PASS</code>、标记块含第 39 条标题、远端 sha 等于本地 HEAD</td></tr>
 </table>
 
 <h2>四、runbook</h2>
 <pre>cd /Users/hongzefu/code/AgentMetaRules-hongzefu
-git fetch origin && git merge --ff-only origin/main
-# 准备脱敏样本 → 派 S1、S2（同一条消息）→ 逐支：审查 → git merge --no-ff &lt;TIP&gt; → 闸门 → git push
-C="uv run --no-project python scripts/codex_call.py"
-$C run  --role explore --prompt &lt;p&gt; --cwd &lt;d&gt; --out &lt;o&gt;
-$C tui  --role review  --prompt &lt;p&gt; --cwd &lt;d&gt; --out &lt;o&gt;    # 打印 tmux attach 命令，主会话开终端标签
-$C collect --call &lt;o&gt;/&lt;编号&gt;/call.json
-$C resume  --call &lt;o&gt;/&lt;编号&gt;/call.json --prompt &lt;p2&gt;
+git fetch origin && git merge --ff-only origin/main && git status --short
+# 派 S1、S2（同一条消息）→ 逐支：sonnet 与 Sol 审 → git merge --no-ff &lt;TIP&gt; → sonnet 与 Sol 审合并 sha + 闸门 → git push
+cc() { uv run --no-project python scripts/codex_call.py "$@"; }
+cc models
+cc run  --role explore --prompt &lt;p&gt; --cwd &lt;d&gt; --out &lt;o&gt;
+cc tui  --role review  --prompt &lt;p&gt; --cwd &lt;d&gt; --out &lt;o&gt;    # 打印 tmux attach 命令，主会话开终端标签
+cc collect --call &lt;o&gt;/&lt;编号&gt;/call.json
+cc resume  --call &lt;o&gt;/&lt;编号&gt;/call.json --prompt &lt;p2&gt;
 uv run --no-project python scripts/sync_rules.py apply --repo global-claude
 uv run --no-project python scripts/sync_rules.py check --repo global-claude
-install -d ~/.claude/skills/codex-call && install -m 0644 skills/codex-call/SKILL.md ~/.claude/skills/codex-call/SKILL.md
-cd /Users/hongzefu/Desktop/motionjepa-paper-CoRLWorkshop && python scripts/rules.py fix && python scripts/rules.py check</pre>
+G="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/codex-call"; install -d "$G" && install -m 0644 skills/codex-call/SKILL.md "$G/SKILL.md" && cmp skills/codex-call/SKILL.md "$G/SKILL.md"
+cd /Users/hongzefu/Desktop/motionjepa-paper-CoRLWorkshop
+uv run --no-project python scripts/rules.py fix && uv run --no-project python scripts/rules.py check</pre>
 
-<h2>五、两份审查的逐条处置</h2>
+<h2>五、第一轮两份审查的逐条处置</h2>
 <table>
 <tr><th>来源</th><th>finding</th><th>处置</th></tr>
 <tr><td>Sol 1</td><td>交互结果按目录与时间定位会串单</td><td>成立（9 个会话同目录同秒）。改为调用编号写进提示词，按内容唯一绑定（3.3、1.1 <code>collect</code>）</td></tr>
@@ -318,13 +329,39 @@ cd /Users/hongzefu/Desktop/motionjepa-paper-CoRLWorkshop && python scripts/rules
 <tr><td>sonnet F5</td><td><code>chat</code> 定义不一致、交互方式没有拼参规则</td><td>成立。3.1 加「方式」列；1.1 <code>tui</code>；精简头</td></tr>
 </table>
 
+<h3>第二轮（对 <code>8fd33ff</code>）的处置</h3>
+<table>
+<tr><th>来源</th><th>finding</th><th>处置</th></tr>
+<tr><td>Sol 1</td><td>第 38 条已被 PowerPoint 规则占用</td><td>成立，已核实（<code>bcfb4db</code>）。新规则改为第 39 条，全文替换；验收同时核对条号与标题</td></tr>
+<tr><td>Sol 2</td><td>合并后双审没进步骤与规则清单</td><td>成立。第七节、闸门表、1.7</td></tr>
+<tr><td>Sol 3</td><td>开工闸门只查差异</td><td>成立。闸门表改为如实记录：本轮即对 <code>8fd33ff</code> 全文的审查</td></tr>
+<tr><td>Sol 4／sonnet F2、F5</td><td>K11 的调用主体与只看屏的例外没写齐</td><td>成立。3.4、1.6、1.7</td></tr>
+<tr><td>Sol 5</td><td>AWS 机器键名不以 <code>aws</code> 开头，拦不住</td><td>成立，已核实（键为 <code>ip-10-242-11-177</code>）。改为条目加 <code>"env": "aws"</code></td></tr>
+<tr><td>Sol 6</td><td><code>run</code> 没取 <code>turn_id</code></td><td>成立。1.1 <code>run</code></td></tr>
+<tr><td>Sol 7／sonnet F7</td><td>续审没接新提示词、没有强度参数</td><td>成立。1.1 <code>resume</code>；3.3 改为按本轮请求值比对</td></tr>
+<tr><td>Sol 8／sonnet F10</td><td>精简头给 <code>chat</code>、<code>operate</code> 留了独立发送路径</td><td>成立。1.3、R7</td></tr>
+<tr><td>Sol 9</td><td>S2 的块内容闸门命令不存在</td><td>成立，已核实（脚本要子命令）。改为条号与标题计数加 <code>blocks</code> 退出码</td></tr>
+<tr><td>Sol 10／sonnet F3</td><td>D、E 验收行引用错位</td><td>成立。验收表按名称重排，步骤与闸门按名称引用</td></tr>
+<tr><td>Sol 11／sonnet F9</td><td>子代理核验的违规与未知没分开；字段名不一</td><td>成立。1.1 核验判定：<code>sub_review</code> 与两个工具字段</td></tr>
+<tr><td>Sol 12／sonnet F9</td><td><code>collect</code> 的成功、超时、追加轮次时点</td><td>成立。1.1 <code>collect</code>；验收「追加一轮」</td></tr>
+<tr><td>Sol 13</td><td>没真正校验 schema</td><td>成立。命令加 <code>--output-schema</code>，脚本校验字段；单测加错误样本</td></tr>
+<tr><td>Sol 14</td><td>终端与 skill 的判据偏低</td><td>成立。<code>TUI_SEEN</code> 单列；<code>SKILL_LIVE</code> 以实际 <code>call.json</code> 为证</td></tr>
+<tr><td>Sol 15／sonnet F1</td><td><code>draw</code> 的工作目录沿用调用参数</td><td>成立。3.1、1.1</td></tr>
+<tr><td>Sol 16／sonnet F8</td><td>后台运行与脱敏没有验收与实现者</td><td>成立。1.1 <code>--detach</code>、验收「后台运行」；脱敏由主会话手工（1.5）</td></tr>
+<tr><td>Sol 17</td><td>选型优先级与角色矩阵未定</td><td>成立。1.1 表与两段说明</td></tr>
+<tr><td>Sol 18</td><td>runbook 的 <code>$C</code> 在 zsh 下不可用；安装路径</td><td>成立。改为函数与 <code>CLAUDE_CONFIG_DIR</code></td></tr>
+<tr><td>Sol 19</td><td>交接条件漏了 E</td><td>成立。第八节</td></tr>
+<tr><td>sonnet F4</td><td><code>SOL_REVIEW</code> 的形态与产生者</td><td>成立。3.2、闸门表</td></tr>
+<tr><td>sonnet F6</td><td>第四节与 1.6／1.7 条目数不一</td><td>成立。第四节改为指向 1.6／1.7</td></tr>
+</table>
+
 <h2>六、风险登记</h2>
 <table>
 <tr><th>风险</th><th>处置</th></tr>
 <tr><td>工具面不设限，Codex 可经连接器发信、删文件、部署，也能操作电脑</td><td>用户已知并决定保留（K6、K7）。固定头与 R7 约束行为；<code>verify</code> 事后列出外部工具调用并当轮告知。事后发现拦不住已执行的动作</td></tr>
 <tr><td>子代理约束靠提示词与事后核验；可写角色下的 Luna 实际有写权限</td><td>派发接口没有角色参数，沙箱继承父进程；用户已知并决定放开（D4）。不符即 FAIL，结果不采信；电脑与浏览器类调用里分不清「看」与「操作」的，列出交主会话看</td></tr>
 <tr><td>每次审查都加 Sol，用量上升：一次约 8 万 token 起，长审查实测近 50 万（多数命中缓存）</td><td>用户已决定不省（D3）；Sol 限额触顶时按「起不来」处理，只用 <code>sonnet</code> 并写明</td></tr>
-<tr><td><code>resume</code> 的 <code>-c sandbox_mode</code> 是否生效未测</td><td>上线验收第 6 行；不生效即 <code>RESUME=UNSUPPORTED</code>，续审改为新起</td></tr>
+<tr><td><code>resume</code> 的 <code>-c sandbox_mode</code> 是否生效未测</td><td>验收「续审」一行；不生效即 <code>RESUME=UNSUPPORTED</code>，续审改为新起</td></tr>
 <tr><td>会话记录格式随版本变化</td><td>字段缺失输出 <code>UNVERIFIED</code>；文档记下实测版本</td></tr>
 <tr><td>每次约 8 万 token 固定开销</td><td>不为省 token 丢规则；批量检索优先仍用 <code>haiku</code></td></tr>
 <tr><td><code>workspace-write</code> 下临时目录可写</td><td><code>draw</code> 的输出目录由脚本新建在调用方给定的 <code>--out</code> 下；文档写明这一点，不把它当作严格隔离</td></tr>
