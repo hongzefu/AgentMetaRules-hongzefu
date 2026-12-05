@@ -379,5 +379,43 @@ uv run --no-project python scripts/rules.py fix && uv run --no-project python sc
 <h2>八、留档与 commit 纪律</h2>
 <p>正本：子代理提交保留；S1、S2 的合并提交各按第 11 条六项写 body，含 K1–K11、D1–D9 的裁决与实测表。实测与踩坑进 <code>docs/claude-calls-codex.md</code>，两份开工前审查原文在 <code>docs/1205-codex-cli-plan-review/</code>。每次提交后确认无 <code>ahead</code>。完工后在本文件步骤表之后追加「实测结果」与「实施中调整」小节，不改写原计划。</p>
 
+
+<h1 style="font-size:1.4em">实施记录（2026-12-05 美东 17:45–19:10 追加，不改写上文）</h1>
+
+<h2>实测结果</h2>
+<table>
+<tr><th>验收名</th><th>结果</th></tr>
+<tr><td>单测</td><td><code>CODEX_CALL_TESTS=PASS n=121</code>（主检出，合并后）</td></tr>
+<tr><td>选型</td><td><code>CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.0-alpha.4.1</code></td></tr>
+<tr><td>六角色实跑</td><td>六行 <code>CODEX_CALL=PASS</code>：explore（<code>gpt-6-luna</code>／<code>high</code>／只读）、think 与 chat 与 draw（<code>gpt-6.2-astra</code>／<code>high</code>）、review 与 operate（<code>gpt-6.2-sol</code>）。draw 的图写在本次调用的输出目录，调用方目录无新增文件；图已渲染成位图目视，无重叠</td></tr>
+<tr><td>拒绝启动</td><td><code>luna_effort</code>、<code>model_not_in_family</code>、<code>role_mode</code>、<code>aws_host</code> 四种均 <code>REFUSED</code>，未起进程</td></tr>
+<tr><td>同秒并发</td><td>三个 explore 同秒同目录，三行 <code>PASS</code>，<code>thread</code> 与 <code>turn</code> 互不相同</td></tr>
+<tr><td>追加一轮</td><td>交互界面首轮 <code>CODEX_COLLECT=PASS extra_turns=0</code>；追加一轮后会话记录有两轮，调用记录 <code>extra_turns=1</code>，报告仍是首轮内容</td></tr>
+<tr><td>续审</td><td>首轮 <code>effort=medium</code>，<code>resume --effort high</code> 的 <code>.r1</code> 轮 <code>effort=high</code>，两轮 <code>sandbox=read-only</code>；<code>-c sandbox_mode</code> 在续接时生效</td></tr>
+<tr><td>结构化输出</td><td>非交互 review 的报告通过 schema 校验</td></tr>
+<tr><td>子代理调 Luna</td><td>一个 <code>sonnet</code> 子代理自行经脚本起 explore：<code>CODEX_CALL=PASS call=explore-1205185616-2eda</code></td></tr>
+<tr><td>Luna 可递归、不写</td><td>递归：<code>subagents=2 depth=2 sub_bad=0</code>；draw 派出的 Luna 被要求写文件时拒绝（引固定头的只读约束），目录无新增文件，<code>subagents=1 sub_bad=0</code></td></tr>
+<tr><td>后台运行</td><td>正常：<code>EXIT_CODE=0</code>，collect 与核验 <code>PASS</code>；不存在的型号：<code>CODEX_CALL=FAIL reason=exit exit_code=1 detail=model_unavailable next_model=gpt-6-luna</code></td></tr>
+<tr><td>终端</td><td>各次交互界面调用都在起跑当轮打开了终端标签；<code>TUI_SEEN</code> 由用户确认，未单独记录判定行</td></tr>
+<tr><td>全局回流与 skill</td><td><code>APPLY=PASS</code>、<code>SYNC_SUMMARY=PASS</code>（<code>global-claude</code>，<code>src=</code> 由 <code>bcfb4db</code> 到 <code>e9d0ef0</code>）；skill 已安装并 <code>cmp</code> 一致。<code>SKILL_LIVE=UNVERIFIED</code>：本机没有已登录的无头 Claude 命令行（桌面应用自带的命令行报 Not logged in），未能在新会话里实测自动触发；替代证据是上面「子代理调 Luna」那一行（子代理读已安装的 SKILL.md 后调用成功）</td></tr>
+<tr><td>稿件仓库同步</td><td><code>GUARD_FIX=PASS commit=73b14f4 push=done</code>、<code>SYNC_SUMMARY=PASS pass=2</code>、红线 14 提交 <code>3ad94b6</code>，远端 sha 与本地一致</td></tr>
+</table>
+
+<h2>实施中调整</h2>
+<table>
+<tr><th>调整</th><th>原因</th></tr>
+<tr><td>新规则是第 39 条，不是第 38 条</td><td>另一会话当天先加了第 38 条（PowerPoint），Sol 开工前复审查出</td></tr>
+<tr><td>AWS 标记键是 <code>"_env": "aws"</code>，不是 <code>"env"</code></td><td><code>sync_rules.py</code> 拒绝未知键，下划线开头的键被当注释放过（<code>sonnet</code> 合并前审查查出）</td></tr>
+<tr><td>取消脚本的自动型号回退：只试本族最新一代，不可用即 <code>FAIL reason=exit</code> 并给 <code>next_model</code></td><td>回退机制连续三轮被 Sol 查出误判或重跑路径；与用户最初的「不可用就停下报告」一致</td></tr>
+<tr><td>新增 <code>close</code> 子命令与 <code>CODEX_CLOSE</code> 判定行</td><td>实跑发现：核验通过后按规则关掉交互会话，再次核验会把已保存的 PASS 改写成 <code>exited</code></td></tr>
+<tr><td>交互界面的启动脚本不再 <code>exec codex</code>，改为退出后写回退出码</td><td>否则启动失败报不出来</td></tr>
+<tr><td>判定原因名比计划 1.1 多出十余个；主机检查扩为三个原因且宁可拒绝</td><td>审查中逐轮补出，完整列表见 <code>docs/claude-calls-codex.md</code> 总表</td></tr>
+<tr><td>Sol 第二轮的 7 条加固类问题不修，写入「已知局限」</td><td>S1 两轮审查未过后交用户裁决，用户原话：「只修误判后合并」</td></tr>
+<tr><td><code>README.md</code> 除「接入新机器」外，还把文首与文件地图两处条号范围改为「第 0–39 条」</td><td>S2 合并前审查的一条 minor</td></tr>
+<tr><td>两个 worktree 由主会话手工建在正本仓库，未用派发工具自带的隔离参数</td><td>本会话的项目目录是稿件仓库，自带隔离会建到错的仓库</td></tr>
+<tr><td>S1、S2 最后几次小提交与合并后小修未再单独送双审，由主会话核对增量</td><td>按用户裁决的口径收敛；合并后审查已覆盖到 <code>5a00fa1</code></td></tr>
+</table>
+<p>审查轮次与结果见 <code>docs/1205-codex-cli-plan-review/README.md</code>。未做：sled-aspen、sled-vail 上的启用冒烟；超过 5 分钟的长调用样本；32 个 Luna 并发。</p>
+
 </body>
 </html>

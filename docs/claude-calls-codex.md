@@ -239,3 +239,7 @@ uv run --no-project python scripts/test_codex_call.py
 | 「型号不可用」靠 stderr 文字识别 | 新版 CLI 报错措辞变化时可能识别不到，表现为没有 `detail=model_unavailable`／`next_model=`；首次真实调用时核对 |
 
 盲区：没有超过 5 分钟的调用样本；32 个 Luna 并发、Codex 用量触顶时的表现未测；连接器与电脑控制在被调用的进程里是否真能成功执行未测，只确认在工具清单里；「用户确实在应用里看到了界面」只能查到 tmux 有客户端接上；operate 的实际操作效果不在验收内。脚本的真实调用路径（阶段 D 的六角色实跑、同秒并发、追加一轮、续审、后台运行）在本文写成时尚未跑过，结果由主会话补记。
+
+## 阶段 D 实跑结果（2026-12-05 美东 18:45–18:57，MacBook，主会话补记）
+
+合入后的脚本在真实 Codex CLI 上逐项实跑，结果见计划 `1205-claude-codex-cli-plan.html` 末尾「实施记录 › 实测结果」。要点：六个角色各一次均 `CODEX_CALL=PASS`；同秒并发三个调用各自绑定到不同会话；续审时 `-c sandbox_mode="read-only"` 与强度覆盖生效；两层 Luna 递归 `subagents=2 depth=2`；可写的 draw 角色派出的 Luna 按固定头拒绝写文件；后台运行给不存在的型号得到 `FAIL reason=exit … detail=model_unavailable next_model=gpt-6-luna`；`close` 之后重新核验保持 `PASS`。未能验证：新会话里 skill 的自动触发（本机没有已登录的无头 Claude 命令行）。

@@ -14,3 +14,19 @@
 2026-12-05 美东 17:31–17:36。`sonnet`：`PLAN_CONSISTENCY_REVIEW=FAIL base=8fd33ff findings=10 blocking=3`（`sonnet-review-round2.md`）。Sol（`gpt-6.2-sol`／`high`，只读，交互界面，调用编号写在提示词首行，`sol-prompt-round2.md`）：`SOL_PLAN_REVIEW=FAIL base=8fd33ff findings=19 blocking=10`（`sol-review-round2.md`）。
 
 主会话核实：第 38 条已被占用（`bcfb4db`）、AWS 机器键名为 `ip-10-242-11-177`、`sync_rules.py` 必须带子命令三条已逐一核实属实。29 条都是落实上的漏改，无需用户重新取舍，已在计划第三版改完，处置见计划第二部分第五节「第二轮的处置」。
+
+## 实施阶段的审查（2026-12-05 美东 17:45–18:50）
+
+每轮都是 Claude `sonnet` 子代理与经 Codex CLI 调用的 Sol 各一，互不看结论；Sol 均为 `gpt-6.2-sol`／`high`／只读沙箱（读自会话记录）。`sonnet` 的报告只在会话里交回，要点已写进各合并提交的正文；Sol 的报告原文归档在本目录。
+
+| 对象 | 轮次 | sonnet | Sol | 文件 |
+|---|---|---|---|---|
+| S2 规则 | 1（648c6ed） | 1 条／1 blocking | 10 条／2 blocking | `s2-premerge-sol-round1.md` |
+| S2 规则 | 2（9373c34） | PASS | 2 条 major／0 blocking | `s2-premerge-sol-round2.md` |
+| S1 脚本 | 1（e4e08b4） | 9 条／1 blocking | 16 条／5 blocking | `s1-premerge-sol-round1.md` |
+| S1 脚本 | 2（1ea7b33） | 7 条／1 blocking | 15 条／7 blocking | `s1-premerge-sol-round2.md` |
+| S1 脚本 | 3（697525e） | PASS | 7 条／3 blocking | `s1-premerge-sol-round3.md` |
+| S1 脚本 | 4（7a85e5f） | PASS | 3 条／2 blocking | `s1-premerge-sol-round4.md` |
+| 合并后（5a00fa1） | — | PASS（1 条非阻塞） | 7 条／1 blocking | `postmerge-sol.md`、`postmerge-sol-prompt.md` |
+
+S1 两轮未过后交用户裁决，用户原话：「只修误判后合并」。此后只把「正常使用下会误判通过」的问题当阻塞项，其余写进 `docs/claude-calls-codex.md` 的「已知局限」。合并后审查那一次是用合入的 `scripts/codex_call.py tui` 发起、`collect` 收集的：`CODEX_CALL=PASS call=review-1205184716-7a2f role=review model=gpt-6.2-sol effort=high sandbox=read-only subagents=1 depth=1 sub_bad=0`。
