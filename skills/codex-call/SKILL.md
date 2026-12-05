@@ -70,6 +70,8 @@ cc collect --call <o>/<编号>/call.json            # 可重复执行，extra_tu
 cc resume --call <o>/<编号>/call.json --prompt <p2> [--effort high]
 # 事后复核
 cc verify --call <o>/<编号>/call.json [--turn n]
+# 交互界面取完结果后关会话（不要直接 tmux kill-session）
+cc close --call <o>/<编号>/call.json
 ```
 
 路径参数都会按当前目录转成绝对路径写进 call.json，之后在哪个目录跑 `collect`／`verify` 都一样。`tui` 把整份提示词作为一个命令行参数，超过 100 KiB 即 `REFUSED reason=prompt_too_large`：大段内容（diff、长文档）先写进文件，提示词里只给路径让 Codex 自己读。核验会等后代子代理跑完，默认最多 60 秒（`--subagent-wait` 可调），仍未完成即 `UNVERIFIED reason=subagent_running`，可稍后再 `cc verify --call …`。
@@ -78,7 +80,7 @@ cc verify --call <o>/<编号>/call.json [--turn n]
 
 ## 起跑当轮开终端标签
 
-`tui` 起跑的当轮就打开终端标签运行脚本打印的 `tmux attach -t '=cc-codex-<编号>'` 给用户看。review、think、draw 取完结果后按确切会话名关掉；chat、operate 留给用户，用户说结束再关。
+`tui` 起跑的当轮就打开终端标签运行脚本打印的 `tmux attach -t '=cc-codex-<编号>'` 给用户看。review、think、draw 取完结果（collect 已给出判定）后用 `cc close --call <o>/<编号>/call.json` 关会话；chat、operate 留给用户，用户说结束后再 close。不要直接 `tmux kill-session`：没有 close 标记时，会话消失而退出码缺失会被判成 `exited`，已保存的 PASS 会被改写。
 
 ## 结果怎么采信
 
@@ -105,7 +107,7 @@ cc verify --call <o>/<编号>/call.json [--turn n]
 
 ## 清理（R5）
 
-tmux 会话名 `cc-codex-<调用编号>`。清理只用 `tmux kill-session -t '=确切名'`，删前删后各跑一次 `tmux ls`；chat、operate 的会话不由脚本或主会话自行关闭。
+tmux 会话名 `cc-codex-<调用编号>`。交互界面的会话一律用 `cc close --call <call.json>` 关闭：它要求该调用已有保存的判定（没有即 `REFUSED reason=bad_args`，先 collect），在锁内写入 `closed_at`（美东）与 `closed_by_caller=true`，再执行 `tmux kill-session -t '=确切名'`（会话已不存在也算成功），输出 `CODEX_CLOSE=PASS call=<编号> session=<名>`。不要直接 `tmux kill-session`。删前删后各跑一次 `tmux ls`；review、think、draw 取完结果后 close，chat、operate 由用户说结束后再 close。`--detach` 的会话在命令结束后自行退出。
 
 ## 安装
 

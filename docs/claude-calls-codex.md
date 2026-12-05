@@ -62,6 +62,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `collect --call <call.json> [--timeout 秒] [--subagent-wait 秒]` | 交互界面与 `--detach` | 先看 call.json 里已持久化的退出码，非 0 即 `FAIL reason=exit`（交互界面与后台都一样，先于任何绑定与歧义判断）。交互界面：找修改时间不早于起始时间、没有父会话、某轮第一条真实用户消息首行恰为 `CODEX_CALL_ID=<编号>` 的记录，恰好一条才绑定。`--detach`：先从 `events.jsonl` 的 `thread.started` 绑定线程，再在该线程里绑定轮次，PASS 必须有已持久化的退出码 0。默认等 1800 秒 |
 | `resume --call <call.json> --prompt F [--effort E] [--subagent-wait 秒]` | 本脚本记录的非交互 review | 主机检查先于读调用文件；加锁分配新一轮编号 `<编号>.r<n>`（并发续审得到不同的 n）；`codex exec resume <thread> ... -c sandbox_mode="read-only" ... --output-schema S -o report.r<n>.md -`；新一轮沙箱不是只读或工作目录与首轮不同 → `RESUME=UNSUPPORTED reason=<sandbox|cwd>`；首轮目录证据缺失 → UNVERIFIED |
 | `verify --call <call.json> [--turn n]`；`verify --rollout-dir DIR --thread ID --turn ID --expect-model M --expect-effort E [--expect-sandbox S] [--expect-approval A] [--expect-cwd D]` | — | `--call` 形式重新确认报告文件存在且非空、父记录末行写完，按 call.json 记录的实际运行方式做与 collect 相同的退出检查（交互界面会话已消失而退出码缺失 → `exited`；已保存的 `exit`／`exited` 判定在退出码已为 0 之前保持 FAIL），并在打印判定前把本次核验结果（含后代命令与工具清单、sub_review）写回 call.json；第二种形式用于历史样本与单测；`--turn` 为负或 `--expect-effort` 拼错即 `bad_args` |
+| `close --call <call.json>` | 交互界面的调用 | 主机检查照常；要求该调用已有保存的判定（PASS 或 FAIL，没有即 `REFUSED reason=bad_args`，提示先 collect；不是交互界面调用即 `role_mode`）；在锁内写入 `closed_at`（美东）与 `closed_by_caller=true`，再执行 `tmux kill-session -t '=<会话名>'`（会话已不存在也算成功）。之后 `collect`／`verify --call` 遇到「会话已消失而退出码缺失」时，已保存的 PASS 不再被改写为 `exited`（其余核验照常）；没有 close 标记时行为不变。review、think、draw 取完结果后用 `close` 关会话，不要直接 `tmux kill-session`；chat、operate 由用户说结束后再 close |
 
 参数检查（顺序固定，任一不过即 `CODEX_CALL=REFUSED reason=…`，不起任何进程、不读目录）：① 参数与主机检查——主机检查（`machine_config`／`machine_unknown`／`aws_host`）→ `role_mode` → `bad_args`（强度值不认识）→ `effort_below_medium` → `luna_effort` → `model_not_in_family`；② 输入文件检查（提示词、调用方目录、schema、图片，缺失为 `CODEX_CALL=FAIL reason=input_missing`）；③ 仅 `tui`：`--send-task` 的角色检查（用在 operate 之外为 `role_mode`）与提示词大小（`prompt_too_large`）。之后才读模型目录。计划给的五项相对顺序不变，`bad_args` 与主机检查的两个新原因按协调方裁定插入。
 
@@ -110,8 +111,9 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=UNVERIFIED` | `subagent_fields` | 后代某轮已完成却没有 `turn_context` |
 | `CODEX_CALL=PASS call=… role=… model=… effort=… sandbox=… thread=… turn=… subagents=<n> depth=<d> sub_bad=0 sub_review=<none|needed> external_tools=<…> sub_external_tools=<…>` | — | 全部核验通过 |
 | `CODEX_CALL=STARTED call=… mode=<tui|detach> session=…` | — | 起跑提示，不是判定 |
+| `CODEX_CLOSE=PASS call=<编号> session=<名>` | — | 已写入 `closed_at`／`closed_by_caller=true` 并按确切名关掉交互界面的 tmux 会话（会话已不存在也算成功） |
 | `CODEX_COLLECT=PASS call=… thread=… turn=… extra_turns=<n>` | — | 绑定成功且报告已写出；随后一行 `CODEX_CALL=` 给核验结果 |
-| `CODEX_COLLECT=FAIL` | `timeout`／`exited` | 等到超时；会话已消失却没有完成事件，或交互界面会话已消失而退出码仍缺失（含 `tui.exit.log` 记了写回失败），即使绑定轮已完成也不 PASS |
+| `CODEX_COLLECT=FAIL` | `timeout`／`exited` | 等到超时；会话已消失却没有完成事件，或交互界面会话已消失而退出码仍缺失（含 `tui.exit.log` 记了写回失败），即使绑定轮已完成也不 PASS；例外：经 `close` 正常关闭且已保存 PASS 的会话不判 `exited` |
 | `CODEX_COLLECT=FAIL` | `exit` | 已持久化的非 0 退出码：交互界面与后台都在任何绑定、歧义判断之前先查，会话已消失时重读一次，核验后写回判定时在同一把锁内再重读一次（只有 `run --detach` 的调用在型号不可用时另带 `detail=model_unavailable` 与 `next_model=`；交互界面不保存 stderr，只报 `reason=exit`）；判 `exit`／`exited` 时把判定存进 call.json，之后 `verify --call` 只有在退出码已为 0 时才可改写 |
 | `CODEX_COLLECT=FAIL` | `empty_report` | 绑定轮没有非空的最终回答 |
 | `CODEX_COLLECT=UNVERIFIED` | `no_match`／`ambiguous`／`no_thread`／`duplicate_rollout` | 没有、或不止一条匹配的记录；`--detach` 事件流里没有 thread；同一线程多份记录 |

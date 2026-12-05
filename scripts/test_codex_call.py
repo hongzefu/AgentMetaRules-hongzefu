@@ -1527,6 +1527,62 @@ class TestPostMerge(Base):
         self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=2", rc, 1)
 
 
+class TestClose(Base):
+    """close 子命令：经 close 正常关闭的会话不把已保存的 PASS 改写成 exited。"""
+
+    def _tui_pass(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        cpath = self.only_call_json()
+        call = cc.read_json(cpath)
+        make_rollout(self.day, tid(), [(tid(), "gpt-6.2-sol", "high", "read-only",
+                                        f"CODEX_CALL_ID={call['call_id']}\nx", [], "报告")], cwd=str(self.work))
+        self.alive.write_text("")  # 会话仍在、退出码未写回
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=PASS call={ID} thread=\S+ turn=\S+ extra_turns=0", rc, 0)
+        return cpath, call
+
+    def test_collect_pass_close_then_verify_still_pass(self):
+        cpath, call = self._tui_pass()
+        rc, out = self.cli("close", "--call", str(cpath))
+        self.assert_line(out, rf"CODEX_CLOSE=PASS call={ID} session=cc-codex-{ID}", rc, 0)
+        tm = [json.loads(x) for x in self.tmux_log.read_text().splitlines()]
+        self.assertIn(["kill-session", "-t", f"=cc-codex-{call['call_id']}"], tm)
+        self.alive.unlink()  # 会话已被关掉
+        c = cc.read_json(cpath)
+        self.assertTrue(c["closed_by_caller"])
+        self.assertTrue(c["closed_at"])
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=review .*", rc, 0)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=PASS call={ID} thread=\S+ turn=\S+ extra_turns=0", rc, 0)
+        self.assertEqual(cc.read_json(cpath)["turns"][0]["verdict"], "PASS")
+
+    def test_killed_without_close_is_exited(self):
+        cpath, call = self._tui_pass()
+        self.alive.unlink()  # 直接杀会话，没有 close 标记
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exited call={ID} role=review", rc, 1)
+
+    def test_close_without_verdict_refused(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        cpath = self.only_call_json()
+        rc, out = self.cli("close", "--call", str(cpath))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=bad_args detail=no_saved_verdict_run_collect_first", rc, 2)
+        self.assertNotIn("kill-session", self.tmux_log.read_text())
+
+    def test_close_refused_on_aws_and_non_tui(self):
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        cpath = self.only_call_json()
+        rc, out = self.cli("close", "--call", str(cpath))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=role_mode detail=close_only_tui", rc, 2)
+        os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-177"
+        rc, out = self.cli("close", "--call", str(cpath))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=aws_host detail=\S+", rc, 2)
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=1).run(suite)
