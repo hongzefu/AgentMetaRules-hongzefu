@@ -3,13 +3,13 @@
 本文件是各机器全局 `CLAUDE.md`（`$CLAUDE_CONFIG_DIR/CLAUDE.md`，默认 `~/.claude/CLAUDE.md`）里 `common-global` 标记块的正本。全局文件对本机**所有目录、所有会话**生效，包括没有接入正本的目录（例如直接在工作盘根目录开的会话），所以这里只放一份**自包含的摘录**：语言（第 1 条）、子代理派发政策（`AGENTS.md` 第 26 条与 `CLAUDE.md`「Workflow 与 Agent 模型」）、跨会话沟通（第 28 条）、uv（第 3 条）、detached tmux（第 7 条）、Monitor（`CLAUDE.md`「Monitor 工具」）、git 提交纪律（第 11 条）、开工与提交后的同步检查（第 29 条与 `CLAUDE.md`「hook 配置」）、对外发送确认（第 30 条）、文件传输与 CPU 任务（第 31 条）、产出归档（第 32 条）、等待点并行（第 33 条）。不 `@` 导入正本——双份注入每会话多占约 30k token（见 README「维护规则」）。
 
 - **优先级**：接入正本的仓库里以仓库内 `AGENTS.md` / `CLAUDE.md` 标记块为准（更完整），本块只是兜底，两者冲突按仓库内规则执行。
-- **维护**：改第 1、3、7、11、26、28、29、30、31、32、33、34、35、36 条或 `CLAUDE.md` Agent／Monitor／hook 节时，**同一正本 commit 里同步改本文件**，不得只改一处；回流机制见 `AGENTS.md` 第 25 条「全局配置也是回流目标」（目标名 `global-claude`；全局文件不能用子模块，每次开工在本机正本 clone 里 fetch 快进后 `check`／`apply --repo global-claude`）。
+- **维护**：改第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37 条或 `CLAUDE.md` Agent／Monitor／hook 节时，**同一正本 commit 里同步改本文件**，不得只改一处；回流机制见 `AGENTS.md` 第 25 条「全局配置也是回流目标」（目标名 `global-claude`；全局文件不能用子模块，每次开工在本机正本 clone 里 fetch 快进后 `check`／`apply --repo global-claude`）。
 - **机器专属**内容（路径、集群有无、凭据、配置目录、正本 clone 位置）写在全局文件的标记外，骨架见 [`templates/CLAUDE.global.md`](templates/CLAUDE.global.md)，MacBook 用 [`templates/CLAUDE.global.macbook.md`](templates/CLAUDE.global.macbook.md)。
 
 <!-- AGENTMETARULES:BEGIN common-global -->
 ## 通用规则（AgentMetaRules 正本摘录，勿手改）
 
-本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34、35、36 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
+本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
 
 ### 语言：始终使用简体中文
 
@@ -161,4 +161,10 @@
 - **逐张存原图**：打开后立即点「Full Image」（工具栏约 2 秒自动隐藏）→ 关掉重开，确认按钮已消失 → 长按图片选「Save Image」→ 以「Saved to Photos」为准。
 - **核数以条目为准**：从顶到底逐屏，逐条点开读状态栏时间与文件名，相邻两屏重叠一条；顶部看发送人头像，底部看分隔线且再翻不动。不用文件哈希去重判断总数，重复发送的也算。判定行 `WECHAT_EXPORT=PASS|FAIL entries=<n> saved_original=<n> received=<n>`。
 - **交付**：AirDrop 本机，按照片总数的增量核张数；Mac 端用 `kMDItemDateAdded` 找文件，`_raw` 为原图；打包用 `ditto -c -k --norsrc --noextattr --keepParent`，解压后逐个 `cmp`；含个人信息的图片不进 git，交付位置先问用户。不把活推回给用户。
+
+### 长时间、没有回头路的操作先做对抗验证（`AGENTS.md` 第 37 条摘录，2026-12-05）
+
+- **适用**：预计约 10 分钟以上，或中途出错就无法挽回的操作（长时间录屏／录制、批量电脑控制、一次性采集、长传输后删源、起跑训练或建库、批量删除覆盖、一连串对外发送）。
+- **做法**：先写清每步命令、开始与结束方式、产物落点、怎么确认落盘、失败处置；派一个只读对抗验证子代理（Claude `sonnet`）审：机制是否实测清楚、是否逐段落盘、有无竞态与外部打断、有无更简单可靠的做法，交回 `PRE_RUN_REVIEW=PASS|FAIL findings=<n>`；FAIL 先改方案再审。
+- **短测与分段**：没测过的工具先用几秒短跑测清开始、结束、保存方式；长产出切成短段、每段确认文件存在且可读再开下一段；不靠发信号强行结束行为不清楚的进程。实测：`screencapture -v` 发 SIGTERM 后不写文件，`-V <秒数>` 自然结束才可靠。
 <!-- AGENTMETARULES:END common-global -->
