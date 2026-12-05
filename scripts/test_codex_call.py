@@ -92,8 +92,7 @@ model = opt("-m")
 interactive = "exec" not in args
 resume = (not interactive) and len(args) > 1 and args[1] == "resume"
 unavail = [x for x in os.environ.get("FAKE_CODEX_UNAVAILABLE", "").split(",") if x]
-after_thread = os.environ.get("FAKE_CODEX_UNAVAILABLE_AFTER_THREAD") == "1"
-if model in unavail and not after_thread:
+if model in unavail:
     sys.stderr.write("Error: model %s not found\n" % model); sys.exit(1)
 prompt = args[-1] if interactive else sys.stdin.read()
 root = os.environ["FAKE_CODEX_SESSIONS"]
@@ -139,24 +138,6 @@ def turn(text, msg, complete=True):
         rs.append({"timestamp": ts, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t,
                    "last_agent_message": msg}})
     return rs
-if model in unavail and after_thread:
-    recs += turn(prompt, None, complete=False)
-    if os.environ.get("FAKE_CODEX_ACTIVITY_BEFORE_FAIL") == "1":
-        recs.append({"timestamp": ts, "type": "response_item", "payload": {"type": "function_call",
-                     "name": "exec_command", "arguments": "{}", "internal_chat_message_metadata_passthrough":
-                     {"turn_id": recs[-1]["payload"]["turn_id"]}}})
-        out = opt("-o")
-        if out:
-            open(out, "w").write("半截报告")
-    with open(path, "a") as f:
-        for r in recs:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    print(json.dumps({"type": "thread.started", "thread_id": tid}))
-    if os.environ.get("FAKE_CODEX_EMIT_TURN_STARTED") == "1":
-        print(json.dumps({"type": "turn.started"}))
-    if os.environ.get("FAKE_CODEX_REPORT_BEFORE_FAIL") == "1" and opt("-o"):
-        open(opt("-o"), "w").write("已写出的报告")
-    sys.stderr.write("Error: model %s not found\n" % model); sys.exit(1)
 recs += turn(prompt, report)
 for i in range(int(os.environ.get("FAKE_CODEX_EXTRA_TURNS", "0"))):
     recs += turn("追加一句 %d" % i, "追加回答 %d" % i)
@@ -800,9 +781,9 @@ class TestRunEndToEnd(Base):
             "exec", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="medium"', "-c", 'approval_policy="never"',
             "-s", "read-only", "-C", str(self.work), "--skip-git-repo-check", "--json",
             "--output-schema", str(HERE.parent / "templates" / "codex_review_schema.json"),
-            "-o", str(d / "report.try1.md"), "-"])
+            "-o", str(d / "report.pending.md"), "-"])
         self.assertTrue((d / "report.md").exists())
-        self.assertFalse((d / "report.try1.md").exists())
+        self.assertFalse((d / "report.pending.md").exists())
         call = cc.read_json(cpath)
         self.assertEqual(call["turns"][0]["verdict"], "PASS")
         self.assertEqual(call["exit_code"], 0)
@@ -855,29 +836,11 @@ class TestRunEndToEnd(Base):
         self.assert_line(out, rf"CODEX_CALL=FAIL reason=empty_report call={ID} role=think thread=\S+ turn=\S+", rc, 1)
         self.assertFalse((self.only_call_json().parent / "report.md").exists())
 
-    def test_run_model_fallback_within_family(self):
-        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
-        rc, out = self.cli(*self.run_args("think"))
-        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=think model=gpt-6-astra .*", rc, 0)
-        self.assertEqual([a[a.index("-m") + 1] for a in self.exec_calls()], ["gpt-6.2-astra", "gpt-6-astra"])
-
-    def test_run_model_fallback_after_thread_started(self):
-        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
-        os.environ["FAKE_CODEX_UNAVAILABLE_AFTER_THREAD"] = "1"
-        rc, out = self.cli(*self.run_args("think"))
-        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=think model=gpt-6-astra .*", rc, 0)
-
-    def test_run_family_exhausted(self):
-        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra,gpt-6-astra"
-        rc, out = self.cli(*self.run_args("think"))
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=model_unavailable call={ID} role=think "
-                              rf"tried=gpt-6\.2-astra,gpt-6-astra", rc, 1)
-
     def test_explicit_model_no_fallback(self):
         os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.1-sol"
         rc, out = self.cli(*self.run_args("review", "--model", "gpt-6.1-sol"))
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1 detail=model_unavailable",
-                         rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-sol", rc, 1)
         self.assertEqual(len(self.exec_calls()), 1)
         self.assertFalse((self.only_call_json().parent / "report.md").exists())
 
@@ -1003,8 +966,10 @@ class TestDetach(Base):
         self.assertTrue(log.rstrip().endswith("EXIT_CODE=1"), log)
         self.assertEqual(cc.read_json(cpath)["exit_code"], 1)
         rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
-        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=1 detail=model_unavailable", rc, 1)
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1 detail=model_unavailable")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-sol", rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-sol")
 
     def test_detach_nonzero_exit(self):
         os.environ["FAKE_CODEX_EXIT"] = "4"
@@ -1328,29 +1293,8 @@ class TestRound3(Base):
                       (cpath.parent / "tui.exit.log").read_text())
 
     # 10
-    def test_no_fallback_after_activity(self):
-        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
-        os.environ["FAKE_CODEX_UNAVAILABLE_AFTER_THREAD"] = "1"
-        os.environ["FAKE_CODEX_ACTIVITY_BEFORE_FAIL"] = "1"
-        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
-                           "--out", str(self.out), "--subagent-wait", "0")
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
-                         rc, 1)
-        self.assertEqual(len(self.exec_calls()), 1)
-        self.assertFalse((self.only_call_json().parent / "report.md").exists())
-
-    def test_fallback_deletes_failed_try_report(self):
-        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
-        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
-                           "--out", str(self.out), "--subagent-wait", "0")
-        self.assertEqual(rc, 0, out)
-        d = self.only_call_json().parent
-        self.assertFalse((d / "report.try1.md").exists())
-        self.assertFalse((d / "report.try2.md").exists())
-        self.assertEqual(json.loads((d / "report.md").read_text())["verdict"], "PASS")
-
-    def test_model_text_in_events_does_not_trigger_fallback(self):
-        # R6：模型回答里出现「model not found」字样（在事件流里），stderr 干净 → 不回退
+    def test_model_text_in_events_no_model_detail(self):
+        # 模型回答里出现「model not found」字样（在事件流里），stderr 干净 → 不附 detail
         os.environ["FAKE_CODEX_EXIT"] = "2"
         os.environ["FAKE_CODEX_REPORT"] = "Error: model gpt-x not found"
         rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
@@ -1454,27 +1398,6 @@ class TestRound4(Base):
         self.assertEqual((r["verdict"], r["fields"]["subagents"]), ("PASS", 0), r)
 
     # 3
-    def test_no_fallback_when_turn_started_event(self):
-        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
-        os.environ["FAKE_CODEX_UNAVAILABLE_AFTER_THREAD"] = "1"
-        os.environ["FAKE_CODEX_EMIT_TURN_STARTED"] = "1"
-        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
-                           "--out", str(self.out), "--subagent-wait", "0")
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
-                         rc, 1)
-        self.assertEqual(len(self.exec_calls()), 1)
-
-    def test_no_fallback_when_report_written(self):
-        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
-        os.environ["FAKE_CODEX_UNAVAILABLE_AFTER_THREAD"] = "1"
-        os.environ["FAKE_CODEX_REPORT_BEFORE_FAIL"] = "1"
-        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
-                           "--out", str(self.out), "--subagent-wait", "0")
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
-                         rc, 1)
-        self.assertEqual(len(self.exec_calls()), 1)
-        self.assertFalse((self.only_call_json().parent / "report.md").exists())
-
     # 4
     def test_provenance_array_without_type_falls_back_to_prefix(self):
         cid = "review-1205200000-cccc"
@@ -1524,6 +1447,55 @@ class TestRound4(Base):
                            "--out", str(self.out), "--subagent-wait", "0")
         self.assertEqual(rc, 1, out)
         self.assertFalse((self.only_call_json().parent / "report.md").exists())
+
+
+class TestRound5(Base):
+    """第五轮：取消自动回退、verify --call 不改写 collect 的失败、模板插值里的派发。"""
+
+    def test_no_auto_fallback_gives_next_model(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-astra", rc, 1)
+        self.assertEqual([a[a.index("-m") + 1] for a in self.exec_calls()], ["gpt-6.2-astra"])
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
+
+    def test_lowest_model_has_no_next(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6-astra"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--model", "gpt-6-astra", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
+                         rc, 1)
+
+    def test_catalog_family_empty_is_model_unavailable(self):
+        (self.tmp / "catalog.json").write_text(json.dumps({"models": [{"slug": "gpt-6-luna", "visibility": "list"}]}))
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        self.assert_line(out, r"CODEX_CALL=FAIL reason=model_unavailable detail=\S+", rc, 1)
+
+    def test_verify_after_collect_exited_stays_fail(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        cpath = self.only_call_json()
+        sh = cpath.parent / "tui.sh"
+        sh.write_text(sh.read_text().replace(f"--call {cpath}", f"--call {cpath.parent / 'gone.json'}"))
+        self.run_script(sh)  # 交互轮完成，但退出码写回失败；tmux 已退出
+        self.assertIsNone(cc.read_json(cpath)["exit_code"])
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exited call={ID}( thread=\S+ turn=\S+)?", rc, 1)
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exited call={ID} role=review", rc, 1)
+        self.assertEqual(cc.read_json(cpath)["turns"][0]["reason"], "exited")
+        # 退出码此时已是 0（例如人工补写）才可重新核验为 PASS
+        cc.update_call(cpath, lambda c: c.update(exit_code=0))
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=review .*", rc, 0)
+
+    def test_template_interpolation_spawn(self):
+        self.assertTrue(cc.js_spawns("text(`${await tools.spawn_agent({})}`)"))
+        self.assertFalse(cc.js_spawns("text(`tools.spawn_agent`)"))
+        self.assertTrue(cc.js_spawns('x(`a ${tools["spawn_agent"]({})} b`)'))
 
 
 if __name__ == "__main__":

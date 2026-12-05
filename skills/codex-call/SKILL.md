@@ -18,7 +18,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 | chat | Astra 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上 |
 | operate | Sol 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上；Luna 只看不操作 |
 
-型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的；同步 `run` 启动因型号不可用失败时按版本从高到低试同族下一个，同族用尽即 `CODEX_CALL=FAIL reason=model_unavailable`，不跨族、不降强度。**`tui` 与 `run --detach` 不做型号回退**：启动失败由 `collect` 报 `FAIL reason=exit`（`--detach` 且 stderr 显示型号不可用时另带 `detail=model_unavailable`；`reason=model_unavailable` 只用于同步 `run` 的同族用尽与目录读不到），此时改用同步 `run`，或用 `--model` 指定同族下一代重起。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
+型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的一个，**只尝试一次，不自动换型号**（run、tui、--detach 都一样）。启动后因型号不可用失败报 `CODEX_CALL=FAIL reason=exit exit_code=<n> detail=model_unavailable next_model=<同族下一代>`（`--detach` 由 `collect` 报出同样字段）：由调用方看 `next_model`，用 `--model <next_model>` 重起；没有 `next_model` 说明同族已无更低一代，停下报告。`reason=model_unavailable` 只表示实时目录读不到或本族没有可见型号，不跨族、不降强度。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
 
 ## 何时调用
 

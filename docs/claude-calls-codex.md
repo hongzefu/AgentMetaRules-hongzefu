@@ -57,11 +57,11 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | 子命令 | 可用角色 | 要点 |
 |---|---|---|
 | `models` | — | 先做主机检查；`CODEX_MODELS=PASS sol=<m> astra=<m> luna=<m> cli=<版本>`；目录读不到或某族为空则 FAIL，不退回写死的型号 |
-| `run --role R --prompt F --cwd D --out O [--effort E] [--model M] [--schema S] [--image I] [--detach] [--subagent-wait 秒]` | review、think、explore、draw | `codex exec -m M -c model_reasoning_effort="E" -c approval_policy="never" -s <沙箱> -C <工作目录> --skip-git-repo-check --json [--output-schema S] -o report.md - < prompt.full.md > events.jsonl 2> stderr.log`；draw 的工作目录是 `<out>/<编号>/`；review 默认带审查 schema。`--detach` 写 `run.sh` 放进 detached tmux：输出 tee 到 `run.log`，退出码先经 `record-exit` 写进 call.json，写回成功才追加末行 `EXIT_CODE=<n>` 并以 Codex 自己的退出码退出，写回失败追加 `CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=<n>` 并以非 0 退出（`tui.sh` 同理，失败行写进 `tui.exit.log`）。同步路径每次尝试用独立的 `report.try<n>.md`／`events.try<n>.jsonl`／`stderr.try<n>.log`，`report.md` 只在退出码为 0 且唯一绑定成功之后才发布，失败时不留下 `report.md` |
+| `run --role R --prompt F --cwd D --out O [--effort E] [--model M] [--schema S] [--image I] [--detach] [--subagent-wait 秒]` | review、think、explore、draw | `codex exec -m M -c model_reasoning_effort="E" -c approval_policy="never" -s <沙箱> -C <工作目录> --skip-git-repo-check --json [--output-schema S] -o report.pending.md - < prompt.full.md > events.jsonl 2> stderr.log`；draw 的工作目录是 `<out>/<编号>/`；review 默认带审查 schema。`--detach` 写 `run.sh` 放进 detached tmux：输出 tee 到 `run.log`，退出码先经 `record-exit` 写进 call.json，写回成功才追加末行 `EXIT_CODE=<n>` 并以 Codex 自己的退出码退出，写回失败追加 `CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=<n>` 并以非 0 退出（`tui.sh` 同理，失败行写进 `tui.exit.log`）。同步路径只尝试一次、不自动换型号；codex 的 `-o` 先写到 `report.pending.md`，`report.md` 只在退出码为 0 且唯一绑定成功之后才发布，失败时不留下 `report.md` |
 | `tui --role R --prompt F --cwd D --out O [--effort E] [--model M] [--send-task]` | review、think、draw、chat、operate | 写 `tui.sh`（codex 退出后把退出码写回 call.json），`tmux new-session -d -x 120 -y 40 -s cc-codex-<编号>`；chat、operate 不传审批与沙箱，用精简头；整份提示词作为一个命令行参数，超过 100 KiB 拒绝 |
 | `collect --call <call.json> [--timeout 秒] [--subagent-wait 秒]` | 交互界面与 `--detach` | 先看 call.json 里已持久化的退出码，非 0 即 `FAIL reason=exit`（交互界面与后台都一样，先于任何绑定与歧义判断）。交互界面：找修改时间不早于起始时间、没有父会话、某轮第一条真实用户消息首行恰为 `CODEX_CALL_ID=<编号>` 的记录，恰好一条才绑定。`--detach`：先从 `events.jsonl` 的 `thread.started` 绑定线程，再在该线程里绑定轮次，PASS 必须有已持久化的退出码 0。默认等 1800 秒 |
 | `resume --call <call.json> --prompt F [--effort E] [--subagent-wait 秒]` | 本脚本记录的非交互 review | 主机检查先于读调用文件；加锁分配新一轮编号 `<编号>.r<n>`（并发续审得到不同的 n）；`codex exec resume <thread> ... -c sandbox_mode="read-only" ... --output-schema S -o report.r<n>.md -`；新一轮沙箱不是只读或工作目录与首轮不同 → `RESUME=UNSUPPORTED reason=<sandbox|cwd>`；首轮目录证据缺失 → UNVERIFIED |
-| `verify --call <call.json> [--turn n]`；`verify --rollout-dir DIR --thread ID --turn ID --expect-model M --expect-effort E [--expect-sandbox S] [--expect-approval A] [--expect-cwd D]` | — | `--call` 形式重新确认报告文件存在且非空、父记录末行写完，并在打印判定前把本次核验结果（含后代命令与工具清单、sub_review）写回 call.json；第二种形式用于历史样本与单测；`--turn` 为负或 `--expect-effort` 拼错即 `bad_args` |
+| `verify --call <call.json> [--turn n]`；`verify --rollout-dir DIR --thread ID --turn ID --expect-model M --expect-effort E [--expect-sandbox S] [--expect-approval A] [--expect-cwd D]` | — | `--call` 形式重新确认报告文件存在且非空、父记录末行写完，按 call.json 记录的实际运行方式做与 collect 相同的退出检查（交互界面会话已消失而退出码缺失 → `exited`；已保存的 `exit`／`exited` 判定在退出码已为 0 之前保持 FAIL），并在打印判定前把本次核验结果（含后代命令与工具清单、sub_review）写回 call.json；第二种形式用于历史样本与单测；`--turn` 为负或 `--expect-effort` 拼错即 `bad_args` |
 
 参数检查（顺序固定，任一不过即 `CODEX_CALL=REFUSED reason=…`，不起任何进程、不读目录）：主机检查（`machine_config`／`machine_unknown`／`aws_host`）→ `role_mode` → `bad_args`（强度值不认识）→ `effort_below_medium` → `luna_effort` → `model_not_in_family`；之后才查输入文件（缺失为 `CODEX_CALL=FAIL reason=input_missing`）与 tui 的提示词大小（`prompt_too_large`）。计划给的五项相对顺序不变，`bad_args` 与主机检查的两个新原因按协调方裁定插入。
 
@@ -88,8 +88,8 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=REFUSED` | `model_not_in_family` | `--model` 不属本角色模型族 |
 | `CODEX_CALL=REFUSED` | `prompt_too_large` | tui 的提示词超过 100 KiB |
 | `CODEX_CALL=FAIL` | `input_missing` | 提示词、调用方目录、schema、图片或 call.json 不存在，或 call.json 解析不了 |
-| `CODEX_CALL=FAIL` | `model_unavailable` | 仅同步 `run`：同族型号全部启动失败且没有产生任何有内容的轮次（`tried=` 列出）；或实时目录读不到／本族与 Luna 族没有可见型号（`detail=`）。后台与交互界面的型号失败一律报 `exit`，诊断放 `detail=model_unavailable` |
-| `CODEX_CALL=FAIL` | `exit` | 已知非 0 退出码，优先于一切（只带 `exit_code=`，不带 thread／turn；stderr 显示型号不可用时另带 `detail=model_unavailable`）。collect 与 `verify --call` 在写回判定的同一把锁内重读 call.json 的退出码，核验期间写成非 0 也会覆盖此前算出的 PASS；tmux 起不来；`record-exit` 写回失败（只出现在 `run.log` 或 `tui.exit.log`） |
+| `CODEX_CALL=FAIL` | `model_unavailable` | 只剩一种情形：实时目录读不到，或本族／Luna 族在目录里没有可见型号（`detail=`）。启动后因型号不可用失败一律报 `exit` |
+| `CODEX_CALL=FAIL` | `exit` | 已知非 0 退出码，优先于一切（只带 `exit_code=`，不带 thread／turn；stderr 显示型号不可用时另带 `detail=model_unavailable`，并在同族有更低一代时给出 `next_model=<型号>` 供调用方用 `--model` 重起，脚本不自动换）。collect 与 `verify --call` 在写回判定的同一把锁内重读 call.json 的退出码，核验期间写成非 0 也会覆盖此前算出的 PASS；tmux 起不来；`record-exit` 写回失败（只出现在 `run.log` 或 `tui.exit.log`） |
 | `CODEX_CALL=FAIL` | `model`／`effort`／`sandbox`／`approval`／`cwd` | 绑定轮的实际值与请求值不符（强度为低于请求值） |
 | `CODEX_CALL=FAIL` | `schema` | 带 schema 的报告未通过字段校验 |
 | `CODEX_CALL=FAIL` | `subagent_model` | 任一层后代不是 Luna 族／high，或派发参数 `fork_turns` 不是 `none` |
@@ -110,7 +110,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=STARTED call=… mode=<tui|detach> session=…` | — | 起跑提示，不是判定 |
 | `CODEX_COLLECT=PASS call=… thread=… turn=… extra_turns=<n>` | — | 绑定成功且报告已写出；随后一行 `CODEX_CALL=` 给核验结果 |
 | `CODEX_COLLECT=FAIL` | `timeout`／`exited` | 等到超时；会话已消失却没有完成事件，或交互界面会话已消失而退出码仍缺失（含 `tui.exit.log` 记了写回失败），即使绑定轮已完成也不 PASS |
-| `CODEX_COLLECT=FAIL` | `exit` | 已持久化的非 0 退出码：交互界面与后台都在任何绑定、歧义判断之前先查，会话已消失时重读一次，核验后写回判定时在同一把锁内再重读一次（后台型号不可用另带 `detail=model_unavailable`） |
+| `CODEX_COLLECT=FAIL` | `exit` | 已持久化的非 0 退出码：交互界面与后台都在任何绑定、歧义判断之前先查，会话已消失时重读一次，核验后写回判定时在同一把锁内再重读一次（后台型号不可用另带 `detail=model_unavailable` 与 `next_model=`）；判 `exit`／`exited` 时把判定存进 call.json，之后 `verify --call` 只有在退出码已为 0 时才可改写 |
 | `CODEX_COLLECT=FAIL` | `empty_report` | 绑定轮没有非空的最终回答 |
 | `CODEX_COLLECT=UNVERIFIED` | `no_match`／`ambiguous`／`no_thread`／`duplicate_rollout` | 没有、或不止一条匹配的记录；`--detach` 事件流里没有 thread；同一线程多份记录 |
 | `RESUME=UNSUPPORTED` | `sandbox`／`cwd` | 续接那轮不是只读沙箱，或工作目录与首轮不同；续审改为新起 |
@@ -122,7 +122,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 - 本机是否 AWS：先按实际 hostname 最长前缀匹配 `machines` 段的键，命中带 `"_env": "aws"` 的条目即拒绝，`AGENTMETARULES_MACHINE` 不能覆盖这一否决；随后才处理强制键（不存在为 `machine_unknown`，指向 AWS 条目同样为 `aws_host`）。用下划线开头的键是因为 `sync_rules.py` 拒绝 `machines` 条目里不以下划线开头的未知键，下划线开头的键按注释放过。`sync-targets.json` 里 `ip-10-242-11-177` 已加此键。
 - 调用编号的时间部分为美东 `MMDDHHMMSS`，与实测样本 `review-1205173121-aff0` 一致；绑定只认该轮第一条真实用户消息：按用户消息的 `internal_chat_message_metadata_passthrough.content_item_metadata[].provenance.type` 识别，只认 `user`（`agents_md`、`harness`、`skills` 等是宿主注入）；来源字段缺失时才退回前缀判断（跳过以 `# AGENTS.md instructions`、`<environment_context`、`<user_instructions`、`<INSTRUCTIONS>` 开头的注入消息）的首行，正文中间引用的编号与续审轮次 `<编号>.r1` 都不会误配。
 - 实时目录读不到、或本族／Luna 族没有可见型号时，`run`／`tui` 输出 `CODEX_CALL=FAIL reason=model_unavailable detail=…`（与「同族全不可用」同一原因名）。
-- 「型号不可用」的识别（同步 `run`）：进程退出码非 0、**只看 stderr**（不扫描事件流，避免模型自己说了类似的话就触发回退）匹配 `model … not found|does not exist|unavailable|not supported|unknown|invalid|no access`、且有证据表明正文未开始：本次尝试的 `events.try<n>.jsonl` 里没有 `turn.started` 与任何 `item.*` 事件、没有写出非空报告、会话记录里本调用的轮次也没有工具调用、助手消息与完成事件（2026-12-05 真实事件流的类型为 `thread.started`、`turn.started`、`item.started`、`item.completed`、`turn.completed`）；证据不足以确认时不回退，保留原失败 `FAIL reason=exit detail=model_unavailable`。只有未给 `--model` 时才换同族下一个，回退前删除本次尝试的报告。**`--detach` 与 `tui` 不做型号回退**：启动失败由 collect 报 `FAIL reason=exit`（后台运行 stderr 显示型号不可用时另带 `detail=model_unavailable`）；需要回退时改用同步 `run` 或用 `--model` 指定下一代重起。
+- 型号不自动回退（2026-12-05 主会话裁定：自动回退三轮审查都查出误判路径）：没有 `--model` 时取实时目录里本族版本最高的一个，只尝试一次；非 0 退出一律 `CODEX_CALL=FAIL reason=exit exit_code=<n>`，**只看 stderr**（不扫描事件流）匹配 `model … not found|does not exist|unavailable|not supported|unknown|invalid|no access` 时附 `detail=model_unavailable`，同族有更低一代时同一行给出 `next_model=<型号>`，由调用方用 `--model` 重起。`--detach` 经 collect 报同样的字段。
 - 同一 call.json 的读改写用 `fcntl.flock` 串行化（锁文件 `call.json.lock`），临时文件名唯一。
 - 会话目录每次核验只按 `session_meta` 首行索引一次；事件流读到 `thread.started` 即停；刚结束的调用对「记录未出现、轮次未完成、末行未写完」做有限次读回重试（`CODEX_CALL_READ_RETRIES`，默认 5 次，间隔 `CODEX_CALL_POLL`）。
 - 外部工具：工具名不在 Codex 自带工具集合里（`exec`、`exec_command`、`apply_patch`、`spawn_agent` 等）即记为外部工具；`exec` 工具的 JS 代码里 `tools.<名>(` 调用的名字也计入。
@@ -148,6 +148,8 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 - 绑定轮已见完成事件但暂缺 `turn_context` 时，会直接给出 `UNVERIFIED reason=no_turn_context`，不再等待。
 - exec 代码里的派发只做常见写法的文本识别（去掉字符串与注释后找 `tools`／`collaboration` 的 `spawn_agent` 属性访问），别名、动态拼接等写法识别不到。
 - 续派只登记 `followup_task`（2026-12-05 真实记录中它会让目标子代理开新一轮，`send_message` 不会）；其他可能开新一轮的工具未登记。
+- 派发回执不是带 `task_name` 的 JSON 时一律按失败处理，不计入候选，可能因此漏报 `subagent_missing`。
+- 同一条用户消息里既有 `user` 来源项又有缺来源项时，只取 `user` 项的文本，缺来源项被丢弃。
 - 与本轮无关的未完成子记录（如只写了首行、尚无法判断归属的子会话）会让本轮保守地报 UNVERIFIED。
 
 ## 四、单测
@@ -158,7 +160,7 @@ uv run --no-project python scripts/test_codex_call.py
 
 不起真实 codex 与 tmux：临时目录里放假 codex（按参数写出与真实格式相同的会话记录，`task_started` 带 `turn_attribution`，支持 `debug models`、`--version`、`exec`、`exec resume` 与交互方式）和假 tmux（`new-session` 只记录参数、立即返回，不执行命令；`has-session` 按存活标记文件回答）。后台与交互界面的时序由测试分步驱动：先在会话仍存活时 collect（应超时），再手动执行 `run.sh`／`tui.sh`、写回退出码、删去存活标记，再 collect。每条 REFUSED／FAIL／UNVERIFIED 用例都断言完整判定行与退出码。
 
-覆盖：选型（gpt-6.2-astra 高于 gpt-6-astra、隐藏型号与 gpt-5.6 不选）；主机检查（强制键、hostname 前缀、拼错的强制键、配置缺失与损坏，models 与 resume 也拦）；参数检查的完整相对顺序与全部 REFUSED 原因；`bad_args` 与 `input_missing`；首行绑定（正文中间引用、第二条用户消息、`.r1` 前缀、同目录同秒、重复记录）；按轮核验与 `cwd`；真实样本的 2 个与 TUI 样本的 2 个 Luna 子代理；两层 Luna 递归；第二轮派出的子代理不计入首轮；派发参数解析不了、缺 `turn_attribution`、exec 代码里派子代理 → `subagent_unparsed`；子代理或孙代理仍在运行 → `subagent_running`，等待期间完成 → PASS；末行未写完、中间行损坏；`subagent_model`／`subagent_write`；后代完整参数与行号；schema；完整 argv；相对 schema 路径与含空格、中文的路径；空报告；同族回退（含已产生 thread 的情形）；续审按轮核验、`RESUME=UNSUPPORTED reason=sandbox|cwd`、并发续审得到 r1 与 r2；`--detach` 的超时、退出码未持久化、会话消失、型号不可用、非 0 退出、`record-exit` 失败不写 `EXIT_CODE=`；交互界面的 extra_turns、chat 不传沙箱、operate 发送行、提示词含 `$(…)` 不被 shell 再解释、空报告删旧报告、会话退出无完成、非 0 退出。第三轮补充：来源字段绑定（真实用户消息以 `# AGENTS.md instructions` 开头、第二条消息首行带编号时不绑定）、hostname 命中 AWS 不受强制键覆盖、`machine_config` 结构错误、交互界面已有完成事件但退出码 4 → `exit`、退出码先于歧义判断、派发参数缺项与方括号形式派发 → `subagent_unparsed`、父轮 B 续派 A 创建的子代理、多轮后代、只写首行的子记录 → `subagent_running`、`turn_attribution` 缺 `parent_turn_id`、`verify --call` 重查报告并回写、父记录末行未写完、`run.sh`／`tui.sh` 自身退出码（0、4、写回失败 125）、有内容的轮次后不回退、回退删除失败尝试的报告、事件流里的模型文字不触发回退。第四轮补充：等待后代期间退出码被写成非 0 → `exit`；交互界面会话已消失而退出码缺失 → `exited`；`verify --call` 重读退出码；父轮 B 续派 A 创建的子代理、B 的子轮尚未落盘 → 不 PASS，落盘完成后 PASS；失败的续派不计；事件流有 `turn.started` 或已写出报告时不回退；来源数组缺类型时按前缀规则；同名失败派发加成功重试；字符串与注释里的派发名不计；失败时不留 report.md。末行 `CODEX_CALL_TESTS=PASS n=<n>`。
+覆盖：选型（gpt-6.2-astra 高于 gpt-6-astra、隐藏型号与 gpt-5.6 不选）；主机检查（强制键、hostname 前缀、拼错的强制键、配置缺失与损坏，models 与 resume 也拦）；参数检查的完整相对顺序与全部 REFUSED 原因；`bad_args` 与 `input_missing`；首行绑定（正文中间引用、第二条用户消息、`.r1` 前缀、同目录同秒、重复记录）；按轮核验与 `cwd`；真实样本的 2 个与 TUI 样本的 2 个 Luna 子代理；两层 Luna 递归；第二轮派出的子代理不计入首轮；派发参数解析不了、缺 `turn_attribution`、exec 代码里派子代理 → `subagent_unparsed`；子代理或孙代理仍在运行 → `subagent_running`，等待期间完成 → PASS；末行未写完、中间行损坏；`subagent_model`／`subagent_write`；后代完整参数与行号；schema；完整 argv；相对 schema 路径与含空格、中文的路径；空报告；续审按轮核验、`RESUME=UNSUPPORTED reason=sandbox|cwd`、并发续审得到 r1 与 r2；`--detach` 的超时、退出码未持久化、会话消失、型号不可用、非 0 退出、`record-exit` 失败不写 `EXIT_CODE=`；交互界面的 extra_turns、chat 不传沙箱、operate 发送行、提示词含 `$(…)` 不被 shell 再解释、空报告删旧报告、会话退出无完成、非 0 退出。第三轮补充：来源字段绑定（真实用户消息以 `# AGENTS.md instructions` 开头、第二条消息首行带编号时不绑定）、hostname 命中 AWS 不受强制键覆盖、`machine_config` 结构错误、交互界面已有完成事件但退出码 4 → `exit`、退出码先于歧义判断、派发参数缺项与方括号形式派发 → `subagent_unparsed`、父轮 B 续派 A 创建的子代理、多轮后代、只写首行的子记录 → `subagent_running`、`turn_attribution` 缺 `parent_turn_id`、`verify --call` 重查报告并回写、父记录末行未写完、`run.sh`／`tui.sh` 自身退出码（0、4、写回失败 125）、事件流里的模型文字不附型号诊断。第四轮补充：等待后代期间退出码被写成非 0 → `exit`；交互界面会话已消失而退出码缺失 → `exited`；`verify --call` 重读退出码；父轮 B 续派 A 创建的子代理、B 的子轮尚未落盘 → 不 PASS，落盘完成后 PASS；失败的续派不计；来源数组缺类型时按前缀规则；同名失败派发加成功重试；字符串与注释里的派发名不计；失败时不留 report.md。第五轮：取消自动回退后，型号不可用只尝试一次并给出 `next_model`；目录里本族为空 → `model_unavailable`；collect 报 `exited` 后 `verify --call` 仍 FAIL，退出码补为 0 后才可 PASS；模板字符串 `${…}` 插值里的派发计入、纯模板文本不计。末行 `CODEX_CALL_TESTS=PASS n=<n>`。
 
 样本 `scripts/testdata/codex_rollouts/` 由 2026-12-05 MacBook 实测会话记录重建（two_turn_sol、luna_single、parent_two_luna 及两个子会话、tui_nonce_review 及两个子会话）：只保留核验消费的字段（`session_meta` 的 id／timestamp／cwd／source／parent_thread_id，`task_started` 的 turn_attribution，`task_complete`，`turn_context`，用户消息，工具调用与派发返回）；派发参数保持为可解析的完整内层 JSON，`message` 换成中文占位；删去 `gAAAA…` 密文、`base_instructions`、账号字段；本机会话目录替换为 `/tmp/sample`，家目录用户名替换为 `USER`；长文本截断并注明。单测 `TestSamples` 检查内外两层 JSON 都能解析、不含上述残留。
 
@@ -230,6 +232,6 @@ uv run --no-project python scripts/test_codex_call.py
 | 会话记录格式随版本变化 | 字段缺失输出 UNVERIFIED；本文记下实测版本 |
 | 每次约 8 万 token 固定开销 | 批量检索优先仍用 haiku |
 | workspace-write 下临时目录可写 | draw 的输出目录由脚本新建在调用方给定的 `--out` 下；不把它当作严格隔离 |
-| 「型号不可用」靠 stderr 文字识别 | 新版 CLI 报错措辞变化时可能识别不到，表现为 `reason=exit` 而不回退；首次真实调用时核对 |
+| 「型号不可用」靠 stderr 文字识别 | 新版 CLI 报错措辞变化时可能识别不到，表现为没有 `detail=model_unavailable`／`next_model=`；首次真实调用时核对 |
 
 盲区：没有超过 5 分钟的调用样本；32 个 Luna 并发、Codex 用量触顶时的表现未测；连接器与电脑控制在被调用的进程里是否真能成功执行未测，只确认在工具清单里；「用户确实在应用里看到了界面」只能查到 tmux 有客户端接上；operate 的实际操作效果不在验收内。脚本的真实调用路径（阶段 D 的六角色实跑、同秒并发、追加一轮、续审、后台运行）在本文写成时尚未跑过，结果由主会话补记。

@@ -35,7 +35,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import shlex
 import socket
 import subprocess
@@ -108,7 +107,40 @@ def _strip_js(src: str) -> Tuple[str, List[str]]:
             i = n if j < 0 else j + 2
             out.append(" ")
             continue
-        if ch in "'\"`":
+        if ch == "`":
+            # 模板字符串：纯文本按字符串处理，${…} 插值里的代码保留供扫描
+            j = i + 1
+            buf: List[str] = []
+            while j < n and src[j] != "`":
+                if src[j] == "\\" and j + 1 < n:
+                    buf.append(src[j + 1])
+                    j += 2
+                    continue
+                if src.startswith("${", j):
+                    depth, k = 1, j + 2
+                    while k < n and depth:
+                        if src[k] == "{":
+                            depth += 1
+                        elif src[k] == "}":
+                            depth -= 1
+                        k += 1
+                    inner, inner_strs = _strip_js(src[j + 2:k - 1])
+                    base = len(strs)
+                    strs.extend(inner_strs)
+                    inner = re.sub(r"__S(\d+)__", lambda m: f"__S{int(m.group(1)) + base}__", inner)
+                    strs.append("".join(buf))
+                    out.append(f"__S{len(strs) - 1}__ ")
+                    out.append(f"({inner}) ")
+                    buf = []
+                    j = k
+                    continue
+                buf.append(src[j])
+                j += 1
+            strs.append("".join(buf))
+            out.append(f"__S{len(strs) - 1}__")
+            i = j + 1
+            continue
+        if ch in "'\"":
             j = i + 1
             buf = []
             while j < n and src[j] != ch:
@@ -1153,45 +1185,11 @@ def bind_in_thread(root: Path, thread: str, call_id: str, need_complete: bool = 
     return None, reason
 
 
-START_EVENT_TYPES = {"turn.started"}  # 2026-12-05 真实事件流：thread.started／turn.started／item.started／item.completed／turn.completed
-
-
-def attempt_started(events: Path, report: Path, root: Path, call_id: str) -> bool:
-    """本次尝试是否已开始执行正文：事件流有轮次开始或 item 事件、写出了非空报告、或会话里本轮已有活动。"""
-    if read_text(report).strip():
-        return True
-    thread = None
-    for rec in read_jsonl_lines(events):
-        t = rec.get("type")
-        if t in START_EVENT_TYPES or (isinstance(t, str) and t.startswith("item.")):
-            return True
-        if t == "thread.started" and isinstance(rec.get("thread_id"), str):
-            thread = rec["thread_id"]
-    return bool(thread) and turn_has_activity(root, thread, call_id)
-
-
-def read_jsonl_lines(path: Path) -> List[dict]:
-    out = []
-    for line in read_text(path).splitlines():
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(rec, dict):
-            out.append(rec)
-    return out
-
-
-def turn_has_activity(root: Path, thread: str, call_id: str) -> bool:
-    """不重试地看一眼：本调用的轮次是否已开始且有工具调用、助手消息或完成事件（有则不得换型号重跑）。"""
-    try:
-        p = find_rollout(root, thread)
-    except DuplicateRollout:
-        return True  # 证据不明，不再重试
-    if p is None:
-        return False
-    ro = Rollout(p)
-    return any(ro.activity.get(t, 0) > 0 or t in ro.turn_completed for t in ro.turns_with_call_id(call_id))
+def model_detail(out: Path, next_model: Optional[str]) -> str:
+    """非 0 退出时的附加诊断：stderr 显示型号不可用 → detail=model_unavailable 与 next_model=<同族下一代>。"""
+    if not looks_model_unavailable(read_text(out / "stderr.log")):
+        return ""
+    return " detail=model_unavailable" + (f" next_model={next_model}" if next_model else "")
 
 
 # ---------------------------------------------------------------- 子命令：models
@@ -1241,10 +1239,15 @@ def prepare(sub: str, args: argparse.Namespace) -> Tuple[str, List[str], str]:
     luna = select_family(cat, "luna")
     if not luna:
         raise CatalogError("目录里没有可见的 Luna 族型号")
-    cands = [args.model] if args.model else select_family(cat, ROLES[args.role]["family"])
-    if not cands:
+    fam = select_family(cat, ROLES[args.role]["family"])
+    if not args.model and not fam:
         raise CatalogError(f"目录里没有可见的 {ROLES[args.role]['family']} 族型号")
-    return effort, cands, luna[0]
+    model = args.model or fam[0]
+    # 同族里版本低于所用型号的最高一个，供型号不可用时调用方用 --model 重起（脚本不自动换）
+    mv = parse_slug(model)[0]  # type: ignore[index]
+    lower = [m for m in fam if parse_slug(m)[0] < mv]  # type: ignore[index]
+    args.next_model = lower[0] if lower else None
+    return effort, [model], luna[0]
 
 
 def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna: str,
@@ -1271,6 +1274,7 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
         "schema": schema, "image": getattr(args, "image", None), "luna_model": luna,
         "sessions_root": args.sessions_root, "started_at": time.time(),
         "started_at_et": now_et().isoformat(timespec="seconds"),
+        "next_model": getattr(args, "next_model", None),
         "turns": [{"call_id": call_id, "prompt": "prompt.full.md", "report": "report.md", "model": model,
                    "effort": effort, "sandbox": spec["sandbox"], "approval": spec["approval"],
                    "cwd": workdir, "exit_code": None}],
@@ -1326,11 +1330,17 @@ def apply_exit_override(c: Dict[str, Any], idx: int, res: Dict[str, Any], mode: 
     """在持锁状态下调用：重读退出码覆盖判定。"""
     rec = c["turns"][idx]
     ec = rec.get("exit_code") if idx > 0 else c.get("exit_code", rec.get("exit_code"))
+    prev = rec.get("reason")
+    # verify --call 按 call.json 记录的实际运行方式做与 collect 相同的检查
+    eff_mode = ("tui" if c.get("mode") == "tui" and idx == 0 else "run") if mode == "verify" else mode
     if ec not in (None, 0):
         res.update(verdict="FAIL", reason="exit", fields={})
         res["details"]["exit_code"] = ec
-    elif mode == "tui" and ec is None and not tmux_alive(c.get("tmux_session")):
+    elif eff_mode == "tui" and ec is None and not tmux_alive(c.get("tmux_session")):
         res.update(verdict="FAIL", reason="exited", fields={})
+    elif mode == "verify" and prev in ("exit", "exited") and ec != 0:
+        # 已保存的 exit／exited 判定只有在退出码此时已是 0 时才可改写
+        res.update(verdict="FAIL", reason=prev, fields={})
 
 
 # ---------------------------------------------------------------- 子命令：run
@@ -1374,42 +1384,19 @@ def cmd_run(args: argparse.Namespace) -> int:
              f"log={q(str(log))} call_json={q(str(cpath))}")
         return 0
 
-    rc: Optional[int] = None
     used = cands[0]
     root = Path(call["sessions_root"])
-    exhausted = True
-    n_try = 0
-    for n_try, model in enumerate(cands, start=1):
-        # 每次尝试用独立的报告、事件流与 stderr 文件
-        rep_try, ev_try, err_try = (out / f"report.try{n_try}.md", out / f"events.try{n_try}.jsonl",
-                                    out / f"stderr.try{n_try}.log")
-        argv = exec_argv(model, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], rep_try)
-        with open(out / "prompt.full.md", "rb") as fin, open(ev_try, "wb") as fev, open(err_try, "wb") as ferr:
-            try:
-                rc = subprocess.run(argv, stdin=fin, stdout=fev, stderr=ferr).returncode
-            except OSError as e:
-                ferr.write(str(e).encode())
-                rc = 127
-        used = model
-        update_call(cpath, lambda c, m=model, r=rc: c["attempts"].append({"model": m, "exit_code": r}))
-        if rc != 0 and not args.model and looks_model_unavailable(read_text(err_try)):
-            # 只看 stderr；且有证据表明正文未开始（事件流里没有轮次开始与 item 事件、报告为空、会话里也没有活动）才回退
-            if not attempt_started(ev_try, rep_try, root, call_id):
-                with contextlib.suppress(FileNotFoundError):
-                    rep_try.unlink()
-                continue
-        exhausted = False
-        break
-    if n_try:
-        # 最终一次尝试的事件流与 stderr 发布为标准文件名；report.md 只在零退出且唯一绑定成功后发布
-        shutil.copyfile(out / f"events.try{n_try}.jsonl", out / "events.jsonl")
-        shutil.copyfile(out / f"stderr.try{n_try}.log", out / "stderr.log")
-    final_report = out / f"report.try{n_try}.md"
-    if exhausted:
-        update_call(cpath, lambda c: c.update(exit_code=rc))
-        tried = ",".join(a["model"] for a in read_json(cpath)["attempts"])
-        emit(f"CODEX_CALL=FAIL reason=model_unavailable call={call_id} role={args.role} tried={tried}")
-        return 1
+    # 只尝试一次，不自动换型号；codex 的 -o 先写到暂存文件，零退出且唯一绑定成功后才发布为 report.md
+    pending = out / "report.pending.md"
+    argv = exec_argv(used, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], pending)
+    with open(out / "prompt.full.md", "rb") as fin, open(out / "events.jsonl", "wb") as fev, \
+            open(out / "stderr.log", "wb") as ferr:
+        try:
+            rc: int = subprocess.run(argv, stdin=fin, stdout=fev, stderr=ferr).returncode
+        except OSError as e:
+            ferr.write(str(e).encode())
+            rc = 127
+    update_call(cpath, lambda c: c["attempts"].append({"model": used, "exit_code": rc}))
 
     def upd(c: Dict[str, Any]) -> None:
         c["model"] = used
@@ -1417,9 +1404,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         c["turns"][0].update(model=used, exit_code=rc)
     update_call(cpath, upd)
     if rc != 0:
-        # 已知非 0 退出码优先于一切；型号诊断放 detail
-        det = " detail=model_unavailable" if looks_model_unavailable(read_text(out / "stderr.log")) else ""
-        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} exit_code={rc}{det}")
+        # 已知非 0 退出码优先于一切；型号诊断放 detail，并给出同族下一代供调用方用 --model 重起
+        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} exit_code={rc}"
+             f"{model_detail(out, read_json(cpath).get('next_model'))}")
         return 1
     thread = thread_from_events(out / "events.jsonl")
     if thread is None:
@@ -1430,9 +1417,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         emit(f"CODEX_CALL=UNVERIFIED reason={why} call={call_id} role={args.role} thread={thread}")
         return 1
     res = finalize_bound(cpath, 0, thread, turn, 0, call["schema"], args.subagent_wait, report_from_rollout=False,
-                         report_src=final_report, mode="run")
+                         report_src=pending, mode="run")
     with contextlib.suppress(FileNotFoundError):
-        final_report.unlink()
+        pending.unlink()
     emit(format_call_line(res, call_id, args.role))
     return 0 if res["verdict"] == "PASS" else 1
 
@@ -1490,7 +1477,16 @@ def cmd_tui(args: argparse.Namespace) -> int:
 
 def _exit_detail(cpath: Path) -> str:
     """后台运行非 0 退出时的附加诊断：只看 stderr.log。"""
-    return " detail=model_unavailable" if looks_model_unavailable(read_text(cpath.parent / "stderr.log")) else ""
+    try:
+        nm = read_json(cpath).get("next_model")
+    except (OSError, ValueError):
+        nm = None
+    return model_detail(cpath.parent, nm)
+
+
+def _record_fail(cpath: Path, reason: str) -> None:
+    """collect 判 exit／exited 时把判定存进 call.json，之后 verify --call 不会把它改写成 PASS。"""
+    update_call(cpath, lambda c: c["turns"][0].update(verdict="FAIL", reason=reason) if c.get("turns") else None)
 
 
 def _persisted_exit(cpath: Path) -> Optional[int]:
@@ -1515,6 +1511,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     def fail_exit(ec: int) -> int:
         # 已持久化的非 0 退出码优先于一切，原因统一为 exit；型号诊断放进 detail
         det = _exit_detail(cpath) if detach else ""
+        _record_fail(cpath, "exit")
         emit(f"CODEX_COLLECT=FAIL reason=exit call={call_id} exit_code={ec}{det}")
         emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={role} exit_code={ec}{det}")
         return 1
@@ -1560,6 +1557,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
                 return 1
             if not alive:
                 # 会话已消失却没有已持久化的退出码
+                _record_fail(cpath, "exited")
                 emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id}")
                 return 1
         else:
@@ -1580,6 +1578,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
                 if not hits:
                     emit(f"CODEX_COLLECT=UNVERIFIED reason=no_match call={call_id}")
                 else:
+                    _record_fail(cpath, "exited")
                     emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id} turn={hits[0][1]}")
                 return 1
         if time.time() >= deadline:
@@ -1608,6 +1607,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     if res["reason"] == "exit":  # 核验期间写回了非 0 退出码
         return fail_exit(res["details"]["exit_code"])
     if res["reason"] == "exited":
+        _record_fail(cpath, "exited")
         emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id} thread={thread} turn={turn}")
         return 1
     if res["reason"] == "empty_report":
