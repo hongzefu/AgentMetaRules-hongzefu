@@ -1,0 +1,1509 @@
+#!/usr/bin/env python3
+"""codex_call.py 的单测（只用 unittest，不起真实 codex 与 tmux）。
+
+运行：``uv run --no-project python scripts/test_codex_call.py``，末行打印
+``CODEX_CALL_TESTS=PASS n=<用例数>`` 或 ``CODEX_CALL_TESTS=FAIL ...``。
+
+真实 codex 与 tmux 分别由临时目录里的假可执行文件替代（环境变量 CODEX_CALL_CODEX_BIN、CODEX_CALL_TMUX_BIN）：
+- 假 codex 按参数写出与真实格式相同的会话记录（session_meta／task_started 带 turn_attribution／turn_context／
+  task_complete），支持 ``debug models``、``--version``、``exec``、``exec resume`` 与交互方式；
+- 假 tmux 不执行命令：new-session 只记录参数并立即返回，has-session 按「存活标记文件」是否存在回答。
+  后台与交互界面的时序（日志追加、退出码写回、会话消失）由测试分步驱动。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import codex_call as cc  # noqa: E402
+
+SAMPLES = HERE / "testdata" / "codex_rollouts"
+SCRIPT = HERE / "codex_call.py"
+
+# 样本里的 thread / turn（样本由真实记录脱敏重建）
+SOL2_THREAD = "01a24837-f8d8-7081-81bc-289f27808330"
+SOL2_TURN1 = "01a24837-fc51-7ea2-8374-7ae1749a7e02"
+SOL2_TURN2 = "01a24839-867c-78e2-9da4-15c018e0a1af"
+PARENT_THREAD = "01a24837-f8d8-70b1-a74d-20864c5e960d"
+PARENT_TURN = "01a24837-fc9f-7060-a3a7-666274a94437"
+CHILD_A = "01a24838-164b-79b2-9aa0-312df1fa4d12"
+CHILD_B = "01a24838-2501-76d0-b57e-bd44e3ef2564"
+LUNA_THREAD = "01a24837-f8d7-7040-993c-65e67796853d"
+LUNA_TURN = "01a24837-fbce-7651-976b-346fdaf05dc1"
+TUI_THREAD = "01a24855-56f9-74e1-b012-b0650b984e09"
+TUI_TURN = "01a24855-572d-7e10-9dd9-3620d6e8de07"
+TUI_CHILD_A = "01a24855-8916-75f0-a619-d12d4de04194"
+TUI_CHILD_B = "01a24855-a67d-7150-8f3f-bfc6f183f06c"
+TUI_CALL_ID = "review-1205173121-aff0"
+
+CATALOG = {"models": [
+    {"slug": "gpt-6.2-sol", "visibility": "list"},
+    {"slug": "gpt-6.2-astra", "visibility": "list"},
+    {"slug": "gpt-6.1-terra", "visibility": "list"},
+    {"slug": "gpt-reserve", "visibility": "hide"},
+    {"slug": "gpt-6.1-sol", "visibility": "list"},
+    {"slug": "gpt-6-astra", "visibility": "list"},
+    {"slug": "gpt-6-sol", "visibility": "list"},
+    {"slug": "gpt-6-luna", "visibility": "list"},
+    {"slug": "gpt-6.3-sol", "visibility": "hide"},
+    {"slug": "gpt-5.6-sol", "visibility": "hide"},
+    {"slug": "gpt-5.6-terra", "visibility": "hide"},
+    {"slug": "gpt-5.6-luna", "visibility": "list"},
+    {"slug": "gpt-7-luna", "visibility": "hide"},
+    {"slug": "codex-auto-review", "visibility": "hide"},
+]}
+
+FAKE_CODEX = r'''
+import json, os, sys, uuid
+args = sys.argv[1:]
+log = os.environ.get("FAKE_CODEX_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps({"argv": args, "cwd": os.getcwd()}) + "\n")
+if args[:1] == ["--version"]:
+    print("codex-cli 9.9.9-fake"); sys.exit(0)
+if args[:2] == ["debug", "models"]:
+    sys.stdout.write(open(os.environ["FAKE_CODEX_CATALOG"]).read()); sys.exit(0)
+
+def opt(name, default=None):
+    return args[args.index(name) + 1] if name in args else default
+
+cfg = {}
+for i, a in enumerate(args):
+    if a == "-c":
+        k, v = args[i + 1].split("=", 1)
+        cfg[k] = v.strip('"')
+model = opt("-m")
+interactive = "exec" not in args
+resume = (not interactive) and len(args) > 1 and args[1] == "resume"
+unavail = [x for x in os.environ.get("FAKE_CODEX_UNAVAILABLE", "").split(",") if x]
+if model in unavail:
+    sys.stderr.write("Error: model %s not found\n" % model); sys.exit(1)
+prompt = args[-1] if interactive else sys.stdin.read()
+root = os.environ["FAKE_CODEX_SESSIONS"]
+day = os.path.join(root, "2026", "12", "05")
+os.makedirs(day, exist_ok=True)
+ts = "2026-12-05T22:00:00.000Z"
+if resume:
+    tid = args[2]
+    path = [os.path.join(day, n) for n in os.listdir(day) if n.endswith(tid + ".jsonl")][0]
+    recs = []
+else:
+    tid = str(uuid.uuid4())
+    path = os.path.join(day, "rollout-2026-12-05T22-00-00-%s.jsonl" % tid)
+    recs = [{"timestamp": ts, "type": "session_meta", "payload": {"id": tid, "timestamp": ts,
+             "cwd": opt("-C", os.getcwd()), "source": "cli" if interactive else "exec", "cli_version": "9.9.9"}}]
+sandbox = opt("-s") or cfg.get("sandbox_mode") or "workspace-write"
+if resume and os.environ.get("FAKE_CODEX_RESUME_SANDBOX"):
+    sandbox = os.environ["FAKE_CODEX_RESUME_SANDBOX"]
+effort = os.environ.get("FAKE_CODEX_ACTUAL_EFFORT") or cfg.get("model_reasoning_effort", "high")
+cwd = os.environ.get("FAKE_CODEX_CWD") or opt("-C") or os.getcwd()
+if resume and os.environ.get("FAKE_CODEX_RESUME_CWD"):
+    cwd = os.environ["FAKE_CODEX_RESUME_CWD"]
+report = os.environ.get("FAKE_CODEX_REPORT", json.dumps({"verdict": "PASS", "findings": []}))
+if os.environ.get("FAKE_CODEX_REPORT_NULL") == "1":
+    report = None
+
+def turn(text, msg, complete=True):
+    t = str(uuid.uuid4())
+    meta = {"turn_id": t}
+    rs = [
+        {"timestamp": ts, "type": "event_msg", "payload": {"type": "task_started", "turn_id": t,
+         "turn_attribution": {"turn_id": t, "parent_turn_id": None, "root_turn_id": t}}},
+        {"timestamp": ts, "type": "response_item", "payload": {"type": "message", "role": "user",
+         "content": [{"type": "input_text", "text": "# AGENTS.md instructions\n\n<INSTRUCTIONS>"}],
+         "internal_chat_message_metadata_passthrough": meta}},
+        {"timestamp": ts, "type": "response_item", "payload": {"type": "message", "role": "user",
+         "content": [{"type": "input_text", "text": text}], "internal_chat_message_metadata_passthrough": meta}},
+        {"timestamp": ts, "type": "turn_context", "payload": {"turn_id": t,
+         "model": os.environ.get("FAKE_CODEX_ACTUAL_MODEL") or model, "effort": effort,
+         "sandbox_policy": {"type": sandbox}, "approval_policy": cfg.get("approval_policy", "on-request"), "cwd": cwd}},
+    ]
+    if complete:
+        rs.append({"timestamp": ts, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t,
+                   "last_agent_message": msg}})
+    return rs
+recs += turn(prompt, report)
+for i in range(int(os.environ.get("FAKE_CODEX_EXTRA_TURNS", "0"))):
+    recs += turn("追加一句 %d" % i, "追加回答 %d" % i)
+with open(path, "a") as f:
+    for r in recs:
+        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+if not interactive:
+    print(json.dumps({"type": "thread.started", "thread_id": tid}))
+    print(json.dumps({"type": "turn.completed"}))
+    out = opt("-o")
+    if out and report is not None:
+        open(out, "w").write(report)
+sys.exit(int(os.environ.get("FAKE_CODEX_EXIT", "0")))
+'''
+
+FAKE_TMUX = r'''
+import json, os, sys
+args = sys.argv[1:]
+log = os.environ.get("FAKE_TMUX_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps(args) + "\n")
+if args[:1] == ["has-session"]:
+    sys.exit(0 if os.path.exists(os.environ.get("FAKE_TMUX_ALIVE_FILE", "/nonexistent")) else 1)
+sys.exit(int(os.environ.get("FAKE_TMUX_RC", "0")))
+'''
+
+TS = "2026-12-05T21:00:00.000Z"
+
+
+def ev(t, payload, ts=TS):
+    return {"timestamp": ts, "type": t, "payload": payload}
+
+
+def make_rollout(dirpath: Path, thread: str, turns, parent=None, agent=None, cwd="/w", ts=TS,
+                 name_ts="2026-12-05T21-00-00", parent_turn=None, attribution=True, spawn_outputs=(),
+                 provenance=None, turn_parents=None):
+    """造一份会话记录。turns: [(turn_id, model, effort, sandbox, user_text, tool_calls, final)]；
+    final 为 None 表示该轮尚未完成。子会话的首轮带 turn_attribution.parent_turn_id。"""
+    meta = {"id": thread, "timestamp": ts, "cwd": cwd, "source": "exec"}
+    if parent:
+        meta["parent_thread_id"] = parent
+        meta["source"] = {"subagent": {"thread_spawn": {"parent_thread_id": parent, "depth": 1,
+                                                        "agent_path": f"/root/{agent}"}}}
+    recs = [ev("session_meta", meta, ts)]
+    for i, (tid, model, effort, sandbox, text, tools, final) in enumerate(turns):
+        m = {"turn_id": tid}
+        st = {"type": "task_started", "turn_id": tid}
+        if attribution == "no_parent_key":
+            st["turn_attribution"] = {"turn_id": tid, "root_turn_id": tid}
+        elif attribution:
+            if turn_parents is not None:
+                pt_ = turn_parents[i]
+            else:
+                pt_ = parent_turn if parent else None
+            st["turn_attribution"] = {"turn_id": tid, "parent_turn_id": pt_, "root_turn_id": tid}
+        recs.append(ev("event_msg", st, ts))
+        msgs = text if isinstance(text, list) else [(text, provenance)]
+        for mtext, mprov in msgs:
+            mm = dict(m)
+            if mprov:
+                mm["content_item_metadata"] = [{"provenance": {"type": mprov}}]
+            recs.append(ev("response_item", {"type": "message", "role": "user",
+                                             "content": [{"type": "input_text", "text": mtext}],
+                                             "internal_chat_message_metadata_passthrough": mm}, ts))
+        recs.append(ev("turn_context", {"turn_id": tid, "model": model, "effort": effort,
+                                        "sandbox_policy": {"type": sandbox}, "approval_policy": "never", "cwd": cwd}, ts))
+        for tc in tools:
+            tc = dict(tc)
+            tc["internal_chat_message_metadata_passthrough"] = m
+            recs.append(ev("response_item", tc, ts))
+        for call_id, out in spawn_outputs:
+            recs.append(ev("response_item", {"type": "function_call_output", "call_id": call_id, "output": out,
+                                             "internal_chat_message_metadata_passthrough": m}, ts))
+        if final is not None:
+            recs.append(ev("event_msg", {"type": "task_complete", "turn_id": tid, "last_agent_message": final}, ts))
+    dirpath.mkdir(parents=True, exist_ok=True)
+    p = dirpath / f"rollout-{name_ts}-{thread}.jsonl"
+    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    return p
+
+
+def spawn(task, model="gpt-6-luna", effort="high", fork="none", raw=None):
+    a = {"task_name": task, "model": model, "reasoning_effort": effort, "message": "任务"}
+    if fork is not None:
+        a["fork_turns"] = fork
+    return {"type": "function_call", "name": "spawn_agent", "namespace": "collaboration",
+            "arguments": raw if raw is not None else json.dumps(a, ensure_ascii=False), "call_id": f"call_{task}"}
+
+
+def tid():
+    return str(uuid.uuid4())
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cct-")).resolve()
+        self.root = self.tmp / "sessions"
+        self.day = self.root / "2026" / "12" / "05"
+        self.day.mkdir(parents=True)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "fake_codex.py").write_text(FAKE_CODEX)
+        (self.bin / "fake_tmux.py").write_text(FAKE_TMUX)
+        for n in ("codex", "tmux"):
+            w = self.bin / n
+            w.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.bin / ("fake_" + n + ".py")}" "$@"\n')
+            w.chmod(0o755)
+        (self.tmp / "catalog.json").write_text(json.dumps(CATALOG))
+        self.targets = self.tmp / "sync-targets.json"
+        self.targets.write_text(json.dumps({"machines": {
+            "_comment": "x", "ip-10-242-11-177": {"_env": "aws", "_comment": "y"}, "Some-Other-Host": {}}}))
+        self.codex_log = self.tmp / "codex.log"
+        self.tmux_log = self.tmp / "tmux.log"
+        self.alive = self.tmp / "tmux.alive"
+        self.env_backup = dict(os.environ)
+        self.cwd_backup = os.getcwd()
+        for k in list(os.environ):
+            if k.startswith("FAKE_") or k == "AGENTMETARULES_MACHINE":
+                del os.environ[k]
+        os.environ.update({
+            "CODEX_CALL_CODEX_BIN": str(self.bin / "codex"),
+            "CODEX_CALL_TMUX_BIN": str(self.bin / "tmux"),
+            "CODEX_CALL_SYNC_TARGETS": str(self.targets),
+            "CODEX_CALL_SESSIONS_ROOT": str(self.root),
+            "CODEX_CALL_POLL": "0.01",
+            "CODEX_CALL_READ_RETRIES": "1",
+            "FAKE_CODEX_LOG": str(self.codex_log),
+            "FAKE_TMUX_LOG": str(self.tmux_log),
+            "FAKE_TMUX_ALIVE_FILE": str(self.alive),
+            "FAKE_CODEX_CATALOG": str(self.tmp / "catalog.json"),
+            "FAKE_CODEX_SESSIONS": str(self.root),
+        })
+        self.work = self.tmp / "work"
+        self.work.mkdir()
+        self.out = self.tmp / "out"
+        self.prompt = self.tmp / "prompt.md"
+        self.prompt.write_text("请审查。\n", encoding="utf-8")
+
+    def tearDown(self):
+        os.chdir(self.cwd_backup)
+        os.environ.clear()
+        os.environ.update(self.env_backup)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def stage(self, sample, thread, name_ts="2026-12-05T21-59-18"):
+        dst = self.day / f"rollout-{name_ts}-{thread}.jsonl"
+        shutil.copy(SAMPLES / sample, dst)
+        return dst
+
+    def cli(self, *argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            rc = cc.main(list(argv))
+        return rc, buf.getvalue()
+
+    def assert_line(self, out, pattern, rc=None, expect_rc=None):
+        """输出里必须有一行完整匹配 pattern（正则，fullmatch）；可同时断言退出码。"""
+        lines = out.strip().splitlines()
+        self.assertTrue(any(re.fullmatch(pattern, ln) for ln in lines), f"未匹配：{pattern}\n实际：\n{out}")
+        if expect_rc is not None:
+            self.assertEqual(rc, expect_rc, out)
+
+    def codex_calls(self):
+        if not self.codex_log.exists():
+            return []
+        return [json.loads(x) for x in self.codex_log.read_text().splitlines() if x.strip()]
+
+    def exec_calls(self):
+        return [c["argv"] for c in self.codex_calls()
+                if c["argv"][:2] != ["debug", "models"] and c["argv"][:1] != ["--version"]]
+
+    def only_call_json(self, out=None):
+        hits = list((out or self.out).glob("*/call.json"))
+        self.assertEqual(len(hits), 1, hits)
+        return hits[0]
+
+    def run_script(self, path):
+        return subprocess.run(["bash", str(path)], capture_output=True, text=True).returncode
+
+
+ID = r"[a-z]+-\d{10}-[0-9a-f]{4}"
+UUIDR = r"[0-9a-f-]{36}"
+
+
+class TestSelection(Base):
+    def test_family_selection(self):
+        self.assertEqual(cc.select_family(CATALOG, "sol"), ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"])
+        self.assertEqual(cc.select_family(CATALOG, "astra"), ["gpt-6.2-astra", "gpt-6-astra"])
+        self.assertEqual(cc.select_family(CATALOG, "luna"), ["gpt-6-luna"])  # gpt-5.6-luna 与隐藏的 gpt-7-luna 不选
+
+    def test_top_level_list_catalog(self):
+        self.assertEqual(cc.select_family(CATALOG["models"], "astra")[0], "gpt-6.2-astra")
+
+    def test_models_command(self):
+        rc, out = self.cli("models")
+        self.assert_line(out, r"CODEX_MODELS=PASS sol=gpt-6\.2-sol astra=gpt-6\.2-astra luna=gpt-6-luna cli=9\.9\.9-fake",
+                         rc, 0)
+
+    def test_models_catalog_unreadable(self):
+        (self.tmp / "catalog.json").write_text("not json")
+        rc, out = self.cli("models")
+        self.assert_line(out, r"CODEX_MODELS=FAIL reason=catalog detail=\S+", rc, 1)
+
+    def test_models_refused_on_aws(self):
+        os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-177"
+        rc, out = self.cli("models")
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=aws_host detail=ip-10-242-11-177", rc, 2)
+        self.assertEqual(self.codex_calls(), [])
+
+
+class TestRefused(Base):
+    def refused(self, line, *argv):
+        rc, out = self.cli(*argv)
+        self.assert_line(out, line, rc, 2)
+        self.assertEqual(self.codex_calls(), [], "拒绝时不得起任何 codex 进程")
+        self.assertFalse(self.tmux_log.exists(), "拒绝时不得起 tmux")
+        self.assertFalse(self.out.exists())
+
+    def base(self, sub="run", role="review"):
+        return [sub, "--role", role, "--prompt", str(self.prompt), "--cwd", str(self.work), "--out", str(self.out)]
+
+    def test_effort_below_medium(self):
+        self.refused(r"CODEX_CALL=REFUSED reason=effort_below_medium", *self.base(), "--effort", "low")
+
+    def test_luna_effort(self):
+        self.refused(r"CODEX_CALL=REFUSED reason=luna_effort", *self.base(role="explore"), "--effort", "medium")
+
+    def test_model_not_in_family(self):
+        self.refused(r"CODEX_CALL=REFUSED reason=model_not_in_family", *self.base(), "--model", "gpt-6.2-astra")
+        self.refused(r"CODEX_CALL=REFUSED reason=model_not_in_family", *self.base(), "--model", "gpt-5.6-sol")
+
+    def test_role_mode(self):
+        self.refused(r"CODEX_CALL=REFUSED reason=role_mode", *self.base(role="chat"))
+        self.refused(r"CODEX_CALL=REFUSED reason=role_mode", *self.base(sub="tui", role="explore"))
+        self.refused(r"CODEX_CALL=REFUSED reason=role_mode", *self.base(role="nosuch"))
+        self.refused(r"CODEX_CALL=REFUSED reason=role_mode detail=send_task_only_operate",
+                     *self.base(sub="tui", role="chat"), "--send-task")
+
+    def test_aws_host(self):
+        os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-177"
+        self.refused(r"CODEX_CALL=REFUSED reason=aws_host detail=ip-10-242-11-177", *self.base(), "--effort", "low")
+
+    def test_aws_by_hostname_prefix(self):
+        with mock.patch.object(cc.socket, "gethostname", return_value="ip-10-242-11-177.ec2.internal"):
+            self.refused(r"CODEX_CALL=REFUSED reason=aws_host detail=ip-10-242-11-177", *self.base())
+        with mock.patch.object(cc.socket, "gethostname", return_value="Some-Other-Host.local"):
+            self.refused(r"CODEX_CALL=REFUSED reason=effort_below_medium", *self.base(), "--effort", "low")
+
+    def test_machine_unknown(self):
+        os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-17"  # 拼错
+        self.refused(r"CODEX_CALL=REFUSED reason=machine_unknown detail=ip-10-242-11-17", *self.base())
+
+    def test_machine_config_missing_and_invalid(self):
+        os.environ["CODEX_CALL_SYNC_TARGETS"] = str(self.tmp / "nope.json")
+        self.refused(r"CODEX_CALL=REFUSED reason=machine_config detail=\S+", *self.base())
+        self.targets.write_text("{bad")
+        os.environ["CODEX_CALL_SYNC_TARGETS"] = str(self.targets)
+        self.refused(r"CODEX_CALL=REFUSED reason=machine_config detail=\S+", *self.base())
+        rc, out = self.cli("models")
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=machine_config detail=\S+", rc, 2)
+
+    def test_check_order(self):
+        # 主机 → role_mode → bad_args → effort_below_medium → luna_effort → model_not_in_family → input_missing
+        os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-177"
+        self.refused(r"CODEX_CALL=REFUSED reason=aws_host detail=\S+", *self.base(role="chat"), "--effort", "zzz")
+        del os.environ["AGENTMETARULES_MACHINE"]
+        self.refused(r"CODEX_CALL=REFUSED reason=role_mode", *self.base(role="chat"), "--effort", "zzz")
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=effort=zzz", *self.base(), "--effort", "zzz",
+                     "--model", "x")
+        self.refused(r"CODEX_CALL=REFUSED reason=effort_below_medium", *self.base(role="explore"), "--effort", "low",
+                     "--model", "gpt-6.2-sol")
+        self.refused(r"CODEX_CALL=REFUSED reason=luna_effort", *self.base(role="explore"), "--effort", "xhigh",
+                     "--model", "gpt-6.2-sol")
+        rc, out = self.cli("run", "--role", "review", "--prompt", str(self.tmp / "missing.md"), "--cwd", str(self.work),
+                           "--out", str(self.out), "--model", "gpt-6-luna")
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=model_not_in_family", rc, 2)
+
+    def test_bad_args(self):
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=\S+", "bogus")
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=\S+", "run", "--role", "review")
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=\S+", "collect", "--call", "x", "--timeout", "abc")
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=\S+", "collect", "--call", "x", "--timeout", "-1")
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=expect_effort=hgih", "verify", "--rollout-dir",
+                     str(self.root), "--thread", "t", "--turn", "u", "--expect-model", "m", "--expect-effort", "hgih")
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=\S+", "verify", "--rollout-dir", str(self.root))
+
+    def test_verify_negative_turn(self):
+        d = self.tmp / "c"
+        d.mkdir()
+        cc.write_json(d / "call.json", {"call_id": "review-1-aaaa", "role": "review", "mode": "run",
+                                        "sessions_root": str(self.root), "turns": [{}]})
+        self.refused(r"CODEX_CALL=REFUSED reason=bad_args detail=turn=-1", "verify", "--call", str(d / "call.json"),
+                     "--turn", "-1")
+
+    def test_input_missing(self):
+        rc, out = self.cli("run", "--role", "review", "--prompt", str(self.tmp / "missing.md"), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        self.assert_line(out, r"CODEX_CALL=FAIL reason=input_missing detail=prompt=\S+", rc, 1)
+        rc, out = self.cli("run", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.tmp / "nodir"),
+                           "--out", str(self.out))
+        self.assert_line(out, r"CODEX_CALL=FAIL reason=input_missing detail=cwd=\S+", rc, 1)
+        rc, out = self.cli(*self.base(), "--schema", str(self.tmp / "no.json"))
+        self.assert_line(out, r"CODEX_CALL=FAIL reason=input_missing detail=schema=\S+", rc, 1)
+        rc, out = self.cli("collect", "--call", str(self.tmp / "no" / "call.json"))
+        self.assert_line(out, r"CODEX_CALL=FAIL reason=input_missing detail=call_json=\S+", rc, 1)
+        bad = self.tmp / "bad.json"
+        bad.write_text("{oops")
+        rc, out = self.cli("verify", "--call", str(bad))
+        self.assert_line(out, r"CODEX_CALL=FAIL reason=input_missing detail=call_json_invalid=\S+", rc, 1)
+        self.assertEqual(self.codex_calls(), [])
+
+    def test_prompt_too_large(self):
+        self.prompt.write_text("长" * 40000, encoding="utf-8")  # 约 120 KB
+        self.refused(r"CODEX_CALL=REFUSED reason=prompt_too_large detail=bytes=\d+", *self.base(sub="tui"))
+
+
+class TestBinding(Base):
+    def test_bind_thread_and_turn_from_sample(self):
+        p = self.stage("tui_nonce_review.jsonl", TUI_THREAD)
+        self.assertEqual(cc.find_rollout(self.root, TUI_THREAD), p)
+        self.assertEqual(cc.find_by_call_id(self.root, TUI_CALL_ID, None), [(p, TUI_TURN)])
+        self.assertEqual(cc.find_by_call_id(self.root, TUI_CALL_ID[:-1], None), [])
+
+    def test_only_first_line_of_first_real_message(self):
+        cid = "review-1205180000-abcd"
+        t1, t2, t3 = tid(), tid(), tid()
+        make_rollout(self.day, tid(), [
+            (t1, "gpt-6.2-sol", "high", "read-only", f"请对比下面这个调用：\nCODEX_CALL_ID={cid}\n", [], "a")])
+        make_rollout(self.day, tid(), [
+            (t2, "gpt-6.2-sol", "high", "read-only", f"CODEX_CALL_ID={cid}.r1\n正文", [], "b")])
+        p3 = make_rollout(self.day, tid(), [(t3, "gpt-6.2-sol", "high", "read-only", f"CODEX_CALL_ID={cid}\n正文", [], "c")])
+        self.assertEqual(cc.find_by_call_id(self.root, cid, None), [(p3, t3)])
+
+    def test_call_id_in_second_user_message_not_bound(self):
+        cid = "review-1205180000-1234"
+        t = tid()
+        p = make_rollout(self.day, tid(), [(t, "gpt-6.2-sol", "high", "read-only", "真实请求", [], "a")])
+        with open(p, "a") as f:
+            f.write(json.dumps(ev("response_item", {"type": "message", "role": "user",
+                                                    "content": [{"type": "input_text", "text": f"CODEX_CALL_ID={cid}"}],
+                                                    "internal_chat_message_metadata_passthrough": {"turn_id": t}})) + "\n")
+        self.assertEqual(cc.find_by_call_id(self.root, cid, None), [])
+
+    def test_duplicate_thread_records(self):
+        th, t = tid(), tid()
+        make_rollout(self.day, th, [(t, "gpt-6-luna", "high", "read-only", "x", [], "ok")])
+        make_rollout(self.root / "2026" / "12" / "06", th, [(t, "gpt-6-luna", "high", "read-only", "x", [], "ok")],
+                     name_ts="2026-12-06T00-00-00")
+        r = cc.verify_turn(self.root, th, t, "gpt-6-luna", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "duplicate_rollout"))
+
+    def test_same_dir_same_second_unique_binding(self):
+        ids = ["explore-1205180000-0001", "explore-1205180000-0002", "explore-1205180000-0003"]
+        turns = {}
+        for i in ids:
+            t = tid()
+            turns[i] = t
+            make_rollout(self.day, tid(), [(t, "gpt-6-luna", "high", "read-only", f"CODEX_CALL_ID={i}\nx", [], "ok")],
+                         cwd="/same")
+        for i in ids:
+            hits = cc.find_by_call_id(self.root, i, None)
+            self.assertEqual([h[1] for h in hits], [turns[i]])
+
+    def _fake_tui_call(self, cid):
+        d = self.out / cid
+        d.mkdir(parents=True)
+        call = {"call_id": cid, "role": "review", "mode": "tui", "model": "gpt-6.2-sol", "effort": "high",
+                "sandbox": "read-only", "approval": "never", "sessions_root": str(self.root), "exit_code": None,
+                "started_at": 0, "tmux_session": f"cc-codex-{cid}", "schema": None,
+                "turns": [{"call_id": cid, "model": "gpt-6.2-sol", "effort": "high", "sandbox": "read-only",
+                           "approval": "never", "report": "report.md", "cwd": "/w", "exit_code": None}]}
+        cc.write_json(d / "call.json", call)
+        return d / "call.json"
+
+    def test_collect_missing_and_ambiguous(self):
+        cid = "review-1205180000-beef"
+        cpath = self._fake_tui_call(cid)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=UNVERIFIED reason=no_match call={cid}", rc, 1)
+        for _ in range(2):
+            make_rollout(self.day, tid(), [(tid(), "gpt-6.2-sol", "high", "read-only", f"CODEX_CALL_ID={cid}\nx", [], "r")])
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=UNVERIFIED reason=ambiguous call={cid} matches=2", rc, 1)
+
+    def test_collect_ignores_subagent_records(self):
+        cid = "review-1205180000-cafe"
+        cpath = self._fake_tui_call(cid)
+        parent, t = tid(), tid()
+        make_rollout(self.day, parent, [(t, "gpt-6.2-sol", "high", "read-only", f"CODEX_CALL_ID={cid}\nx", [], "r")])
+        make_rollout(self.day, tid(), [(tid(), "gpt-6-luna", "high", "read-only", f"CODEX_CALL_ID={cid}\n转述", [], "s")],
+                     parent=parent, agent="a", parent_turn=tid())
+        self.alive.write_text("")  # 会话仍在、退出码未写回：可以 PASS
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=PASS call={cid} thread={parent} turn={t} extra_turns=0", rc, None)
+
+
+class TestVerify(Base):
+    def test_per_turn_effort(self):
+        self.stage("two_turn_sol.jsonl", SOL2_THREAD)
+        r1 = cc.verify_turn(self.root, SOL2_THREAD, SOL2_TURN1, "gpt-6.2-sol", "medium", "read-only")
+        self.assertEqual((r1["verdict"], r1["fields"]["effort"]), ("PASS", "medium"), r1)
+        r2 = cc.verify_turn(self.root, SOL2_THREAD, SOL2_TURN2, "gpt-6.2-sol", "high", "read-only")
+        self.assertEqual((r2["verdict"], r2["fields"]["effort"]), ("PASS", "high"), r2)
+        r3 = cc.verify_turn(self.root, SOL2_THREAD, SOL2_TURN1, "gpt-6.2-sol", "high")
+        self.assertEqual((r3["verdict"], r3["reason"]), ("FAIL", "effort"))
+        r4 = cc.verify_turn(self.root, SOL2_THREAD, SOL2_TURN1, "gpt-6.2-sol", "medium", "read-only", "never")
+        self.assertEqual((r4["verdict"], r4["reason"]), ("FAIL", "approval"))
+        r5 = cc.verify_turn(self.root, SOL2_THREAD, SOL2_TURN1, "gpt-6.2-sol", "medium", expect_cwd="/elsewhere")
+        self.assertEqual((r5["verdict"], r5["reason"]), ("FAIL", "cwd"))
+        r6 = cc.verify_turn(self.root, SOL2_THREAD, SOL2_TURN1, "gpt-6.2-sol", "medium", expect_cwd="/tmp/sample/codexverify/work")
+        self.assertEqual(r6["verdict"], "PASS")
+
+    def test_verify_cli_second_form(self):
+        self.stage("two_turn_sol.jsonl", SOL2_THREAD)
+        rc, out = self.cli("verify", "--rollout-dir", str(self.root), "--thread", SOL2_THREAD, "--turn", SOL2_TURN2,
+                           "--expect-model", "gpt-6.2-sol", "--expect-effort", "high", "--expect-sandbox", "read-only")
+        self.assert_line(out, rf"CODEX_CALL=PASS call=- role=- model=gpt-6\.2-sol effort=high sandbox=read-only "
+                              rf"thread={SOL2_THREAD} turn={SOL2_TURN2} subagents=0 depth=0 sub_bad=0 sub_review=none "
+                              rf"external_tools=none sub_external_tools=none", rc, 0)
+        rc, out = self.cli("verify", "--rollout-dir", str(self.root), "--thread", SOL2_THREAD, "--turn", SOL2_TURN1,
+                           "--expect-model", "gpt-6.2-sol", "--expect-effort", "high")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=effort call=- role=- model=gpt-6\.2-sol effort=medium "
+                              rf"sandbox=read-only thread={SOL2_THREAD} turn={SOL2_TURN1} subagents=0 depth=0 sub_bad=0 "
+                              rf"sub_review=none external_tools=none sub_external_tools=none", rc, 1)
+
+    def test_model_mismatch(self):
+        self.stage("luna_single.jsonl", LUNA_THREAD)
+        r = cc.verify_turn(self.root, LUNA_THREAD, LUNA_TURN, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("FAIL", "model"))
+        r = cc.verify_turn(self.root, LUNA_THREAD, LUNA_TURN, "gpt-6-luna", "high", "read-only")
+        self.assertEqual(r["verdict"], "PASS")
+
+    def test_missing_rollout_or_turn(self):
+        self.assertEqual(cc.verify_turn(self.root, tid(), tid(), "m", "high")["reason"], "no_rollout")
+        self.stage("luna_single.jsonl", LUNA_THREAD)
+        r = cc.verify_turn(self.root, LUNA_THREAD, tid(), "m", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "no_turn_context"))
+
+    def test_known_nonzero_exit_first(self):
+        self.stage("luna_single.jsonl", LUNA_THREAD)
+        r = cc.verify_turn(self.root, LUNA_THREAD, LUNA_TURN, "gpt-6.2-sol", "low", exit_code=2)
+        self.assertEqual((r["verdict"], r["reason"], r["fields"]), ("FAIL", "exit", {}))
+
+    def test_sample_two_luna_children(self):
+        self.stage("parent_two_luna.jsonl", PARENT_THREAD)
+        self.stage("parent_two_luna.child_a.jsonl", CHILD_A, "2026-12-05T21-59-25")
+        self.stage("parent_two_luna.child_b.jsonl", CHILD_B, "2026-12-05T21-59-28")
+        r = cc.verify_turn(self.root, PARENT_THREAD, PARENT_TURN, "gpt-6.2-sol", "medium", "read-only")
+        self.assertEqual(r["verdict"], "PASS", r)
+        self.assertEqual((r["fields"]["subagents"], r["fields"]["depth"], r["fields"]["sub_bad"]), (2, 1, 0))
+        self.assertEqual(r["fields"]["sub_review"], "none")
+
+    def test_sample_tui_with_children(self):
+        self.stage("tui_nonce_review.jsonl", TUI_THREAD)
+        self.stage("tui_nonce_review.child_a.jsonl", TUI_CHILD_A, "2026-12-05T22-31-34")
+        self.stage("tui_nonce_review.child_b.jsonl", TUI_CHILD_B, "2026-12-05T22-31-42")
+        r = cc.verify_turn(self.root, TUI_THREAD, TUI_TURN, "gpt-6.2-sol", "high", "read-only", "never")
+        self.assertEqual(r["verdict"], "PASS", r)
+        self.assertEqual((r["fields"]["subagents"], r["fields"]["depth"]), (2, 1))
+
+    def test_sample_child_missing_is_unverified(self):
+        self.stage("parent_two_luna.jsonl", PARENT_THREAD)
+        r = cc.verify_turn(self.root, PARENT_THREAD, PARENT_TURN, "gpt-6.2-sol", "medium")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_missing"))
+
+    def _tree(self, child_model="gpt-6-luna", child_effort="high", grand=True, child_tools=(), fork="none",
+              parent_sandbox="read-only", child_final="c", spawn_raw=None, child_attr=True, grand_final="g"):
+        p, pt, c, ct, g, gt = tid(), tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", parent_sandbox, "CODEX_CALL_ID=x\n任务",
+                                    [spawn("lvl1", fork=fork, raw=spawn_raw)], "done")],
+                     spawn_outputs=[("call_lvl1", json.dumps({"task_name": "/root/lvl1"}))])
+        tools = list(child_tools) + ([spawn("lvl2")] if grand else [])
+        make_rollout(self.day, c, [(ct, child_model, child_effort, parent_sandbox, "子任务", tools, child_final)],
+                     parent=p, agent="lvl1", parent_turn=pt, attribution=child_attr)
+        if grand:
+            make_rollout(self.day, g, [(gt, "gpt-6-luna", "high", parent_sandbox, "孙任务",
+                                        [{"type": "custom_tool_call", "name": "exec", "namespace": None,
+                                          "input": "tools.exec_command({cmd:'ls'})"}], grand_final)],
+                         parent=c, agent="lvl2", parent_turn=ct)
+        self.tree = {"p": p, "pt": pt, "c": c, "ct": ct, "g": g, "gt": gt}
+        return p, pt
+
+    def test_two_level_luna_pass(self):
+        p, pt = self._tree()
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", "read-only", "never")
+        self.assertEqual(r["verdict"], "PASS", r)
+        self.assertEqual((r["fields"]["subagents"], r["fields"]["depth"], r["fields"]["sub_bad"]), (2, 2, 0))
+
+    def test_non_luna_child_is_subagent_model(self):
+        p, pt = self._tree(child_model="gpt-6.2-sol", grand=False)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"], r["fields"]["sub_bad"]), ("FAIL", "subagent_model", 1))
+
+    def test_luna_medium_child_is_subagent_model(self):
+        p, pt = self._tree(child_effort="medium", grand=False)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("FAIL", "subagent_model"))
+
+    def test_fork_turns_not_none_is_subagent_model(self):
+        p, pt = self._tree(fork="all", grand=False)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("FAIL", "subagent_model"))
+
+    def test_spawn_args_unparseable(self):
+        p, pt = self._tree(grand=False, spawn_raw='{"task_name":"lvl1","model":"gpt-6-luna","mess')
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_unparsed"))
+
+    def test_child_without_attribution(self):
+        p, pt = self._tree(grand=False, child_attr=False)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_unparsed"))
+
+    def test_js_spawn_without_structured_record(self):
+        p, pt, c, ct = tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "x",
+                                    [{"type": "custom_tool_call", "name": "exec", "namespace": None,
+                                      "input": "await tools.spawn_agent({task_name:'j'})"}], "done")])
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_unparsed"))
+        make_rollout(self.day, c, [(ct, "gpt-6-luna", "high", "read-only", "y", [], "ok")], parent=p, agent="j",
+                     parent_turn=pt)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"], r["fields"]["subagents"]), ("UNVERIFIED", "subagent_unparsed", 1))
+
+    def test_child_of_later_turn_not_counted(self):
+        # 首轮结束后紧接着第二轮派出的子代理，不算进首轮
+        p, t1, t2, c, ct = tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(t1, "gpt-6.2-sol", "high", "read-only", "a", [], "r1"),
+                                   (t2, "gpt-6.2-sol", "high", "read-only", "b", [spawn("late", model="gpt-6.2-sol")], "r2")])
+        make_rollout(self.day, c, [(ct, "gpt-6.2-sol", "high", "read-only", "z", [], "ok")], parent=p, agent="late",
+                     parent_turn=t2)
+        r1 = cc.verify_turn(self.root, p, t1, "gpt-6.2-sol", "high")
+        self.assertEqual((r1["verdict"], r1["fields"]["subagents"]), ("PASS", 0))
+        r2 = cc.verify_turn(self.root, p, t2, "gpt-6.2-sol", "high")
+        self.assertEqual((r2["verdict"], r2["reason"]), ("FAIL", "subagent_model"))
+
+    def test_child_still_running(self):
+        p, pt = self._tree(grand=False, child_final=None)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_grandchild_running(self):
+        p, pt = self._tree(grand_final=None)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_child_completes_during_wait(self):
+        p, pt = self._tree(grand=False, child_final=None)
+        cpath = next(self.day.glob(f"*{self.tree['c']}.jsonl"))
+
+        def finish():
+            with open(cpath, "a") as f:
+                f.write(json.dumps(ev("event_msg", {"type": "task_complete", "turn_id": self.tree["ct"],
+                                                    "last_agent_message": "完成"})) + "\n")
+        threading.Timer(0.2, finish).start()
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=5)
+        self.assertEqual(r["verdict"], "PASS", r)
+
+    def test_child_partial_last_line_is_running(self):
+        p, pt = self._tree(grand=False)
+        cpath = next(self.day.glob(f"*{self.tree['c']}.jsonl"))
+        with open(cpath, "a") as f:
+            f.write('{"timestamp": "x", "type": "event_msg", "payl')
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_corrupt_rollout(self):
+        th, t = tid(), tid()
+        path = make_rollout(self.day, th, [(t, "gpt-6-luna", "high", "read-only", "x", [], "ok")])
+        lines = path.read_text().splitlines()
+        lines.insert(2, "{broken")
+        path.write_text("\n".join(lines) + "\n")
+        r = cc.verify_turn(self.root, th, t, "gpt-6-luna", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "corrupt_rollout"))
+
+    def test_luna_apply_patch_is_subagent_write(self):
+        p, pt = self._tree(grand=False, child_tools=[
+            {"type": "custom_tool_call", "name": "apply_patch", "namespace": None, "input": "*** Begin Patch"}])
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("FAIL", "subagent_write"))
+
+    def test_luna_apply_patch_inside_exec_is_subagent_write(self):
+        p, pt = self._tree(grand=False, child_tools=[
+            {"type": "custom_tool_call", "name": "exec", "namespace": None, "input": "await tools.apply_patch({x:1})"}])
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("FAIL", "subagent_write"))
+
+    def test_external_tools_sub_review_and_full_args(self):
+        long_input = "tools.exec_command({cmd:'" + "x" * 500 + " && rm -rf important'})"
+        p, pt = self._tree(grand=False, parent_sandbox="workspace-write", child_tools=[
+            {"type": "function_call", "name": "mcp__browser__screenshot", "namespace": None, "arguments": "{}"},
+            {"type": "custom_tool_call", "name": "exec", "namespace": None, "input": long_input}])
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", "workspace-write")
+        self.assertEqual(r["verdict"], "PASS", r)
+        self.assertEqual(r["fields"]["sub_external_tools"], "mcp__browser__screenshot")
+        self.assertEqual(r["fields"]["sub_review"], "needed")
+        self.assertEqual(r["fields"]["external_tools"], "none")
+        cmds = r["details"]["subagent_commands"]
+        self.assertIn(long_input, [c["input"] for c in cmds])  # 完整参数，不截断
+        self.assertTrue(all(isinstance(c["line"], int) and c["rollout"] for c in cmds))
+
+    def test_schema_validator(self):
+        schema = json.loads((HERE.parent / "templates" / "codex_review_schema.json").read_text())
+        ok = {"verdict": "FAIL", "findings": [{"file": "a", "anchor": "b", "quote": "c", "reason": "d",
+                                              "severity": "major", "suggestion": "e"}]}
+        self.assertEqual(cc.validate_schema(ok, schema), [])
+        errs = cc.validate_schema({"verdict": "MAYBE", "findings": [{"file": "a"}], "extra": 1}, schema)
+        self.assertTrue(any("extra" in e for e in errs))
+        self.assertTrue(any("severity" in e for e in errs))
+        self.assertTrue(any("取值" in e for e in errs))
+
+
+class TestSamples(unittest.TestCase):
+    def test_samples_sanitized_and_parseable(self):
+        for p in SAMPLES.glob("*.jsonl"):
+            text = p.read_text(encoding="utf-8")
+            for bad in ("gAAAA", "/Users/hong", "232273547413", "claude-501"):
+                self.assertNotIn(bad, text, p.name)
+            for line in text.splitlines():
+                r = json.loads(line)
+                pl = r["payload"]
+                if pl.get("type") == "function_call":
+                    self.assertIsInstance(json.loads(pl["arguments"]), dict)
+
+
+class TestRunEndToEnd(Base):
+    def run_args(self, role="review", *extra):
+        return ["run", "--role", role, "--prompt", str(self.prompt), "--cwd", str(self.work), "--out", str(self.out),
+                "--subagent-wait", "0", *extra]
+
+    def test_run_review_pass_full_argv(self):
+        rc, out = self.cli(*self.run_args("review", "--effort", "medium"))
+        self.assert_line(out, rf"CODEX_CALL=PASS call=review-\d{{10}}-[0-9a-f]{{4}} role=review model=gpt-6\.2-sol "
+                              rf"effort=medium sandbox=read-only thread={UUIDR} turn={UUIDR} subagents=0 depth=0 sub_bad=0 "
+                              rf"sub_review=none external_tools=none sub_external_tools=none", rc, 0)
+        cpath = self.only_call_json()
+        d = cpath.parent
+        self.assertEqual(self.exec_calls()[0], [
+            "exec", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="medium"', "-c", 'approval_policy="never"',
+            "-s", "read-only", "-C", str(self.work), "--skip-git-repo-check", "--json",
+            "--output-schema", str(HERE.parent / "templates" / "codex_review_schema.json"),
+            "-o", str(d / "report.pending.md"), "-"])
+        self.assertTrue((d / "report.md").exists())
+        self.assertFalse((d / "report.pending.md").exists())
+        call = cc.read_json(cpath)
+        self.assertEqual(call["turns"][0]["verdict"], "PASS")
+        self.assertEqual(call["exit_code"], 0)
+        prompt = (d / "prompt.full.md").read_text()
+        self.assertTrue(prompt.startswith(f"CODEX_CALL_ID={call['call_id']}\n"))
+        self.assertIn('model="gpt-6-luna"', prompt)
+        self.assertNotIn("{SUBAGENT_LINE}", prompt)
+
+    def test_run_schema_fail(self):
+        os.environ["FAKE_CODEX_REPORT"] = json.dumps({"verdict": "PASS"})
+        rc, out = self.cli(*self.run_args("review"))
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=schema call={ID} role=review model=gpt-6\.2-sol effort=high "
+                              rf"sandbox=read-only thread={UUIDR} turn={UUIDR} subagents=0 depth=0 sub_bad=0 "
+                              rf"sub_review=none external_tools=none sub_external_tools=none", rc, 1)
+
+    def test_run_relative_schema_absolutized(self):
+        schema = self.tmp / "我的 schema.json"
+        shutil.copy(HERE.parent / "templates" / "codex_review_schema.json", schema)
+        os.chdir(self.tmp)
+        rc, out = self.cli("run", "--role", "review", "--prompt", "prompt.md", "--cwd", "work", "--out", "out",
+                           "--schema", "我的 schema.json", "--subagent-wait", "0")
+        self.assertEqual(rc, 0, out)
+        call = cc.read_json(self.only_call_json())
+        self.assertEqual(call["schema"], str(schema))
+        self.assertEqual(call["caller_dir"], str(self.work))
+        self.assertTrue(Path(call["sessions_root"]).is_absolute())
+
+    def test_run_exit_nonzero(self):
+        os.environ["FAKE_CODEX_EXIT"] = "3"
+        rc, out = self.cli(*self.run_args("think"))
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=3", rc, 1)
+
+    def test_run_actual_effort_lower(self):
+        os.environ["FAKE_CODEX_ACTUAL_EFFORT"] = "medium"
+        rc, out = self.cli(*self.run_args("think"))
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=effort call={ID} role=think model=gpt-6\.2-astra effort=medium "
+                              rf"sandbox=read-only thread=\S+ turn=\S+ subagents=0 depth=0 sub_bad=0 sub_review=none "
+                              rf"external_tools=none sub_external_tools=none", rc, 1)
+
+    def test_run_cwd_mismatch(self):
+        os.environ["FAKE_CODEX_CWD"] = str(self.tmp)
+        rc, out = self.cli(*self.run_args("draw"))
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=cwd call={ID} role=draw model=gpt-6\.2-astra effort=high "
+                              rf"sandbox=workspace-write thread=\S+ turn=\S+ subagents=0 depth=0 sub_bad=0 sub_review=none "
+                              rf"external_tools=none sub_external_tools=none", rc, 1)
+
+    def test_run_empty_report(self):
+        os.environ["FAKE_CODEX_REPORT_NULL"] = "1"
+        rc, out = self.cli(*self.run_args("think"))
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=empty_report call={ID} role=think thread=\S+ turn=\S+", rc, 1)
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
+
+    def test_explicit_model_no_fallback(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.1-sol"
+        rc, out = self.cli(*self.run_args("review", "--model", "gpt-6.1-sol"))
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-sol", rc, 1)
+        self.assertEqual(len(self.exec_calls()), 1)
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
+
+    def test_draw_workdir_is_out_dir(self):
+        rc, out = self.cli(*self.run_args("draw"))
+        self.assertEqual(rc, 0, out)
+        cpath = self.only_call_json()
+        argv = self.exec_calls()[0]
+        self.assertEqual(argv[argv.index("-C") + 1], str(cpath.parent))
+        self.assertEqual(argv[argv.index("-s") + 1], "workspace-write")
+        self.assertIn(f"调用方目录（只读上下文）：{self.work}", (cpath.parent / "prompt.full.md").read_text())
+
+    def test_paths_with_space_and_chinese(self):
+        work = self.tmp / "工作 目录"
+        work.mkdir()
+        out = self.tmp / "输出 根"
+        prompt = self.tmp / "任务 正文.md"
+        prompt.write_text("看看\n", encoding="utf-8")
+        rc, o = self.cli("run", "--role", "explore", "--prompt", str(prompt), "--cwd", str(work), "--out", str(out),
+                         "--subagent-wait", "0")
+        self.assert_line(o, rf"CODEX_CALL=PASS call={ID} role=explore model=gpt-6-luna effort=high sandbox=read-only .*",
+                         rc, 0)
+        self.assertEqual(self.exec_calls()[0][self.exec_calls()[0].index("-C") + 1], str(work))
+
+    def test_resume_per_turn(self):
+        rc, out = self.cli(*self.run_args("review", "--effort", "medium"))
+        self.assertEqual(rc, 0, out)
+        cpath = self.only_call_json()
+        p2 = self.tmp / "p2.md"
+        p2.write_text("旧 sha 1111111 新 sha 2222222\n")
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(p2), "--effort", "high", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID}\.r1 role=review model=gpt-6\.2-sol effort=high "
+                              rf"sandbox=read-only .*", rc, 0)
+        argv = self.exec_calls()[-1]
+        call = cc.read_json(cpath)
+        self.assertEqual(argv[:3], ["exec", "resume", call["turns"][0]["thread_id"]])
+        self.assertIn('sandbox_mode="read-only"', argv)
+        self.assertEqual([t["effort"] for t in call["turns"]], ["medium", "high"])
+        rc, out = self.cli("verify", "--call", str(cpath), "--turn", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=review model=gpt-6\.2-sol effort=medium .*", rc, 0)
+
+    def test_resume_sandbox_unsupported(self):
+        self.cli(*self.run_args("review"))
+        cpath = self.only_call_json()
+        os.environ["FAKE_CODEX_RESUME_SANDBOX"] = "workspace-write"
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt))
+        self.assert_line(out, rf"RESUME=UNSUPPORTED reason=sandbox call={ID}\.r1 sandbox=workspace-write", rc, 1)
+
+    def test_resume_cwd_unsupported(self):
+        self.cli(*self.run_args("review"))
+        cpath = self.only_call_json()
+        os.environ["FAKE_CODEX_RESUME_CWD"] = str(self.tmp)
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt))
+        self.assert_line(out, rf"RESUME=UNSUPPORTED reason=cwd call={ID}\.r1", rc, 1)
+
+    def test_resume_refuses_non_review_and_aws_first(self):
+        self.cli(*self.run_args("think"))
+        cpath = self.only_call_json()
+        n = len(self.exec_calls())
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=role_mode", rc, 2)
+        os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-177"
+        rc, out = self.cli("resume", "--call", str(self.tmp / "absent.json"), "--prompt", str(self.prompt))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=aws_host detail=\S+", rc, 2)
+        self.assertEqual(len(self.exec_calls()), n)
+
+    def test_concurrent_resume_gets_distinct_rounds(self):
+        self.cli(*self.run_args("review"))
+        cpath = self.only_call_json()
+        procs = [subprocess.Popen([sys.executable, str(SCRIPT), "resume", "--call", str(cpath), "--prompt",
+                                   str(self.prompt), "--subagent-wait", "0"], stdout=subprocess.PIPE, text=True)
+                 for _ in range(2)]
+        outs = [p.communicate()[0] for p in procs]
+        call = cc.read_json(cpath)
+        self.assertEqual(sorted(t["call_id"].rsplit(".", 1)[-1] for t in call["turns"][1:]), ["r1", "r2"], outs)
+        for o in outs:
+            self.assertRegex(o, rf"CODEX_CALL=PASS call={ID}\.r[12] role=review")
+
+
+class TestDetach(Base):
+    def start(self, role="explore", *extra):
+        rc, out = self.cli("run", "--role", role, "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--detach", *extra)
+        self.assert_line(out, rf"CODEX_CALL=STARTED call={ID} role={role} mode=detach session=cc-codex-{ID} "
+                              rf"log=\S+ call_json=\S+", rc, 0)
+        self.assertEqual(self.exec_calls(), [], "假 tmux 不执行命令：启动立即返回")
+        return self.only_call_json()
+
+    def test_detach_full_sequence(self):
+        cpath = self.start()
+        self.alive.write_text("")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+        self.assertEqual(self.run_script(cpath.parent / "run.sh"), 0)
+        log = (cpath.parent / "run.log").read_text()
+        self.assertTrue(log.rstrip().endswith("EXIT_CODE=0"), log)
+        self.assertEqual(cc.read_json(cpath)["exit_code"], 0)
+        self.alive.unlink()
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "5", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=PASS call={ID} thread={UUIDR} turn={UUIDR} extra_turns=0", rc, 0)
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=explore model=gpt-6-luna effort=high sandbox=read-only .*")
+
+    def test_completed_but_exit_not_persisted_alive(self):
+        cpath = self.start()
+        self.assertEqual(self.run_script(cpath.parent / "run.sh"), 0)
+        cc.update_call(cpath, lambda c: c.update(exit_code=None))  # 模拟退出码尚未写回
+        self.alive.write_text("")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}( turn=\S+)?", rc, 1)
+
+    def test_session_gone_without_exit_code(self):
+        cpath = self.start()
+        self.assertEqual(self.run_script(cpath.parent / "run.sh"), 0)
+        cc.update_call(cpath, lambda c: c.update(exit_code=None))
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exited call={ID}", rc, 1)
+
+    def test_detach_bad_model(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.1-sol"
+        cpath = self.start("review", "--model", "gpt-6.1-sol")
+        self.run_script(cpath.parent / "run.sh")
+        log = (cpath.parent / "run.log").read_text()
+        self.assertTrue(log.rstrip().endswith("EXIT_CODE=1"), log)
+        self.assertEqual(cc.read_json(cpath)["exit_code"], 1)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-sol", rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-sol")
+
+    def test_detach_nonzero_exit(self):
+        os.environ["FAKE_CODEX_EXIT"] = "4"
+        cpath = self.start()
+        self.run_script(cpath.parent / "run.sh")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=explore exit_code=4", rc, 1)
+
+    def test_record_exit_failure_no_exit_code_line(self):
+        cpath = self.start()
+        sh = cpath.parent / "run.sh"
+        sh.write_text(sh.read_text().replace(str(cpath), str(cpath.parent / "gone.json")))
+        self.run_script(sh)
+        log = (cpath.parent / "run.log").read_text()
+        self.assertNotIn("EXIT_CODE=", log)
+        self.assertIn("CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=0", log)
+
+
+class TestTui(Base):
+    def tui_args(self, role="review", *extra, prompt=None, work=None, out=None):
+        return ["tui", "--role", role, "--prompt", str(prompt or self.prompt), "--cwd", str(work or self.work),
+                "--out", str(out or self.out), *extra]
+
+    def start(self, role="review", *extra, **kw):
+        rc, out = self.cli(*self.tui_args(role, *extra, **kw))
+        self.assert_line(out, rf"CODEX_CALL=STARTED call={ID} role={role} mode=tui session=cc-codex-{ID} call_json=.+",
+                         rc, 0)
+        self.assertEqual(self.exec_calls(), [])
+        return self.only_call_json(kw.get("out"))
+
+    def test_tui_start_and_collect_extra_turns(self):
+        os.environ["FAKE_CODEX_EXTRA_TURNS"] = "1"
+        os.environ["FAKE_CODEX_REPORT"] = "首轮报告"
+        cpath = self.start("review")
+        tm = [json.loads(x) for x in self.tmux_log.read_text().splitlines()]
+        self.assertEqual(tm[0][:7], ["new-session", "-d", "-x", "120", "-y", "40", "-s"])
+        sh = (cpath.parent / "tui.sh").read_text()
+        self.assertIn("approval_policy=", sh)
+        self.assertIn("read-only", sh)
+        self.alive.write_text("")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+        self.assertEqual(self.run_script(cpath.parent / "tui.sh"), 0)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=PASS call={ID} thread={UUIDR} turn={UUIDR} extra_turns=1", rc, 0)
+        self.assertEqual((cpath.parent / "report.md").read_text(), "首轮报告")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=review model=gpt-6\.2-sol effort=high sandbox=read-only .*")
+
+    def test_collect_extra_turns_zero_then_one(self):
+        os.environ["FAKE_CODEX_REPORT"] = "首轮报告"
+        cpath = self.start("think")
+        self.run_script(cpath.parent / "tui.sh")
+        rc, out1 = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out1, rf"CODEX_COLLECT=PASS call={ID} thread=\S+ turn=\S+ extra_turns=0", rc, 0)
+        ro_path = next(self.day.glob("rollout-*.jsonl"))
+        t = tid()
+        with open(ro_path, "a") as f:
+            for r in [ev("event_msg", {"type": "task_started", "turn_id": t}),
+                      ev("event_msg", {"type": "task_complete", "turn_id": t, "last_agent_message": "第二轮"})]:
+                f.write(json.dumps(r) + "\n")
+        rc, out2 = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out2, rf"CODEX_COLLECT=PASS call={ID} thread=\S+ turn=\S+ extra_turns=1", rc, 0)
+        turn1 = [x for x in out1.split() if x.startswith("turn=")][0]
+        self.assertIn(turn1, out2)
+        self.assertEqual((cpath.parent / "report.md").read_text(), "首轮报告")
+
+    def test_chat_does_not_pass_sandbox(self):
+        cpath = self.start("chat")
+        sh = (cpath.parent / "tui.sh").read_text()
+        self.assertNotIn("approval_policy", sh)
+        self.assertNotIn(" -s ", sh)
+        self.assertIn("用户会直接在这里与你对话", (cpath.parent / "prompt.full.md").read_text())
+
+    def test_operate_send_line(self):
+        cpath = self.start("operate", "--send-task")
+        prompt = (cpath.parent / "prompt.full.md").read_text()
+        self.assertIn(cc.OPERATE_SEND_LINE, prompt)
+        self.assertIn(cc.OPERATE_EXTRA, prompt)
+
+    def test_tui_path_with_space_and_chinese(self):
+        work = self.tmp / "工作 目录"
+        work.mkdir()
+        out = self.tmp / "输出 根"
+        prompt = self.tmp / "任务 正文.md"
+        prompt.write_text("聊聊 $(echo 不应执行) `id`\n", encoding="utf-8")
+        cpath = self.start("think", prompt=prompt, work=work, out=out)
+        self.run_script(cpath.parent / "tui.sh")
+        call_argv = self.exec_calls()[0]
+        self.assertEqual(call_argv[call_argv.index("-C") + 1], str(work))
+        self.assertIn("$(echo 不应执行) `id`", call_argv[-1])  # 提示词原样作为一个参数，不被 shell 再解释
+        rc, o = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(o, rf"CODEX_COLLECT=PASS call={ID} thread=\S+ turn=\S+ extra_turns=0", rc, 0)
+
+    def test_empty_report_removes_old(self):
+        os.environ["FAKE_CODEX_REPORT_NULL"] = "1"
+        cpath = self.start("review")
+        (cpath.parent / "report.md").write_text("旧报告")
+        self.run_script(cpath.parent / "tui.sh")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=empty_report call={ID} thread=\S+ turn=\S+", rc, 1)
+        self.assertFalse((cpath.parent / "report.md").exists())
+        self.assertNotIn("CODEX_COLLECT=PASS", out)
+
+    def test_collect_exited_without_completion(self):
+        cpath = self.start("review")
+        call = cc.read_json(cpath)
+        make_rollout(self.day, tid(), [(tid(), "gpt-6.2-sol", "high", "read-only",
+                                        f"CODEX_CALL_ID={call['call_id']}\nx", [], None)])
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exited call={ID} turn=\S+", rc, 1)
+
+    def test_collect_tui_nonzero_exit_without_match(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-sol"
+        cpath = self.start("review")
+        self.run_script(cpath.parent / "tui.sh")
+        self.assertEqual(cc.read_json(cpath)["exit_code"], 1)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=1", rc, 1)
+
+    def test_collect_timeout_when_alive(self):
+        cpath = self.start("review")
+        self.alive.write_text("")
+        call = cc.read_json(cpath)
+        make_rollout(self.day, tid(), [(tid(), "gpt-6.2-sol", "high", "read-only",
+                                        f"CODEX_CALL_ID={call['call_id']}\nx", [], None)])
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+
+
+class TestRound3(Base):
+    """第三轮：来源字段绑定、主机否决、退出码优先、派发参数、每轮归属、verify 回写、脚本退出码、回退条件。"""
+
+    # 1
+    def test_provenance_real_user_starting_with_agents_md(self):
+        cid = "review-1205190000-aaaa"
+        t = tid()
+        make_rollout(self.day, tid(), [(t, "gpt-6.2-sol", "high", "read-only",
+                                        [("# AGENTS.md instructions\n真实用户写的", "user"),
+                                         (f"CODEX_CALL_ID={cid}\n第二条", "user")], [], "r")])
+        self.assertEqual(cc.find_by_call_id(self.root, cid, None), [])
+
+    def test_provenance_skips_agents_md_and_harness(self):
+        cid = "review-1205190000-bbbb"
+        t = tid()
+        p = make_rollout(self.day, tid(), [(t, "gpt-6.2-sol", "high", "read-only",
+                                            [("注入的说明", "agents_md"), ("宿主上下文", "harness"),
+                                             (f"CODEX_CALL_ID={cid}\n正文", "user")], [], "r")])
+        self.assertEqual(cc.find_by_call_id(self.root, cid, None), [(p, t)])
+
+    def test_sample_has_provenance(self):
+        p = self.stage("tui_nonce_review.jsonl", TUI_THREAD)
+        ro = cc.Rollout(p)
+        self.assertTrue(all(isinstance(x[1], bool) for x in ro.user_msgs[TUI_TURN]))
+        self.assertEqual(ro.turns_with_call_id(TUI_CALL_ID), [TUI_TURN])
+
+    # 2
+    def base(self):
+        return ["run", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work), "--out", str(self.out)]
+
+    def test_hostname_aws_not_overridden_by_forced_key(self):
+        os.environ["AGENTMETARULES_MACHINE"] = "Some-Other-Host"
+        with mock.patch.object(cc.socket, "gethostname", return_value="ip-10-242-11-177"):
+            rc, out = self.cli(*self.base())
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=aws_host detail=ip-10-242-11-177", rc, 2)
+        self.assertEqual(self.codex_calls(), [])
+
+    def test_machine_config_structure(self):
+        for content in ("[]", "{}", '{"machines": []}', '"x"'):
+            self.targets.write_text(content)
+            rc, out = self.cli(*self.base())
+            self.assert_line(out, r"CODEX_CALL=REFUSED reason=machine_config detail=\S+", rc, 2)
+        self.assertEqual(self.codex_calls(), [])
+
+    # 3
+    def _tui(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        self.assertEqual(rc, 0, out)
+        return self.only_call_json()
+
+    def test_tui_completed_but_exit_nonzero(self):
+        os.environ["FAKE_CODEX_EXIT"] = "4"
+        cpath = self._tui()
+        self.assertEqual(self.run_script(cpath.parent / "tui.sh"), 4)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=4", rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=4")
+        self.assertNotIn("PASS", out)
+
+    def test_exit_before_ambiguity(self):
+        cpath = self._tui()
+        call = cc.read_json(cpath)
+        for _ in range(2):
+            make_rollout(self.day, tid(), [(tid(), "gpt-6.2-sol", "high", "read-only",
+                                            f"CODEX_CALL_ID={call['call_id']}\nx", [], "r")])
+        cc.update_call(cpath, lambda c: c.update(exit_code=7))
+        self.alive.write_text("")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=7", rc, 1)
+
+    # 4
+    def _parent_child(self, args, child_model="gpt-6-luna"):
+        p, pt, c, ct = tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "x",
+                                    [{"type": "function_call", "name": "spawn_agent", "namespace": "collaboration",
+                                      "arguments": json.dumps(args), "call_id": "call_k"}], "done")])
+        make_rollout(self.day, c, [(ct, child_model, "high", "read-only", "y", [], "ok")], parent=p, agent="k",
+                     parent_turn=pt)
+        return p, pt
+
+    def test_spawn_args_missing_keys_unparsed(self):
+        for missing in ("model", "reasoning_effort", "fork_turns"):
+            full = {"task_name": "k", "model": "gpt-6-luna", "reasoning_effort": "high", "fork_turns": "none"}
+            full.pop(missing)
+            p, pt = self._parent_child(full)
+            r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+            self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_unparsed"), missing)
+
+    def test_js_bracket_spawn_unparsed(self):
+        for src in ('await tools["spawn_agent"]({})', "collaboration['spawn_agent']({})"):
+            p, pt = tid(), tid()
+            make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "x",
+                                        [{"type": "custom_tool_call", "name": "exec", "namespace": None, "input": src}],
+                                        "done")])
+            r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high")
+            self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_unparsed"), src)
+
+    # 5
+    def test_followup_in_turn_b_of_child_created_in_turn_a(self):
+        p, ta, tb, c, c1, c2 = tid(), tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(ta, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra"),
+                                   (tb, "gpt-6.2-sol", "high", "read-only", "b",
+                                    [{"type": "function_call", "name": "followup_task", "namespace": "collaboration",
+                                      "arguments": "{}"}], "rb")],
+                     spawn_outputs=[("call_k", json.dumps({"task_name": "/root/k"}))])
+        make_rollout(self.day, c, [(c1, "gpt-6-luna", "high", "read-only", "y1", [], "ok1"),
+                                   (c2, "gpt-6-luna", "high", "read-only", "y2", [], None)],
+                     parent=p, agent="k", turn_parents=[ta, tb])
+        ra = cc.verify_turn(self.root, p, ta, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((ra["verdict"], ra["fields"]["subagents"]), ("PASS", 1), ra)
+        rb = cc.verify_turn(self.root, p, tb, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((rb["verdict"], rb["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_multi_turn_descendant_running(self):
+        p, pt, c, c1, c2 = tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra")])
+        make_rollout(self.day, c, [(c1, "gpt-6-luna", "high", "read-only", "y1", [], "ok1"),
+                                   (c2, "gpt-6-luna", "high", "read-only", "y2", [], None)],
+                     parent=p, agent="k", turn_parents=[pt, pt])
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_head_only_child_is_running_not_missing(self):
+        p, pt, c = tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra")])
+        make_rollout(self.day, c, [], parent=p, agent="k")
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_attribution_without_parent_key_unparsed(self):
+        p, pt, c, ct = tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra")])
+        make_rollout(self.day, c, [(ct, "gpt-6-luna", "high", "read-only", "y", [], "ok")], parent=p, agent="k",
+                     attribution="no_parent_key")
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_unparsed"))
+
+    # 6
+    def test_verify_call_rechecks_report_and_writes_back(self):
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assertEqual(rc, 0, out)
+        cpath = self.only_call_json()
+        cc.update_call(cpath, lambda c: c["turns"][0].pop("verify"))
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=think .*", rc, 0)
+        self.assertIn("subagent_commands", cc.read_json(cpath)["turns"][0]["verify"])
+        (cpath.parent / "report.md").unlink()
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=empty_report call={ID} role=think thread=\S+ turn=\S+", rc, 1)
+        self.assertEqual(cc.read_json(cpath)["turns"][0]["reason"], "empty_report")
+
+    def test_parent_partial_line_is_incomplete(self):
+        th, t = tid(), tid()
+        path = make_rollout(self.day, th, [(t, "gpt-6-luna", "high", "read-only", "x", [], "ok")])
+        with open(path, "a") as f:
+            f.write('{"timestamp": "x", "ty')
+        r = cc.verify_turn(self.root, th, t, "gpt-6-luna", "high")
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "incomplete_turn"))
+
+    # 9
+    def _detach(self):
+        rc, out = self.cli("run", "--role", "explore", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--detach")
+        self.assertEqual(rc, 0, out)
+        return self.only_call_json()
+
+    def test_run_sh_exit_codes(self):
+        cpath = self._detach()
+        self.assertEqual(self.run_script(cpath.parent / "run.sh"), 0)
+        shutil.rmtree(self.out)
+        os.environ["FAKE_CODEX_EXIT"] = "4"
+        cpath = self._detach()
+        self.assertEqual(self.run_script(cpath.parent / "run.sh"), 4)
+        shutil.rmtree(self.out)
+        os.environ["FAKE_CODEX_EXIT"] = "0"
+        cpath = self._detach()
+        sh = cpath.parent / "run.sh"
+        sh.write_text(sh.read_text().replace(str(cpath), str(cpath.parent / "gone.json")))
+        self.assertEqual(self.run_script(sh), 125)
+
+    def test_tui_sh_exit_codes(self):
+        cpath = self._tui()
+        self.assertEqual(self.run_script(cpath.parent / "tui.sh"), 0)
+        shutil.rmtree(self.out)
+        cpath = self._tui()
+        sh = cpath.parent / "tui.sh"
+        sh.write_text(sh.read_text().replace(f"--call {cpath}", f"--call {cpath.parent / 'gone.json'}"))
+        self.assertEqual(self.run_script(sh), 125)
+        self.assertIn("CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=0",
+                      (cpath.parent / "tui.exit.log").read_text())
+
+    # 10
+    def test_model_text_in_events_no_model_detail(self):
+        # 模型回答里出现「model not found」字样（在事件流里），stderr 干净 → 不附 detail
+        os.environ["FAKE_CODEX_EXIT"] = "2"
+        os.environ["FAKE_CODEX_REPORT"] = "Error: model gpt-x not found"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=2", rc, 1)
+        self.assertEqual(len(self.exec_calls()), 1)
+
+
+class TestRound4(Base):
+    """第四轮：写回时重读退出码、续派待核验、回退前提、来源未知、失败派发、字符串里的派发名、报告发布时机。"""
+
+    def _tui_with_child_running(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        self.assertEqual(rc, 0, out)
+        cpath = self.only_call_json()
+        call = cc.read_json(cpath)
+        p, pt, c, ct = tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only",
+                                    f"CODEX_CALL_ID={call['call_id']}\n正文", [spawn("k")], "报告")],
+                     cwd=str(self.work), spawn_outputs=[("call_k", json.dumps({"task_name": "/root/k"}))])
+        cp = make_rollout(self.day, c, [(ct, "gpt-6-luna", "high", "read-only", "y", [], None)], parent=p, agent="k",
+                          parent_turn=pt, cwd=str(self.work))
+        return cpath, cp, ct
+
+    # 1
+    def test_exit_written_while_waiting_for_descendants(self):
+        cpath, cp, ct = self._tui_with_child_running()
+        self.alive.write_text("")
+
+        def later():
+            cc.update_call(cpath, lambda c: c.update(exit_code=3))
+            with open(cp, "a") as f:
+                f.write(json.dumps(ev("event_msg", {"type": "task_complete", "turn_id": ct,
+                                                    "last_agent_message": "完成"})) + "\n")
+        threading.Timer(0.2, later).start()
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "5")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=3", rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=3")
+        self.assertNotIn("PASS", out)
+
+    def test_tui_gone_without_exit_code_is_exited(self):
+        cpath, cp, ct = self._tui_with_child_running()
+        with open(cp, "a") as f:
+            f.write(json.dumps(ev("event_msg", {"type": "task_complete", "turn_id": ct, "last_agent_message": "完成"}))
+                    + "\n")
+        (cpath.parent / "tui.exit.log").write_text("CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=0\n")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exited call={ID}( thread=\S+ turn=\S+)?", rc, 1)
+        self.assertNotIn("PASS", out)
+
+    def test_verify_call_rereads_exit(self):
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        cpath = self.only_call_json()
+        cc.update_call(cpath, lambda c: c.update(exit_code=5))
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=5", rc, 1)
+        self.assertEqual(cc.read_json(cpath)["turns"][0]["reason"], "exit")
+
+    # 2
+    def _followup_tree(self, child_b_turn):
+        p, ta, tb, c, c1, c2 = tid(), tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(ta, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra"),
+                                   (tb, "gpt-6.2-sol", "high", "read-only", "b",
+                                    [{"type": "function_call", "name": "followup_task", "namespace": "collaboration",
+                                      "arguments": json.dumps({"target": "k", "message": "再查"}), "call_id": "fu1"},
+                                     {"type": "function_call", "name": "send_message", "namespace": "collaboration",
+                                      "arguments": json.dumps({"target": "k", "message": "提示"}), "call_id": "sm1"}],
+                                    "rb")],
+                     spawn_outputs=[("call_k", json.dumps({"task_name": "/root/k"})), ("fu1", ""), ("sm1", "")])
+        turns = [(c1, "gpt-6-luna", "high", "read-only", "y1", [], "ok1")]
+        parents = [ta]
+        if child_b_turn:
+            turns.append((c2, "gpt-6-luna", "high", "read-only", "y2", [], "ok2"))
+            parents.append(tb)
+        make_rollout(self.day, c, turns, parent=p, agent="k", turn_parents=parents)
+        return p, tb
+
+    def test_followup_turn_not_yet_written(self):
+        p, tb = self._followup_tree(child_b_turn=False)
+        r = cc.verify_turn(self.root, p, tb, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_followup_turn_written_and_done(self):
+        p, tb = self._followup_tree(child_b_turn=True)
+        r = cc.verify_turn(self.root, p, tb, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["fields"]["subagents"]), ("PASS", 1), r)
+
+    def test_failed_followup_not_required(self):
+        p, ta, tb, c, c1 = tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(ta, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra"),
+                                   (tb, "gpt-6.2-sol", "high", "read-only", "b",
+                                    [{"type": "function_call", "name": "followup_task", "namespace": "collaboration",
+                                      "arguments": json.dumps({"target": "k"}), "call_id": "fu1"}], "rb")],
+                     spawn_outputs=[("call_k", json.dumps({"task_name": "/root/k"})),
+                                    ("fu1", "failed to parse function arguments: missing field `message`")])
+        make_rollout(self.day, c, [(c1, "gpt-6-luna", "high", "read-only", "y1", [], "ok1")], parent=p, agent="k",
+                     turn_parents=[ta])
+        r = cc.verify_turn(self.root, p, tb, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["fields"]["subagents"]), ("PASS", 0), r)
+
+    # 3
+    # 4
+    def test_provenance_array_without_type_falls_back_to_prefix(self):
+        cid = "review-1205200000-cccc"
+        t, th = tid(), tid()
+        p = make_rollout(self.day, th, [(t, "gpt-6.2-sol", "high", "read-only", f"CODEX_CALL_ID={cid}\n正文", [], "r")])
+        lines = p.read_text().splitlines()
+        recs = [json.loads(x) for x in lines]
+        for r in recs:
+            if r["payload"].get("role") == "user":
+                r["payload"]["internal_chat_message_metadata_passthrough"]["content_item_metadata"] = [{}]
+        p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs))
+        self.assertEqual(cc.find_by_call_id(self.root, cid, None), [(p, t)])
+
+    # 5
+    def test_failed_spawn_then_successful_retry(self):
+        p, pt, c, ct = tid(), tid(), tid(), tid()
+        bad = spawn("k")
+        bad["call_id"] = "call_bad"
+        good = spawn("k")
+        good["call_id"] = "call_good"
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "x", [bad, good], "done")],
+                     spawn_outputs=[("call_bad", "failed to parse function arguments: unknown field `target`"),
+                                    ("call_good", json.dumps({"task_name": "/root/k"}))])
+        make_rollout(self.day, c, [(ct, "gpt-6-luna", "high", "read-only", "y", [], "ok")], parent=p, agent="k",
+                     parent_turn=pt)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["fields"]["subagents"]), ("PASS", 1), r)
+
+    # 6
+    def test_spawn_name_in_string_or_comment_not_counted(self):
+        for src in ('text("tools.spawn_agent")', "// tools.spawn_agent({})\ntext('x')",
+                    "/* collaboration['spawn_agent'] */ text(1)", "const s = `tools[\"spawn_agent\"]`;"):
+            p, pt = tid(), tid()
+            make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "x",
+                                        [{"type": "custom_tool_call", "name": "exec", "namespace": None, "input": src}],
+                                        "done")])
+            r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+            self.assertEqual(r["verdict"], "PASS", (src, r))
+        self.assertTrue(cc.js_spawns('await tools . spawn_agent({})'))
+        self.assertTrue(cc.js_spawns("collaboration['spawn_agent']({})"))
+        self.assertFalse(cc.js_spawns("tools['other']({})"))
+
+    # 7
+    def test_report_not_published_on_failure(self):
+        os.environ["FAKE_CODEX_EXIT"] = "3"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assertEqual(rc, 1, out)
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
+
+
+class TestRound5(Base):
+    """第五轮：取消自动回退、verify --call 不改写 collect 的失败、模板插值里的派发。"""
+
+    def test_no_auto_fallback_gives_next_model(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable "
+                              rf"next_model=gpt-6-astra", rc, 1)
+        self.assertEqual([a[a.index("-m") + 1] for a in self.exec_calls()], ["gpt-6.2-astra"])
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
+
+    def test_lowest_model_has_no_next(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6-astra"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--model", "gpt-6-astra", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
+                         rc, 1)
+
+    def test_catalog_family_empty_is_model_unavailable(self):
+        (self.tmp / "catalog.json").write_text(json.dumps({"models": [{"slug": "gpt-6-luna", "visibility": "list"}]}))
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        self.assert_line(out, r"CODEX_CALL=FAIL reason=model_unavailable detail=\S+", rc, 1)
+
+    def test_verify_after_collect_exited_stays_fail(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        cpath = self.only_call_json()
+        sh = cpath.parent / "tui.sh"
+        sh.write_text(sh.read_text().replace(f"--call {cpath}", f"--call {cpath.parent / 'gone.json'}"))
+        self.run_script(sh)  # 交互轮完成，但退出码写回失败；tmux 已退出
+        self.assertIsNone(cc.read_json(cpath)["exit_code"])
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exited call={ID}( thread=\S+ turn=\S+)?", rc, 1)
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exited call={ID} role=review", rc, 1)
+        self.assertEqual(cc.read_json(cpath)["turns"][0]["reason"], "exited")
+        # 退出码此时已是 0（例如人工补写）才可重新核验为 PASS
+        cc.update_call(cpath, lambda c: c.update(exit_code=0))
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=review .*", rc, 0)
+
+    def test_template_interpolation_spawn(self):
+        self.assertTrue(cc.js_spawns("text(`${await tools.spawn_agent({})}`)"))
+        self.assertFalse(cc.js_spawns("text(`tools.spawn_agent`)"))
+        self.assertTrue(cc.js_spawns('x(`a ${tools["spawn_agent"]({})} b`)'))
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    result = unittest.TextTestRunner(verbosity=1).run(suite)
+    n = result.testsRun
+    if result.wasSuccessful():
+        print(f"CODEX_CALL_TESTS=PASS n={n}")
+        sys.exit(0)
+    print(f"CODEX_CALL_TESTS=FAIL n={n} failures={len(result.failures)} errors={len(result.errors)}")
+    sys.exit(1)

@@ -22,6 +22,7 @@
   "machines": {
     "_comment": "按 hostname 最长前缀选用（AGENTMETARULES_MACHINE=<键> 可强制）；按目标名覆盖 path / branch，新名字追加为机器专属目标，path=null 表示本机没有该目标。未登记的机器用上面的默认路径",
     "ip-10-242-11-177": {
+      "_env": "aws",
       "_comment": "AWS p4de.24xlarge 单机（各项目的环境 B；docs/machine-aws-p4de.md），配置目录 ~/.claude-personal；2026-10-16 登记；2026-10-19 起项目仓库改用子模块 .agentmetarules 自同步（第 25、29 条），本段仓库条目只为 AWS 迁移前过渡保留，迁移后删除",
       "canon": {
         "path": "/scratch/hongze/AgentMetaRules-hongzefu"
