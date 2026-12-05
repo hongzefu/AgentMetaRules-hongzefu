@@ -20,7 +20,7 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <body>
 
 <blockquote>
-<p><strong>第二版（2026-12-05 美东 17:30；17:45、18:00 两次按用户答复修订 D2、D3、D4、D5、D8，九项均已裁决）。</strong>第一版（<code>27e45ec</code>）获开工令后，按第 2 条做开工前审查，<code>sonnet</code> 与 Sol 各审一遍均为 FAIL（8 条／3 blocking；22 条／11 blocking），实施已停，本版据此修订，需重新认可。两份审查原文在 <code>docs/1205-codex-cli-plan-review/</code>。</p>
+<p><strong>第二版（2026-12-05 美东 17:30；17:45、18:00 18:10 三次按用户答复修订 D2、D3、D4、D5、D8 并新增 K11，九项均已裁决）。</strong>第一版（<code>27e45ec</code>）获开工令后，按第 2 条做开工前审查，<code>sonnet</code> 与 Sol 各审一遍均为 FAIL（8 条／3 blocking；22 条／11 blocking），实施已停，本版据此修订，需重新认可。两份审查原文在 <code>docs/1205-codex-cli-plan-review/</code>。</p>
 <p>代码锚点：正本仓库 <code>hongzefu/AgentMetaRules-hongzefu</code> 的 <code>main</code>；工作副本 <code>/Users/hongzefu/code/AgentMetaRules-hongzefu</code>（MacBook）。提交体例沿用正本现有写法。实测环境：MacBook，<code>codex-cli 0.173.0-alpha.4.1</code>。已做的只有只读核实与 scratchpad 里的冒烟，规则、脚本、全局配置均未改。</p>
 </blockquote>
 
@@ -42,6 +42,7 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <tr><td>K8</td><td>方案写进 AgentMetaRules 正本，对所有仓库生效</td><td>「写进入agentmetarules的方案 不是给本仓库的」</td></tr>
 <tr><td>K9</td><td>操作电脑的代理默认只用 Sol 或 <code>opus</code>，用户另行指定的除外</td><td>「之后的compute use 默认用sol或者opus 这两个 除非用户额外制定」</td></tr>
 <tr><td>K10</td><td>Codex 保有电脑控制、发邮件等能力，但这类任务默认不交给 Codex</td><td>「codex也可以工作 computer use 和发邮件等 默认不给codex」</td></tr>
+<tr><td>K11</td><td>探索用的小模型（Claude <code>haiku</code>、Codex Luna）放开：任何代理、任何层级都可以调用，不需要预先列入分工或逐项批准</td><td>「luna和haiku都放松 任何agent都可以调用」</td></tr>
 </table>
 
 <h3>待你裁决（审查查出的口径冲突，我不自行选边）</h3>
@@ -93,6 +94,7 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <tr><td><code>operate</code></td><td>Sol</td><td>同上</td><td>沿用 <code>config.toml</code></td><td>只走交互界面</td><td>可派 Luna，可递归；Luna 只看不操作</td></tr>
 </table>
 <p>模型与强度每次显式传入，不改 <code>~/.codex/config.toml</code>。型号不写死：脚本每次读 <code>codex debug models</code>，在本角色的模型族（名字以 <code>-sol</code>、<code>-astra</code>、<code>-luna</code> 结尾、<code>gpt-6</code> 及以上、目录里标为可见）里按版本号取最高的；调用失败时按版本从高到低试同族下一个，同族全不可用就停下报告，不跨族替代、不降强度。子代理的 Luna 型号由脚本取到后填进固定头。<code>--model</code> 只接受本角色同族的型号，<code>--effort</code> 低于 <code>medium</code>（Luna 不是 <code>high</code>）时拒绝启动。只适用于非 AWS 机器。</p>
+<p>K11 的落地：Claude 这边，主会话和任何子代理（写入型、审查型、运行型，含它们的下级）都可以自行派 <code>haiku</code> 做只读探索，也可以经本脚本的 <code>explore</code> 角色调用 Luna；Codex 这边，任何角色和任何层级的 Luna 都可以派 Luna。两者同一条约束：只做探索，不写代码、不改文件，电脑与浏览器只看和识别。Codex 一侧调用 <code>haiku</code> 没有现成通道，本轮不做。</p>
 <p>Luna 子代理的统一约束：只做探索（读文件、检索、读日志；电脑与浏览器只看和识别），不写代码、不改文件、不点击、不输入。它继承父进程的沙箱，所以在 <code>draw</code>、<code>chat</code>、<code>operate</code> 下这条约束靠提示词和事后核验，不是沙箱保证。</p>
 
 <h3>3.2 何时调用</h3>
@@ -152,6 +154,7 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <tr><td>同一秒并发</td><td>同目录同时起 3 个 <code>explore</code></td><td>脚本</td><td>三行 <code>CODEX_CALL=PASS</code>，<code>thread</code> 互不相同</td></tr>
 <tr><td>交互界面追加一轮</td><td>首轮完成后用 <code>tmux send-keys</code> 追加一句</td><td>脚本 <code>collect</code></td><td><code>CODEX_COLLECT=PASS call=&lt;编号&gt; turn=&lt;首轮 id&gt; extra_turns=1</code>，报告是首轮内容</td></tr>
 <tr><td>续审参数</td><td>首轮 <code>medium</code>，续接显式传 <code>high</code> 与只读</td><td>脚本 <code>verify</code></td><td>两轮分别 <code>effort=medium</code>、<code>effort=high</code>，<code>sandbox=read-only</code>；做不到只读则 <code>RESUME=UNSUPPORTED</code> 并改为新起审查</td></tr>
+<tr><td>子代理调用 Luna</td><td>派一个 Claude <code>sonnet</code> 子代理，让它自己用脚本起一次 <code>explore</code></td><td>脚本 <code>verify</code></td><td><code>CODEX_CALL=PASS … role=explore</code>，由该子代理交回</td></tr>
 <tr><td>Luna 不写、可递归</td><td>让 <code>draw</code> 派一个 Luna 去写文件；让 <code>explore</code> 派一个 Luna、该 Luna 再派一个 Luna</td><td>脚本 <code>verify</code></td><td>前者：Luna 按固定头拒写，或 <code>CODEX_CALL=FAIL reason=subagent_write</code>；后者：<code>CODEX_CALL=PASS … subagents=2 depth=2 sub_bad=0</code></td></tr>
 <tr><td>终端已接上</td><td>起一个交互界面后查 <code>tmux list-clients</code></td><td>主会话手写</td><td><code>TUI_ATTACHED=PASS session=&lt;名&gt; clients=1</code></td></tr>
 <tr><td>规则同步</td><td>正本 <code>sync_rules.py check --repo global-claude</code>；稿件仓库 <code>python scripts/rules.py check</code>；两处标记块输出里都有「38.」</td><td>脚本</td><td><code>SYNC_SUMMARY=PASS</code></td></tr>
@@ -237,8 +240,9 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 
 <h3>1.6 <code>AGENTS.md</code></h3>
 <ul>
-<li>第 38 条，放在 <code>common-agents</code> 块内第 37 条之后、附录 A 之前。内容：适用范围（Claude Code 主会话、非 AWS 机器；Codex 自己当宿主仍按第 26 条）、角色表、强度与模型选择（按实时目录取同族最高代、会话首次调用前更新 CLI）、何时调用、调用流程与判定行、扇出与子代理、工具面不关与 K9／K10、发送两步流程、显示与清理、归档口径、来源段（K1–K10、D1–D9 的裁决、实测日期）。</li>
+<li>第 38 条，放在 <code>common-agents</code> 块内第 37 条之后、附录 A 之前。内容：适用范围（Claude Code 主会话、非 AWS 机器；Codex 自己当宿主仍按第 26 条）、角色表、强度与模型选择（按实时目录取同族最高代、会话首次调用前更新 CLI）、何时调用、调用流程与判定行、扇出与子代理、工具面不关与 K9／K10、发送两步流程、显示与清理、归档口径、来源段（K1–K11、D1–D9 的裁决、实测日期）。</li>
 <li>第 26 条：白名单句加例外；操作电脑一项改为「默认 Claude <code>opus</code> 或 Codex Sol，用户另行指定的除外；不用 <code>haiku</code>、<code>sonnet</code>、Fable、Astra、Luna」，删去「落地即为 <code>opus</code>」的解释，保留原起因并追加 K9 原话；AWS 专属覆盖不动。</li>
+<li>探索小模型放开（K11）：第 26 条「探索、检索、定位、日志与信息读取」一项加一句「<code>haiku</code>／Luna 探索代理可由任何代理在任何层级自行派出，不受『未划清下级边界不得递归派发』限制；仍须只读，写入型、运行型子代理派出的探索代理不得代其写文件或起任务」；该条「递归派发须遵守主代理明确职责……未划清下级边界不得递归派发」一句注明只约束写入、运行、审查类下级。<code>CLAUDE.md</code> 写入型子代理提示固定要素里的递归派发一句同步。</li>
 <li>审查一律 <code>sonnet</code> 加 Sol：第 2 条「每次开工前派一个独立子代理审查计划」与「调整先过一个对抗验证子代理」、第 26 条「审查、对抗验证、文档与代码评审」一项与「同一 finding 只派一个审查者」、第 34 条抓取复核不改（那是小模型复读原文，不是审查）、第 37 条「同一方案只派一个审查者」，各改为：Claude 宿主下每次审查派一个 <code>sonnet</code> 并经第 38 条加派一个 Sol，两者互不看结论，不因改动小而省掉 Sol；Sol 起不来时只用 <code>sonnet</code> 并写明原因；判定行由主会话核实两份 finding 后签发。同一来源内仍只派一个，不并行复制。</li>
 <li>第 35 条「不算违反的写入」加：正本 <code>skills/</code> 下的 skill 安装到全局 skills 目录。</li>
 <li>第 25 条「全局配置也是回流目标」的条号清单加 38。</li>
@@ -246,7 +250,7 @@ blockquote{border-left:4px solid #d0d7de;margin:10px 0;padding:2px 14px;color:#5
 <h3>1.7 <code>CLAUDE.md</code>、<code>CLAUDE.global.md</code>、<code>README.md</code></h3>
 <ul>
 <li><code>CLAUDE.md</code>：导言「第 0–33 条」改为「第 0–38 条」；「共同政策来源」一段里操作电脑一句同步；「同一 finding 不重复并发反驳」与「计划执行模式」的合并前审查（「派一个只读审查子代理」）加上 Sol 第二审查及其起不来时的处理。</li>
-<li><code>CLAUDE.global.md</code>：标记块外文首说明与块内首段两处条号清单加 38；角色表「操作电脑」「审查」两行改写；第 37 条摘录加第二审查一句；新增「调用 Codex CLI（<code>AGENTS.md</code> 第 38 条摘录，2026-12-05）」小节，约十二行。</li>
+<li><code>CLAUDE.global.md</code>：标记块外文首说明与块内首段两处条号清单加 38；角色表「探索」一行加 K11 的放开说明；角色表「操作电脑」「审查」两行改写；第 37 条摘录加第二审查一句；新增「调用 Codex CLI（<code>AGENTS.md</code> 第 38 条摘录，2026-12-05）」小节，约十二行。</li>
 <li><code>README.md</code>「新机器接入」：加安装 skill 与六角色冒烟两步。</li>
 </ul>
 <h3>1.8 稿件仓库</h3>
@@ -336,7 +340,7 @@ cd /Users/hongzefu/Desktop/motionjepa-paper-CoRLWorkshop && python scripts/rules
 </ul>
 
 <h2>八、留档与 commit 纪律</h2>
-<p>正本：子代理提交保留；S1、S2 的合并提交各按第 11 条六项写 body，含 K1–K10、D1–D9 的裁决与实测表。实测与踩坑进 <code>docs/claude-calls-codex.md</code>，两份开工前审查原文在 <code>docs/1205-codex-cli-plan-review/</code>。每次提交后确认无 <code>ahead</code>。完工后在本文件步骤表之后追加「实测结果」与「实施中调整」小节，不改写原计划。</p>
+<p>正本：子代理提交保留；S1、S2 的合并提交各按第 11 条六项写 body，含 K1–K11、D1–D9 的裁决与实测表。实测与踩坑进 <code>docs/claude-calls-codex.md</code>，两份开工前审查原文在 <code>docs/1205-codex-cli-plan-review/</code>。每次提交后确认无 <code>ahead</code>。完工后在本文件步骤表之后追加「实测结果」与「实施中调整」小节，不改写原计划。</p>
 
 </body>
 </html>
