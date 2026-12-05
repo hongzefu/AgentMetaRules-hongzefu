@@ -63,7 +63,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `resume --call <call.json> --prompt F [--effort E] [--subagent-wait 秒]` | 本脚本记录的非交互 review | 主机检查先于读调用文件；加锁分配新一轮编号 `<编号>.r<n>`（并发续审得到不同的 n）；`codex exec resume <thread> ... -c sandbox_mode="read-only" ... --output-schema S -o report.r<n>.md -`；新一轮沙箱不是只读或工作目录与首轮不同 → `RESUME=UNSUPPORTED reason=<sandbox|cwd>`；首轮目录证据缺失 → UNVERIFIED |
 | `verify --call <call.json> [--turn n]`；`verify --rollout-dir DIR --thread ID --turn ID --expect-model M --expect-effort E [--expect-sandbox S] [--expect-approval A] [--expect-cwd D]` | — | `--call` 形式重新确认报告文件存在且非空、父记录末行写完，按 call.json 记录的实际运行方式做与 collect 相同的退出检查（交互界面会话已消失而退出码缺失 → `exited`；已保存的 `exit`／`exited` 判定在退出码已为 0 之前保持 FAIL），并在打印判定前把本次核验结果（含后代命令与工具清单、sub_review）写回 call.json；第二种形式用于历史样本与单测；`--turn` 为负或 `--expect-effort` 拼错即 `bad_args` |
 
-参数检查（顺序固定，任一不过即 `CODEX_CALL=REFUSED reason=…`，不起任何进程、不读目录）：主机检查（`machine_config`／`machine_unknown`／`aws_host`）→ `role_mode` → `bad_args`（强度值不认识）→ `effort_below_medium` → `luna_effort` → `model_not_in_family`；之后才查输入文件（缺失为 `CODEX_CALL=FAIL reason=input_missing`）与 tui 的提示词大小（`prompt_too_large`）。计划给的五项相对顺序不变，`bad_args` 与主机检查的两个新原因按协调方裁定插入。
+参数检查（顺序固定，任一不过即 `CODEX_CALL=REFUSED reason=…`，不起任何进程、不读目录）：① 参数与主机检查——主机检查（`machine_config`／`machine_unknown`／`aws_host`）→ `role_mode` → `bad_args`（强度值不认识）→ `effort_below_medium` → `luna_effort` → `model_not_in_family`；② 输入文件检查（提示词、调用方目录、schema、图片，缺失为 `CODEX_CALL=FAIL reason=input_missing`）；③ 仅 `tui`：`--send-task` 的角色检查（用在 operate 之外为 `role_mode`）与提示词大小（`prompt_too_large`）。之后才读模型目录。计划给的五项相对顺序不变，`bad_args` 与主机检查的两个新原因按协调方裁定插入。
 
 核验：先看已知退出码（非 0 即 `exit`，优先于一切）；再按绑定轮的 `turn_context` 比模型、强度（不低于请求值）、沙箱与审批（chat、operate 不查）、工作目录（实际 `cwd` 与请求的工作目录按 realpath 比较）；带 schema 的校验报告；递归核验后代。FAIL 的先后次序为 `exit`、`model`、`effort`、`sandbox`、`approval`、`cwd`、`schema`、`subagent_model`、`subagent_write`；FAIL 优先于后代证据不完整的 UNVERIFIED。
 
@@ -72,6 +72,8 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 可替换项（单测用）：`--sessions-root` 或 `CODEX_CALL_SESSIONS_ROOT`（默认 `$CODEX_HOME/sessions`，缺省 `~/.codex/sessions`）、`CODEX_CALL_CODEX_BIN`、`CODEX_CALL_TMUX_BIN`、`CODEX_CALL_TEMPLATES`、`CODEX_CALL_SYNC_TARGETS`、`CODEX_CALL_POLL`、`CODEX_CALL_READ_RETRIES`。
 
 ### 判定行与原因名总表
+
+`CODEX_CALL=REFUSED` 各行可能另带 `detail=<说明>`，这是可选字段（例如 `aws_host` 带命中的机器键、`bad_args` 带出错的参数）；判定以 `reason=` 为准。
 
 | 判定行 | 原因名 | 含义 |
 |---|---|---|
@@ -89,7 +91,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=REFUSED` | `prompt_too_large` | tui 的提示词超过 100 KiB |
 | `CODEX_CALL=FAIL` | `input_missing` | 提示词、调用方目录、schema、图片或 call.json 不存在，或 call.json 解析不了 |
 | `CODEX_CALL=FAIL` | `model_unavailable` | 只剩一种情形：实时目录读不到，或本族／Luna 族在目录里没有可见型号（`detail=`）。启动后因型号不可用失败一律报 `exit` |
-| `CODEX_CALL=FAIL` | `exit` | 已知非 0 退出码，优先于一切（只带 `exit_code=`，不带 thread／turn；stderr 显示型号不可用时另带 `detail=model_unavailable`，并在同族有更低一代时给出 `next_model=<型号>` 供调用方用 `--model` 重起，脚本不自动换）。collect 与 `verify --call` 在写回判定的同一把锁内重读 call.json 的退出码，核验期间写成非 0 也会覆盖此前算出的 PASS；tmux 起不来；`record-exit` 写回失败（只出现在 `run.log` 或 `tui.exit.log`） |
+| `CODEX_CALL=FAIL` | `exit` | 已知非 0 退出码，优先于一切（只带 `exit_code=`，不带 thread／turn；stderr 显示型号不可用时另带 `detail=model_unavailable`，并在同族有更低一代时给出 `next_model=<型号>` 供调用方用 `--model` 重起，脚本不自动换；这两个字段只在同步 `run` 与 `run --detach` 提供，交互界面 `tui` 不保存 stderr，型号不可用时只报 `reason=exit`，由调用方看终端或改用同步 `run` 诊断）。collect 与 `verify --call` 在写回判定的同一把锁内重读 call.json 的退出码，核验期间写成非 0 也会覆盖此前算出的 PASS；tmux 起不来；`record-exit` 写回失败（只出现在 `run.log` 或 `tui.exit.log`） |
 | `CODEX_CALL=FAIL` | `model`／`effort`／`sandbox`／`approval`／`cwd` | 绑定轮的实际值与请求值不符（强度为低于请求值） |
 | `CODEX_CALL=FAIL` | `schema` | 带 schema 的报告未通过字段校验 |
 | `CODEX_CALL=FAIL` | `subagent_model` | 任一层后代不是 Luna 族／high，或派发参数 `fork_turns` 不是 `none` |
@@ -99,7 +101,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=UNVERIFIED` | `no_thread` | 事件流里没有 `thread.started` |
 | `CODEX_CALL=UNVERIFIED` | `no_rollout`／`no_turn`／`ambiguous` | 找不到会话记录；线程里没有本调用编号的轮次，或 `verify --call --turn` 下标越界；有多于一轮 |
 | `CODEX_CALL=UNVERIFIED` | `no_turn_context`／`incomplete_turn`／`missing_fields` | 绑定轮缺 `turn_context`、缺 `task_complete` 或父记录末行未写完、缺模型或强度；resume 首轮缺工作目录证据 |
-| `CODEX_CALL=UNVERIFIED` | `unbound` | call.json 里这一轮尚未绑定 thread／turn |
+| `CODEX_CALL=UNVERIFIED` | `unbound` | call.json 里这一轮尚未绑定 thread／turn；`verify --call` 先处理已持久化的失败（退出码非 0 → `exit`，已保存 `exit`／`exited` 且退出码不是 0 → 保持该 FAIL），之后才报 `unbound` |
 | `CODEX_CALL=UNVERIFIED` | `duplicate_rollout` | 同一 thread_id 有多份记录文件 |
 | `CODEX_CALL=UNVERIFIED` | `corrupt_rollout` | 会话记录中间行损坏（末行未写完不算损坏，按未完成处理并有限重试） |
 | `CODEX_CALL=UNVERIFIED` | `subagent_unparsed` | 派发参数缺失、解析不了或未显式带齐 `model`／`reasoning_effort`／`fork_turns`；派发与子会话关联不唯一（有明确拒绝或报错回执的派发不计入，同名失败加成功重试不算歧义，成功回执的完整代理路径优先）；子会话某轮缺 `turn_attribution` 或缺 `parent_turn_id` 键；找到归属本轮的子会话却没有结构化派发记录；exec 代码的代码位置（不含字符串字面量与注释）出现 `tools`／`collaboration` 的 `spawn_agent` 属性访问（点号或方括号形式，看不到 `fork_turns`） |
@@ -110,7 +112,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=STARTED call=… mode=<tui|detach> session=…` | — | 起跑提示，不是判定 |
 | `CODEX_COLLECT=PASS call=… thread=… turn=… extra_turns=<n>` | — | 绑定成功且报告已写出；随后一行 `CODEX_CALL=` 给核验结果 |
 | `CODEX_COLLECT=FAIL` | `timeout`／`exited` | 等到超时；会话已消失却没有完成事件，或交互界面会话已消失而退出码仍缺失（含 `tui.exit.log` 记了写回失败），即使绑定轮已完成也不 PASS |
-| `CODEX_COLLECT=FAIL` | `exit` | 已持久化的非 0 退出码：交互界面与后台都在任何绑定、歧义判断之前先查，会话已消失时重读一次，核验后写回判定时在同一把锁内再重读一次（后台型号不可用另带 `detail=model_unavailable` 与 `next_model=`）；判 `exit`／`exited` 时把判定存进 call.json，之后 `verify --call` 只有在退出码已为 0 时才可改写 |
+| `CODEX_COLLECT=FAIL` | `exit` | 已持久化的非 0 退出码：交互界面与后台都在任何绑定、歧义判断之前先查，会话已消失时重读一次，核验后写回判定时在同一把锁内再重读一次（只有 `run --detach` 的调用在型号不可用时另带 `detail=model_unavailable` 与 `next_model=`；交互界面不保存 stderr，只报 `reason=exit`）；判 `exit`／`exited` 时把判定存进 call.json，之后 `verify --call` 只有在退出码已为 0 时才可改写 |
 | `CODEX_COLLECT=FAIL` | `empty_report` | 绑定轮没有非空的最终回答 |
 | `CODEX_COLLECT=UNVERIFIED` | `no_match`／`ambiguous`／`no_thread`／`duplicate_rollout` | 没有、或不止一条匹配的记录；`--detach` 事件流里没有 thread；同一线程多份记录 |
 | `RESUME=UNSUPPORTED` | `sandbox`／`cwd` | 续接那轮不是只读沙箱，或工作目录与首轮不同；续审改为新起 |
@@ -122,7 +124,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 - 本机是否 AWS：先按实际 hostname 最长前缀匹配 `machines` 段的键，命中带 `"_env": "aws"` 的条目即拒绝，`AGENTMETARULES_MACHINE` 不能覆盖这一否决；随后才处理强制键（不存在为 `machine_unknown`，指向 AWS 条目同样为 `aws_host`）。用下划线开头的键是因为 `sync_rules.py` 拒绝 `machines` 条目里不以下划线开头的未知键，下划线开头的键按注释放过。`sync-targets.json` 里 `ip-10-242-11-177` 已加此键。
 - 调用编号的时间部分为美东 `MMDDHHMMSS`，与实测样本 `review-1205173121-aff0` 一致；绑定只认该轮第一条真实用户消息：按用户消息的 `internal_chat_message_metadata_passthrough.content_item_metadata[].provenance.type` 识别，只认 `user`（`agents_md`、`harness`、`skills` 等是宿主注入）；来源字段缺失时才退回前缀判断（跳过以 `# AGENTS.md instructions`、`<environment_context`、`<user_instructions`、`<INSTRUCTIONS>` 开头的注入消息）的首行，正文中间引用的编号与续审轮次 `<编号>.r1` 都不会误配。
 - 实时目录读不到、或本族／Luna 族没有可见型号时，`run`／`tui` 输出 `CODEX_CALL=FAIL reason=model_unavailable detail=…`（与「同族全不可用」同一原因名）。
-- 型号不自动回退（2026-12-05 主会话裁定：自动回退三轮审查都查出误判路径）：没有 `--model` 时取实时目录里本族版本最高的一个，只尝试一次；非 0 退出一律 `CODEX_CALL=FAIL reason=exit exit_code=<n>`，**只看 stderr**（不扫描事件流）匹配 `model … not found|does not exist|unavailable|not supported|unknown|invalid|no access` 时附 `detail=model_unavailable`，同族有更低一代时同一行给出 `next_model=<型号>`，由调用方用 `--model` 重起。`--detach` 经 collect 报同样的字段。
+- 型号不自动回退（2026-12-05 主会话裁定：自动回退三轮审查都查出误判路径）：没有 `--model` 时取实时目录里本族版本最高的一个，只尝试一次；非 0 退出一律 `CODEX_CALL=FAIL reason=exit exit_code=<n>`，**只看 stderr**（不扫描事件流）匹配 `model … not found|does not exist|unavailable|not supported|unknown|invalid|no access` 时附 `detail=model_unavailable`，同族有更低一代时同一行给出 `next_model=<型号>`，由调用方用 `--model` 重起。`--detach` 经 collect 报同样的字段。交互界面（`tui`）不保存 stderr，型号不可用时只报 `reason=exit`，由调用方看终端或改用同步 `run` 诊断。
 - 同一 call.json 的读改写用 `fcntl.flock` 串行化（锁文件 `call.json.lock`），临时文件名唯一。
 - 会话目录每次核验只按 `session_meta` 首行索引一次；事件流读到 `thread.started` 即停；刚结束的调用对「记录未出现、轮次未完成、末行未写完」做有限次读回重试（`CODEX_CALL_READ_RETRIES`，默认 5 次，间隔 `CODEX_CALL_POLL`）。
 - 外部工具：工具名不在 Codex 自带工具集合里（`exec`、`exec_command`、`apply_patch`、`spawn_agent` 等）即记为外部工具；`exec` 工具的 JS 代码里 `tools.<名>(` 调用的名字也计入。

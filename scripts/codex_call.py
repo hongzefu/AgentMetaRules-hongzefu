@@ -117,13 +117,7 @@ def _strip_js(src: str) -> Tuple[str, List[str]]:
                     j += 2
                     continue
                 if src.startswith("${", j):
-                    depth, k = 1, j + 2
-                    while k < n and depth:
-                        if src[k] == "{":
-                            depth += 1
-                        elif src[k] == "}":
-                            depth -= 1
-                        k += 1
+                    k = _interp_end(src, j + 2)
                     inner, inner_strs = _strip_js(src[j + 2:k - 1])
                     base = len(strs)
                     strs.extend(inner_strs)
@@ -157,6 +151,38 @@ def _strip_js(src: str) -> Tuple[str, List[str]]:
         out.append(ch)
         i += 1
     return "".join(out), strs
+
+
+def _interp_end(src: str, k: int) -> int:
+    """从模板插值 ${ 之后的位置 k 起找到匹配的 }，跳过字符串字面量与注释里的花括号；返回 } 之后的位置。"""
+    n, depth = len(src), 1
+    while k < n and depth:
+        ch = src[k]
+        if src.startswith("//", k):
+            j = src.find("\n", k)
+            k = n if j < 0 else j
+            continue
+        if src.startswith("/*", k):
+            j = src.find("*/", k + 2)
+            k = n if j < 0 else j + 2
+            continue
+        if ch in "'\"`":
+            k += 1
+            while k < n and src[k] != ch:
+                if src[k] == "\\":
+                    k += 1
+                elif ch == "`" and src.startswith("${", k):
+                    k = _interp_end(src, k + 2)
+                    continue
+                k += 1
+            k += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        k += 1
+    return k
 
 
 def js_spawns(src: str) -> bool:
@@ -1720,9 +1746,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
             emit(f"CODEX_CALL=UNVERIFIED reason=no_turn call={call.get('call_id')}")
             return 1
         rec = turns[idx]
-        if rec.get("exit_code") not in (None, 0):
+        # 先处理已持久化的失败，再看是否已绑定
+        ec = rec.get("exit_code") if idx > 0 else call.get("exit_code", rec.get("exit_code"))
+        if ec not in (None, 0):
+            update_call(cpath, lambda c: c["turns"][idx].update(verdict="FAIL", reason="exit"))
             emit(f"CODEX_CALL=FAIL reason=exit call={rec.get('call_id')} role={call.get('role', '-')} "
-                 f"exit_code={rec['exit_code']}")
+                 f"exit_code={ec}")
+            return 1
+        if rec.get("reason") in ("exit", "exited") and ec != 0:
+            emit(f"CODEX_CALL=FAIL reason={rec['reason']} call={rec.get('call_id')} role={call.get('role', '-')}")
             return 1
         if not rec.get("thread_id") or not rec.get("turn_id"):
             emit(f"CODEX_CALL=UNVERIFIED reason=unbound call={rec.get('call_id')}")

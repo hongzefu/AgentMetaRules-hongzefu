@@ -18,7 +18,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 | chat | Astra 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上 |
 | operate | Sol 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上；Luna 只看不操作 |
 
-型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的一个，**只尝试一次，不自动换型号**（run、tui、--detach 都一样）。启动后因型号不可用失败报 `CODEX_CALL=FAIL reason=exit exit_code=<n> detail=model_unavailable next_model=<同族下一代>`（`--detach` 由 `collect` 报出同样字段）：由调用方看 `next_model`，用 `--model <next_model>` 重起；没有 `next_model` 说明同族已无更低一代，停下报告。`reason=model_unavailable` 只表示实时目录读不到或本族没有可见型号，不跨族、不降强度。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
+型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的一个，**只尝试一次，不自动换型号**（run、tui、--detach 都一样）。启动后因型号不可用失败报 `CODEX_CALL=FAIL reason=exit exit_code=<n> detail=model_unavailable next_model=<同族下一代>`（`--detach` 由 `collect` 报出同样字段；`detail=model_unavailable` 与 `next_model` 只在同步 `run` 与 `run --detach` 提供，`tui` 不保存 stderr，型号不可用时只报 `reason=exit`，请看终端或改用同步 `run` 诊断）：由调用方看 `next_model`，用 `--model <next_model>` 重起；没有 `next_model` 说明同族已无更低一代，停下报告。`reason=model_unavailable` 只表示实时目录读不到或本族没有可见型号，不跨族、不降强度。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
 
 ## 何时调用
 
@@ -82,6 +82,7 @@ cc verify --call <o>/<编号>/call.json [--turn n]
 
 ## 结果怎么采信
 
+- 检查顺序：参数与主机检查 → 输入文件检查（`input_missing`）→ `tui` 专属的 `--send-task` 角色检查与 `prompt_too_large`。REFUSED 行里的 `detail=` 是可选字段，判定以 `reason=` 为准。
 - 判定行与原因名的完整含义见正本 `docs/claude-calls-codex.md`「判定行与原因名总表」。常见的：REFUSED 有 `machine_config`、`machine_unknown`、`aws_host`、`role_mode`、`bad_args`、`effort_below_medium`、`luna_effort`、`model_not_in_family`、`prompt_too_large`；FAIL 有 `input_missing`、`model_unavailable`、`exit`、`model`、`effort`、`sandbox`、`approval`、`cwd`、`schema`、`subagent_model`、`subagent_write`、`empty_report`、`internal`；UNVERIFIED 有 `duplicate_rollout`、`corrupt_rollout`、`subagent_unparsed`、`subagent_missing`、`subagent_running`、`subagent_fields` 等；`CODEX_MODELS=FAIL reason=catalog` 为目录读不到。
 - `collect` 的结果：`CODEX_COLLECT=PASS` 后另有一行 `CODEX_CALL=` 给核验结论；`CODEX_COLLECT=FAIL reason=timeout`（等到超时，可再 collect）、`exited`（会话已消失却没有完成事件，或交互界面会话已消失而退出码缺失，含 `tui.exit.log` 记了写回失败）、`exit`（已持久化的非 0 退出码，优先于一切，核验期间写回的也会覆盖 PASS）、`empty_report`（绑定轮没有最终回答）；`CODEX_COLLECT=UNVERIFIED reason=no_match`（找不到本调用的记录）、`ambiguous`（不止一条）。都不采信。
 - 只采信判定行为 PASS 的结果：`CODEX_CALL=PASS ... model=<m> effort=<e> sandbox=<s> thread=<id> turn=<id> subagents=<n> depth=<d> sub_bad=0 sub_review=<none|needed> external_tools=<…> sub_external_tools=<…>`；`FAIL`／`UNVERIFIED`／`REFUSED` 一律不采信，按 reason 处理。

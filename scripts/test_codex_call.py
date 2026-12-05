@@ -1498,6 +1498,35 @@ class TestRound5(Base):
         self.assertTrue(cc.js_spawns('x(`a ${tools["spawn_agent"]({})} b`)'))
 
 
+class TestPostMerge(Base):
+    """合并后小修：插值里字符串中的花括号、verify --call 先处理已持久化的失败。"""
+
+    def test_interp_with_brace_in_string(self):
+        self.assertTrue(cc.js_spawns('text(`${("}", await tools.spawn_agent(args))}`)'))
+        self.assertTrue(cc.js_spawns('text(`${/* } */ tools.spawn_agent(a)}`)'))
+        self.assertFalse(cc.js_spawns('text(`${"}"} tools.spawn_agent`)'))
+
+    def test_session_gone_before_completion_then_verify_stays_exited(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        cpath = self.only_call_json()
+        call = cc.read_json(cpath)
+        make_rollout(self.day, tid(), [(tid(), "gpt-6.2-sol", "high", "read-only",
+                                        f"CODEX_CALL_ID={call['call_id']}\nx", [], None)])
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exited call={ID} turn=\S+", rc, 1)
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exited call={ID} role=review", rc, 1)
+
+    def test_verify_unbound_with_persisted_exit(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        cpath = self.only_call_json()
+        cc.update_call(cpath, lambda c: c.update(exit_code=2))
+        rc, out = self.cli("verify", "--call", str(cpath))
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=2", rc, 1)
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=1).run(suite)
