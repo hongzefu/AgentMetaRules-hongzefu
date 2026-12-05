@@ -1,6 +1,6 @@
 # AgentMetaRules-hongzefu
 
-hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具体项目无关的条目——`AGENTS.md` 第 0–29 条（第 20 条仅 Codex；第 26 条统一两宿主子代理职责并保留 Harness 生命周期差异）、`CLAUDE.md`（Claude Code 的 Agent 子代理与 Workflow、Monitor、Skill、plan mode）与 `greatlakes.md`（占位 job 口径的集群规约）——在这里合成三份正本，外加各机器全局 `CLAUDE.md` 摘录块的正本 `CLAUDE.global.md`（2026-10-16 起，第 4 份）；项目专属内容一律不收，只留占位符与各仓库实际取值对照表。
+hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具体项目无关的条目——`AGENTS.md` 第 0–39 条（第 20 条仅 Codex；第 26 条统一两宿主子代理职责并保留 Harness 生命周期差异）、`CLAUDE.md`（Claude Code 的 Agent 子代理与 Workflow、Monitor、Skill、plan mode）与 `greatlakes.md`（占位 job 口径的集群规约）——在这里合成三份正本，外加各机器全局 `CLAUDE.md` 摘录块的正本 `CLAUDE.global.md`（2026-10-16 起，第 4 份）；项目专属内容一律不收，只留占位符与各仓库实际取值对照表。
 
 各项目仓库自带三份正本通用块的**逐字副本**（用 `AGENTMETARULES` 标记圈出，标记外写项目专属内容），平时只在项目仓库内读写规则。2026-10-19 起副本的来源是各仓库自带的子模块 `.agentmetarules/`（指向本仓库 `main`）：每次开工由 `AGENTS.md` 第 29 条的 [`scripts/repo_guard.py`](scripts/repo_guard.py) 把子模块更新到最新、用 [`scripts/sync_rules.py`](scripts/sync_rules.py) `self-apply` 写回根目录规则文件，并与子模块指针同一个 commit 提交推送；本仓库只直接回流各机器的全局 `CLAUDE.md`（`--repo global-claude`）。用户 2026-09-26 原话：「每个仓库都要有一份agentsmd greatlake md等等 AgentMetaRules只负责每次同步的时候检查一下 平时只在仓库内交互 不要每次都读github太麻烦了」。
 
@@ -8,10 +8,10 @@ hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具
 
 | 路径 | 内容 |
 |---|---|
-| [`AGENTS.md`](AGENTS.md) | **正本 1**：通用规则第 0–30 条，末尾附录 A 占位符表、附录 B 四仓库实际取值、附录 C 规则来源。通用块 = 「强制规则（最高优先级）」到附录 A 表末，标记名 `common-agents`（第 0 条与附录 B/C 在块外） |
+| [`AGENTS.md`](AGENTS.md) | **正本 1**：通用规则第 0–39 条，末尾附录 A 占位符表、附录 B 四仓库实际取值、附录 C 规则来源。通用块 = 「强制规则（最高优先级）」到附录 A 表末，标记名 `common-agents`（第 0 条与附录 B/C 在块外） |
 | [`CLAUDE.md`](CLAUDE.md) | **正本 2**：Claude Code 独有操作（`@AGENTS.md` 导入；Agent 一次性按批交回、独立 worktree 修改与起跑交接、Workflow 审批阈值（<50 免批）、Monitor、会话交接、hook 配置、Skill、plan mode）；模型、角色与授权统一引用 `AGENTS.md` 第 26 条。通用块 = `@AGENTS.md` 行之后到文末，标记名 `common-claude` |
 | [`greatlakes.md`](greatlakes.md) | **正本 3**：GreatLakes Slurm 提交规约通用部分（认证 / 占位 job 与资源约束 / 路径 / venv / ControlMaster 流程 / Okta / 占位 job 与运行器骨架 / job array / PENDING 读法 / 放行制度 / 算力使用规则）。通用块 = H1 标题之后到文末，标记名 `common-greatlakes` |
-| [`CLAUDE.global.md`](CLAUDE.global.md) | **正本 4**（2026-10-16）：各机器全局 `CLAUDE.md`（`$CLAUDE_CONFIG_DIR/CLAUDE.md`）里 `common-global` 块的正本——第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38 条与 `CLAUDE.md` Agent／Monitor／hook 节的自包含摘录（语言、子代理派发政策、跨会话沟通、uv、tmux、Monitor、git 纪律、开工与提交后的同步检查、对外发送确认、产出归档），给未接入正本的目录兜底；改被摘录的条目时同一 commit 同步改它。通用块 = 文件内唯一标记对，标记名 `common-global`；目标名 `global-claude` |
+| [`CLAUDE.global.md`](CLAUDE.global.md) | **正本 4**（2026-10-16）：各机器全局 `CLAUDE.md`（`$CLAUDE_CONFIG_DIR/CLAUDE.md`）里 `common-global` 块的正本——第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39 条与 `CLAUDE.md` Agent／Monitor／hook 节的自包含摘录（语言、子代理派发政策、跨会话沟通、uv、tmux、Monitor、git 纪律、开工与提交后的同步检查、对外发送确认、产出归档、调用 Codex CLI 等），给未接入正本的目录兜底；改被摘录的条目时同一 commit 同步改它。通用块 = 文件内唯一标记对，标记名 `common-global`；目标名 `global-claude` |
 | [`sync-targets.json`](sync-targets.json) | 同步目标清单（2026-10-19 起各项目仓库改用子模块来源，迁移完一个删一个条目，最终只保留 `global-claude` 与 `machines` 段的正本 clone／全局配置路径；下面是迁移前的登记）：正本（canon）与三个项目仓库 benchmark（`robomme_benchmark_MotionJEPANewTask` @ `newtaskRelease-v5`）、policy（`robomme_policy_learning_MotionJEPA` @ `v2-motionmem`）、mjepa（NFS 上的 `MotionJEPA` @ `v6.1.2-awsNoSlurm`）、newtask-v3（sled-aspen 本机 `robomme_benchmark_newtask-v3-MotionJepa1006` @ `newtask-v3-MotionJepa1006`，只接 `AGENTS.md` / `CLAUDE.md` 两份，无集群访问不接 `greatlakes.md`；2026-10-06 接入）的路径与分支；2026-10-16 起另有 `global-claude`（本机全局 `CLAUDE.md`，路径 `$CLAUDE_CONFIG_DIR`，只接 `common-global`）与顶层 `machines` 段（按 `hostname` 最长前缀选用，按目标名覆盖 `canon` 与各目标 `path`／`branch`、登记机器专属目标、`path: null` 删除本机没有的目标；AWS p4de `ip-10-242-11-177` 已登记：policy / mjepa / mjepa-backup / newtask-v3 四个 `/scratch/hongze` 检出 + `~/.claude-personal`；mjepa-backup 为 2026-10-16 为 mixed8 VLA 计划新建的 MotionJEPA 第二份检出 `MotionJEPA-backup` @ `dev/mixed8-vla-plan`） |
 | [`scripts/sync_rules.py`](scripts/sync_rules.py) | 标记块同步器：`check`（只读比对，末行 `SYNC_SUMMARY=PASS\|FAIL`）、`apply`（只替换标记块并写入 `src=` / `blob=`）、`transform`（对任意版本的文件内容做同一变换）、`blocks`（列出正本通用块）、`lint`（正本标记自检）；块名四个（含 `common-global`），路径支持 `~` 与 `$VAR`（`CLAUDE_CONFIG_DIR` 未设时取 `~/.claude`），`MACHINE=` 判定行报本机选用的 `machines` 键，`AGENTMETARULES_MACHINE=<键>` 可强制 |
 | [`scripts/repo_guard.py`](scripts/repo_guard.py) | 开工与提交后的同步检查（`AGENTS.md` 第 29 条，2026-10-19）：`start`（只读，输出 `REPO_SYNC`／`PUSH_STATE`／`RULES_SYNC` 三行，由 `SessionStart` hook 调用）、`fix`（快进、补推、接入并更新子模块、`self-apply`、同一 commit 提交推送，末行 `GUARD_FIX=PASS\|STOP`）、`post-commit`（`PostToolUse` hook 调用，有未推送 commit 时注入提醒）；`sync_rules.py` 另有 `self-check`／`self-apply`（`--root <仓库根>`，正本取 `<根>/.agentmetarules`） |
@@ -65,11 +65,13 @@ hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具
 2. 在项目根目录接入规则子模块：`git submodule add -b main https://github.com/hongzefu/AgentMetaRules-hongzefu.git .agentmetarules`（`.gitmodules` 写 `branch = main`，内容见 `AGENTS.md` 第 25 条）。不再在 [`sync-targets.json`](sync-targets.json) 登记项目仓库，也不再写 `scripts/onboard/` 夹具。
 3. 在项目根目录运行 `uv run --no-project python .agentmetarules/scripts/sync_rules.py self-apply --root .`，把通用块填进模板里已有的标记对（BEGIN 行写入 `src=<正本 sha> blob=<块 blob>`）；再跑 `uv run --no-project python .agentmetarules/scripts/sync_rules.py self-check --root .`，末行 `SYNC_SUMMARY=PASS` 后把 `.gitmodules`、`.agentmetarules` 与这几份规则文件逐个 `git add`、同一个 commit 提交并推送（第 11 条）。此后每次开工由第 29 条的 `repo_guard.py fix` 自动更新。已有标记块但还没有子模块的旧检出不必手做，开工时 `fix` 会自动接入。
 
-## 接入新机器（三步，2026-10-16）
+## 接入新机器（五步，2026-10-16；2026-12-05 加第 4、5 步）
 
 1. 把本仓库 clone 到本机工作盘；在 [`sync-targets.json`](sync-targets.json) 顶层 `machines` 段用 `hostname` 前缀登记本机：`canon.path`、各目标在本机的 `path`／`branch`（本机没有的目标写 `path: null`，机器专属检出按完整目标格式追加），`global-claude` 的 `path` 写本机 Claude Code 配置目录（2026-10-19 起项目仓库不再按机器登记路径）；commit + push。`uv run --no-project python scripts/sync_rules.py check` 的首行 `MACHINE=<键>` 应等于刚登记的键。
 2. 复制 [`templates/CLAUDE.global.md`](templates/CLAUDE.global.md)（MacBook 用 [`templates/CLAUDE.global.macbook.md`](templates/CLAUDE.global.macbook.md)）到 `$CLAUDE_CONFIG_DIR/CLAUDE.md`，填「本机专属」；已有全局文件则把原内容整理进「本机专属」、追加空标记块。然后 `uv run --no-project python scripts/sync_rules.py apply --repo global-claude`，再 `check --repo global-claude` 看 `SYNC_SUMMARY=PASS`。
 3. 全局 `settings.json` 按 [`CLAUDE.md`](CLAUDE.md)「Workflow」节写入两个并发变量与 `worktree.baseRef: "head"`，按「hook 配置」节只合并 `hooks` 段、挂 `SessionStart`／`PostToolUse` 两个 hook（命令里的 `<本机正本 clone>` 改成本机 clone 路径），写后读回校验 JSON；2026-10-19 起不再挂 15 分钟统计 hook；有集群访问的机器再装 `skills/greatlakes-usage/`。
+4. 安装全局 skill `codex-call`（`AGENTS.md` 第 39 条；第 35 条允许把正本 `skills/` 装到全局 skills 目录）：`G="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/codex-call"; install -d "$G" && install -m 0644 skills/codex-call/SKILL.md "$G/SKILL.md" && cmp skills/codex-call/SKILL.md "$G/SKILL.md"`，`cmp` 无输出即一致；正本更新 skill 后重新安装。AWS 机器（`sync-targets.json` 本机条目带 `"_env": "aws"`）不装、不用。
+5. 非 AWS 机器上跑一次 `uv run --no-project python scripts/codex_call.py models`，看 `CODEX_MODELS=PASS sol=<m> astra=<m> luna=<m> cli=<版本>`；再按 [`docs/claude-calls-codex.md`](docs/claude-calls-codex.md) 对 review、think、explore、draw、chat、operate 六个角色各跑一次最小任务冒烟，每个角色都要有 `CODEX_CALL=PASS`（交互界面角色经 `collect` 得 `CODEX_COLLECT=PASS`）后才在该机器启用第 39 条。
 
 ## 维护规则
 
