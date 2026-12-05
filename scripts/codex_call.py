@@ -117,13 +117,7 @@ def _strip_js(src: str) -> Tuple[str, List[str]]:
                     j += 2
                     continue
                 if src.startswith("${", j):
-                    depth, k = 1, j + 2
-                    while k < n and depth:
-                        if src[k] == "{":
-                            depth += 1
-                        elif src[k] == "}":
-                            depth -= 1
-                        k += 1
+                    k = _interp_end(src, j + 2)
                     inner, inner_strs = _strip_js(src[j + 2:k - 1])
                     base = len(strs)
                     strs.extend(inner_strs)
@@ -157,6 +151,38 @@ def _strip_js(src: str) -> Tuple[str, List[str]]:
         out.append(ch)
         i += 1
     return "".join(out), strs
+
+
+def _interp_end(src: str, k: int) -> int:
+    """从模板插值 ${ 之后的位置 k 起找到匹配的 }，跳过字符串字面量与注释里的花括号；返回 } 之后的位置。"""
+    n, depth = len(src), 1
+    while k < n and depth:
+        ch = src[k]
+        if src.startswith("//", k):
+            j = src.find("\n", k)
+            k = n if j < 0 else j
+            continue
+        if src.startswith("/*", k):
+            j = src.find("*/", k + 2)
+            k = n if j < 0 else j + 2
+            continue
+        if ch in "'\"`":
+            k += 1
+            while k < n and src[k] != ch:
+                if src[k] == "\\":
+                    k += 1
+                elif ch == "`" and src.startswith("${", k):
+                    k = _interp_end(src, k + 2)
+                    continue
+                k += 1
+            k += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        k += 1
+    return k
 
 
 def js_spawns(src: str) -> bool:
@@ -1336,7 +1362,9 @@ def apply_exit_override(c: Dict[str, Any], idx: int, res: Dict[str, Any], mode: 
     if ec not in (None, 0):
         res.update(verdict="FAIL", reason="exit", fields={})
         res["details"]["exit_code"] = ec
-    elif eff_mode == "tui" and ec is None and not tmux_alive(c.get("tmux_session")):
+    elif eff_mode == "tui" and ec is None and not tmux_alive(c.get("tmux_session")) \
+            and not (c.get("closed_by_caller") and rec.get("verdict") == "PASS"):
+        # 调用方经 close 正常关闭的、已保存 PASS 的会话，没写回退出码属正常，不判 exited
         res.update(verdict="FAIL", reason="exited", fields={})
     elif mode == "verify" and prev in ("exit", "exited") and ec != 0:
         # 已保存的 exit／exited 判定只有在退出码此时已是 0 时才可改写
@@ -1720,9 +1748,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
             emit(f"CODEX_CALL=UNVERIFIED reason=no_turn call={call.get('call_id')}")
             return 1
         rec = turns[idx]
-        if rec.get("exit_code") not in (None, 0):
+        # 先处理已持久化的失败，再看是否已绑定
+        ec = rec.get("exit_code") if idx > 0 else call.get("exit_code", rec.get("exit_code"))
+        if ec not in (None, 0):
+            update_call(cpath, lambda c: c["turns"][idx].update(verdict="FAIL", reason="exit"))
             emit(f"CODEX_CALL=FAIL reason=exit call={rec.get('call_id')} role={call.get('role', '-')} "
-                 f"exit_code={rec['exit_code']}")
+                 f"exit_code={ec}")
+            return 1
+        if rec.get("reason") in ("exit", "exited") and ec != 0:
+            emit(f"CODEX_CALL=FAIL reason={rec['reason']} call={rec.get('call_id')} role={call.get('role', '-')}")
             return 1
         if not rec.get("thread_id") or not rec.get("turn_id"):
             emit(f"CODEX_CALL=UNVERIFIED reason=unbound call={rec.get('call_id')}")
@@ -1755,6 +1789,29 @@ def cmd_verify(args: argparse.Namespace) -> int:
                       subagent_wait=args.subagent_wait)
     emit(format_call_line(res))
     return 0 if res["verdict"] == "PASS" else 1
+
+
+# ---------------------------------------------------------------- 子命令：close
+
+def cmd_close(args: argparse.Namespace) -> int:
+    """关闭交互界面的会话：要求已有保存的判定；锁内写 closed_at／closed_by_caller，再按确切名 kill-session。"""
+    host_check()
+    cpath, call = load_call(args.call)
+    if call.get("mode") != "tui":
+        raise Refused("role_mode", "close_only_tui")
+    turns = call.get("turns") or []
+    if not turns or not turns[0].get("verdict"):
+        raise Refused("bad_args", "no_saved_verdict_run_collect_first")
+    name = call.get("tmux_session")
+
+    def upd(c: Dict[str, Any]) -> None:
+        c["closed_at"] = now_et().isoformat(timespec="seconds")
+        c["closed_by_caller"] = True
+    update_call(cpath, upd)
+    if name:
+        run_tmux(["kill-session", "-t", f"={name}"])  # 会话已不存在也算成功
+    emit(f"CODEX_CLOSE=PASS call={call['call_id']} session={name or '-'}")
+    return 0
 
 
 # ---------------------------------------------------------------- 命令行
@@ -1833,6 +1890,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--expect-cwd")
     wait_opt(p)
 
+    p = sub.add_parser("close", help="关闭交互界面调用的 tmux 会话（须已有保存的判定）")
+    p.add_argument("--call", required=True)
+
     p = sub.add_parser("record-exit", help=argparse.SUPPRESS)
     p.add_argument("--call", required=True)
     p.add_argument("--code", required=True, type=int)
@@ -1855,7 +1915,7 @@ def absolutize(args: argparse.Namespace) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     handlers = {"models": cmd_models, "run": cmd_run, "tui": cmd_tui, "collect": cmd_collect,
-                "resume": cmd_resume, "verify": cmd_verify, "record-exit": cmd_record_exit}
+                "resume": cmd_resume, "verify": cmd_verify, "close": cmd_close, "record-exit": cmd_record_exit}
     try:
         args = build_parser().parse_args(argv)
         absolutize(args)
