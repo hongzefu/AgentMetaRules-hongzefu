@@ -8,9 +8,9 @@
 - ``run``：非交互（``codex exec --json``）起一次 review／think／explore／draw，绑定会话与轮次后核验；
   ``--detach`` 时写 run.sh 放进 detached tmux，结束后由 ``collect`` 绑定与核验。
 - ``tui``：交互界面方式起 review／think／draw／chat／operate，放进 detached tmux，不阻塞。
-- ``collect``：按调用编号在会话记录里唯一绑定交互界面或 ``--detach`` 的调用，等该轮完成后取结果并核验。
+- ``collect``：绑定交互界面或 ``--detach`` 的调用，等该轮完成后取结果并核验。
 - ``resume``：续接本脚本记录的非交互 review，重新显式传模型、强度、审批与只读沙箱并核验新一轮。
-- ``verify``：按 call.json 或按会话记录目录核验某一轮的模型、强度、沙箱、审批与递归子代理。
+- ``verify``：按 call.json 或按会话记录目录核验某一轮的模型、强度、沙箱、审批、工作目录与递归子代理。
 
 可替换项（便于测试，单测里一律不起真实 codex 与 tmux）：
 - ``--sessions-root`` 或环境变量 ``CODEX_CALL_SESSIONS_ROOT``：会话记录根，默认 ``$CODEX_HOME/sessions``（缺省 ``~/.codex/sessions``）；
@@ -18,17 +18,19 @@
 - ``CODEX_CALL_TMUX_BIN``：tmux 可执行文件，默认 ``tmux``；
 - ``CODEX_CALL_TEMPLATES``：模板目录，默认脚本所在目录的 ``../templates``；
 - ``CODEX_CALL_SYNC_TARGETS``：``sync-targets.json`` 路径，默认脚本所在目录的 ``../sync-targets.json``；
-- ``CODEX_CALL_POLL``：collect 轮询间隔秒数，默认 2。
+- ``CODEX_CALL_POLL``：轮询间隔秒数，默认 2；``CODEX_CALL_READ_RETRIES``：刚结束调用的读回重试次数，默认 5。
 
-判定行（名称与字段以计划第二部分 1.1 为准）：
-``CODEX_MODELS=PASS|FAIL``、``CODEX_CALL=PASS|FAIL|UNVERIFIED|REFUSED``、``CODEX_COLLECT=PASS|FAIL|UNVERIFIED``、
-``RESUME=UNSUPPORTED``。``CODEX_CALL=STARTED`` 只是起跑提示（tui 与 --detach），不是判定。
+判定行与原因名的完整总表见 ``docs/claude-calls-codex.md``「判定行与原因名总表」。
+任何路径都以一行具名判定结束；PASS 退出码 0，REFUSED 退出码 2，其余非 0。
+``CODEX_CALL=STARTED`` 只是起跑提示（tui 与 --detach），不是判定。
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as _dt
+import fcntl
 import json
 import os
 import re
@@ -38,8 +40,9 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 SCRIPT_PATH = Path(__file__).resolve()
 SCRIPT_DIR = SCRIPT_PATH.parent
@@ -65,7 +68,6 @@ ROLES: Dict[str, Dict[str, Any]] = {
                 "header": "chat", "schema": False},
 }
 
-# 子命令可用的角色
 SUBCOMMAND_ROLES: Dict[str, Tuple[str, ...]] = {
     "run": ("review", "think", "explore", "draw"),
     "tui": ("review", "think", "draw", "chat", "operate"),
@@ -85,6 +87,13 @@ CORE_TOOLS = {
 WRITE_TOOLS = {"apply_patch"}
 COMMAND_TOOLS = {"exec", "exec_command", "write_stdin", "shell", "local_shell", "unified_exec", "container.exec"}
 JS_TOOL_RE = re.compile(r"tools\.([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+# exec 代码里直接派子代理（看不到结构化派发参数）
+JS_SPAWN_RE = re.compile(r"(?:tools|collaboration)\.spawn_agent\s*\(")
+# 会话开头由宿主注入、不算「真实用户消息」的前缀
+INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<INSTRUCTIONS>")
+
+TUI_PROMPT_LIMIT = 100 * 1024  # tui 把整份提示词作为一个命令行参数
+DEFAULT_SUBAGENT_WAIT = 60.0
 
 SUBAGENT_LINE = (
     "可以自由派子代理，但只许 model=\"{LUNA_MODEL}\"、reasoning_effort=\"high\"、fork_turns=\"none\"；"
@@ -94,21 +103,47 @@ SUBAGENT_LINE = (
 OPERATE_EXTRA = "操作由你自己做，子代理只看不操作。"
 OPERATE_SEND_LINE = "本任务即该发送任务，终稿与收件人见下文，按原文发送，不改动"
 
+# 核验 FAIL 原因的优先次序（排在前面的先报）
+FAIL_ORDER = ["exit", "model", "effort", "sandbox", "approval", "cwd", "schema", "subagent_model", "subagent_write"]
+# 后代证据不完整时的 UNVERIFIED 原因（FAIL 优先于这些）
+SUB_UNVERIFIED_ORDER = ["duplicate_rollout", "corrupt_rollout", "subagent_unparsed", "subagent_missing",
+                        "subagent_running", "subagent_fields"]
+WAITABLE = {"subagent_running", "subagent_missing"}
+
 
 class Refused(Exception):
     """参数检查不过：不起进程、不更新 CLI。"""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, detail: str = ""):
         super().__init__(reason)
         self.reason = reason
+        self.detail = detail
+
+
+class Failed(Exception):
+    """具名失败（如输入文件缺失）。"""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = detail
 
 
 class CatalogError(Exception):
     pass
 
 
+class DuplicateRollout(Exception):
+    pass
+
+
 def emit(line: str) -> None:
     print(line, flush=True)
+
+
+def qd(s: str) -> str:
+    """判定行里的 detail 值：去掉空白以免把一行拆坏。"""
+    return re.sub(r"\s+", "_", str(s))[:200]
 
 
 # ---------------------------------------------------------------- 环境与路径
@@ -131,42 +166,52 @@ def sync_targets_path() -> Path:
     return Path(v) if v else REPO_ROOT / "sync-targets.json"
 
 
-def sessions_root(arg: Optional[str] = None) -> Path:
-    if arg:
-        return Path(arg).expanduser()
+def default_sessions_root() -> Path:
     v = os.environ.get("CODEX_CALL_SESSIONS_ROOT")
     if v:
-        return Path(v).expanduser()
+        return Path(os.path.abspath(os.path.expanduser(v)))
     home = os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
-    return Path(home).expanduser() / "sessions"
+    return Path(os.path.abspath(os.path.expanduser(home))) / "sessions"
 
 
 def poll_interval() -> float:
     try:
-        return float(os.environ.get("CODEX_CALL_POLL", "2"))
+        return max(0.0, float(os.environ.get("CODEX_CALL_POLL", "2")))
     except ValueError:
         return 2.0
 
 
-def machine_env() -> Optional[str]:
-    """本机在 sync-targets.json machines 段的条目里的 ``env`` 值（如 ``aws``）；选键规则同 sync_rules.py。"""
+def read_retries() -> int:
+    try:
+        return max(0, int(os.environ.get("CODEX_CALL_READ_RETRIES", "5")))
+    except ValueError:
+        return 5
+
+
+def host_check() -> None:
+    """主机检查（fail-closed）：配置读不到 → machine_config；强制键不存在 → machine_unknown；
+    本机条目带 ``"_env": "aws"`` → aws_host。选键规则同 sync_rules.py（强制键优先，否则 hostname 最长前缀）。"""
     try:
         raw = json.loads(sync_targets_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    machines = raw.get("machines") or {}
+    except (OSError, ValueError) as e:
+        raise Refused("machine_config", f"{sync_targets_path()}:{type(e).__name__}")
+    machines = raw.get("machines") if isinstance(raw, dict) else None
+    if machines is None:
+        machines = {}
+    if not isinstance(machines, dict):
+        raise Refused("machine_config", "machines_not_object")
     keys = [k for k, v in machines.items() if not k.startswith("_") and isinstance(v, dict)]
     forced = os.environ.get("AGENTMETARULES_MACHINE")
     if forced:
-        key = forced if forced in keys else None
+        if forced not in keys:
+            raise Refused("machine_unknown", forced)
+        key: Optional[str] = forced
     else:
         host = socket.gethostname()
         cands = [k for k in keys if host == k or host.startswith(k)]
         key = max(cands, key=len) if cands else None
-    if key is None:
-        return None
-    env = machines[key].get("env")
-    return env if isinstance(env, str) else None
+    if key is not None and machines[key].get("_env") == "aws":
+        raise Refused("aws_host", key)
 
 
 # ---------------------------------------------------------------- 型号与强度
@@ -191,10 +236,7 @@ def in_family(slug: str, family: str) -> bool:
 
 
 def catalog_models(catalog: Any) -> List[dict]:
-    if isinstance(catalog, dict):
-        items = catalog.get("models")
-    else:
-        items = catalog
+    items = catalog.get("models") if isinstance(catalog, dict) else catalog
     if not isinstance(items, list):
         raise CatalogError("模型目录不是列表，也没有 models 键")
     return [m for m in items if isinstance(m, dict)]
@@ -202,13 +244,8 @@ def catalog_models(catalog: Any) -> List[dict]:
 
 def select_family(catalog: Any, family: str) -> List[str]:
     """本族可见型号，按版本从高到低。只收名字以 -<族> 结尾、gpt-6 及以上、visibility 为 list 的。"""
-    out = []
-    for m in catalog_models(catalog):
-        slug = m.get("slug")
-        if not isinstance(slug, str) or m.get("visibility") != "list":
-            continue
-        if in_family(slug, family):
-            out.append(slug)
+    out = [m["slug"] for m in catalog_models(catalog)
+           if isinstance(m.get("slug"), str) and m.get("visibility") == "list" and in_family(m["slug"], family)]
     out.sort(key=lambda s: parse_slug(s)[0], reverse=True)  # type: ignore[index]
     return out
 
@@ -238,13 +275,14 @@ def cli_version() -> str:
 
 
 def check_args(sub: str, role: str, effort: Optional[str], model: Optional[str]) -> str:
-    """参数检查（顺序按计划 1.1）。返回实际使用的强度；不过即抛 Refused。"""
-    if machine_env() == "aws":
-        raise Refused("aws_host")
+    """参数检查（顺序：主机 → role_mode → bad_args → effort_below_medium → luna_effort → model_not_in_family）。"""
+    host_check()
     if role not in ROLES or role not in SUBCOMMAND_ROLES.get(sub, ()):
         raise Refused("role_mode")
     spec = ROLES[role]
     eff = (effort or spec["default_effort"]).strip().lower()
+    if eff not in EFFORT_ORDER:
+        raise Refused("bad_args", f"effort={eff}")
     if effort_rank(eff) < effort_rank("medium"):
         raise Refused("effort_below_medium")
     if spec["family"] == "luna" and eff != "high":
@@ -273,7 +311,8 @@ def tmux_session_name(call_id: str) -> str:
 
 
 def write_json(path: Path, data: Any) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    """原子写：唯一临时文件名 + os.replace。"""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
@@ -282,23 +321,38 @@ def read_json(path: Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def read_jsonl(path: Path) -> List[dict]:
-    out = []
+@contextlib.contextmanager
+def call_lock(cpath: Path) -> Iterator[None]:
+    """同一 call.json 的读改写用 fcntl.flock 串行化。"""
+    lp = cpath.with_name(cpath.name + ".lock")
+    with open(lp, "a+") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def update_call(cpath: Path, fn: Callable[[Dict[str, Any]], Any]) -> Any:
+    with call_lock(cpath):
+        data = read_json(cpath)
+        ret = fn(data)
+        write_json(cpath, data)
+        return ret
+
+
+def load_call(path: str) -> Tuple[Path, Dict[str, Any]]:
+    cpath = Path(path)
+    if not cpath.is_file():
+        raise Failed("input_missing", f"call_json={cpath}")
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(rec, dict):
-                    out.append(rec)
-    except OSError:
-        pass
-    return out
+        with call_lock(cpath):
+            call = read_json(cpath)
+    except ValueError:
+        raise Failed("input_missing", f"call_json_invalid={cpath}")
+    if not isinstance(call, dict) or "call_id" not in call:
+        raise Failed("input_missing", f"call_json_invalid={cpath}")
+    return cpath, call
 
 
 def parse_ts(s: Any) -> Optional[float]:
@@ -310,6 +364,14 @@ def parse_ts(s: Any) -> Optional[float]:
         return None
 
 
+def norm_path(p: Any) -> Optional[str]:
+    if not isinstance(p, str) or not p:
+        return None
+    if p.startswith("file://"):
+        p = p[len("file://"):]
+    return os.path.realpath(p)
+
+
 # ---------------------------------------------------------------- 提示词
 
 def subagent_line(luna_model: str, role: str) -> str:
@@ -319,14 +381,15 @@ def subagent_line(luna_model: str, role: str) -> str:
     return line
 
 
+def header_text(role: str) -> str:
+    name = "codex_call_header.md" if ROLES[role]["header"] == "standard" else "codex_call_header_chat.md"
+    return (templates_dir() / name).read_text(encoding="utf-8")
+
+
 def build_prompt(call_id: str, role: str, body: str, luna_model: str,
                  caller_dir: Optional[str] = None, send_task: bool = False) -> str:
-    spec = ROLES[role]
-    name = "codex_call_header.md" if spec["header"] == "standard" else "codex_call_header_chat.md"
-    header = (templates_dir() / name).read_text(encoding="utf-8")
-    header = header.replace("{SUBAGENT_LINE}", subagent_line(luna_model, role))
-    send_line = OPERATE_SEND_LINE if (role == "operate" and send_task) else ""
-    header = header.replace("{SEND_LINE}", send_line)
+    header = header_text(role).replace("{SUBAGENT_LINE}", subagent_line(luna_model, role))
+    header = header.replace("{SEND_LINE}", OPERATE_SEND_LINE if (role == "operate" and send_task) else "")
     parts = [f"CODEX_CALL_ID={call_id}", header.rstrip("\n")]
     if role == "draw" and caller_dir:
         parts.append(f"调用方目录（只读上下文）：{caller_dir}")
@@ -334,76 +397,71 @@ def build_prompt(call_id: str, role: str, body: str, luna_model: str,
     return "\n".join(parts) + "\n"
 
 
-def call_id_line_re(call_id: str) -> "re.Pattern[str]":
-    # 整行精确匹配，避免 <编号> 误配 <编号>.r1
-    return re.compile(r"(?m)^CODEX_CALL_ID=" + re.escape(call_id) + r"[ \t]*$")
-
-
 # ---------------------------------------------------------------- 会话记录
 
 class Rollout:
-    """一份 Codex 会话记录（rollout-*.jsonl）。"""
+    """一份 Codex 会话记录（rollout-*.jsonl），只保留核验用到的字段。"""
 
     def __init__(self, path: Path):
         self.path = Path(path)
-        self.records = read_jsonl(self.path)
         self.meta: dict = {}
-        for r in self.records:
-            if r.get("type") == "session_meta":
-                self.meta = r.get("payload") or {}
-                break
-        self._index()
-
-    @property
-    def thread_id(self) -> Optional[str]:
-        return self.meta.get("id") or thread_id_from_name(self.path)
-
-    @property
-    def parent_thread_id(self) -> Optional[str]:
-        p = self.meta.get("parent_thread_id")
-        if p:
-            return p
-        src = self.meta.get("source")
-        if isinstance(src, dict):
-            ts = (src.get("subagent") or {}).get("thread_spawn") or {}
-            return ts.get("parent_thread_id")
-        return None
-
-    @property
-    def agent_name(self) -> Optional[str]:
-        src = self.meta.get("source")
-        if isinstance(src, dict):
-            ts = (src.get("subagent") or {}).get("thread_spawn") or {}
-            ap = ts.get("agent_path")
-            if isinstance(ap, str) and ap:
-                return ap.rstrip("/").split("/")[-1]
-        return None
-
-    @property
-    def start_ts(self) -> Optional[float]:
-        return parse_ts(self.meta.get("timestamp")) or (parse_ts(self.records[0].get("timestamp")) if self.records else None)
-
-    def _index(self) -> None:
-        """按轮归档：带 turn_id 的用自带值，否则归到最近一次 task_started 的那一轮。"""
+        self.partial = False   # 末行没写完（文件不以换行结束且末行解析失败）
+        self.corrupt = False   # 中间行损坏
         self.turn_order: List[str] = []
         self.turn_started: Dict[str, float] = {}
+        self.turn_attr: Dict[str, dict] = {}
         self.turn_completed: Dict[str, dict] = {}
         self.turn_contexts: Dict[str, dict] = {}
-        self.turn_items: Dict[str, List[dict]] = {}
+        self.user_msgs: Dict[str, List[str]] = {}
+        self.calls: Dict[str, List[dict]] = {}
+        self.spawn_outputs: Dict[str, str] = {}
+        self.first_ts: Optional[float] = None
+        self._parse()
+
+    def _parse(self) -> None:
+        try:
+            data = self.path.read_bytes()
+        except OSError:
+            self.partial = True
+            return
+        lines = data.split(b"\n")
+        ends_nl = data.endswith(b"\n")
         current: Optional[str] = None
-        for r in self.records:
+        n = len(lines)
+        for i, raw in enumerate(lines, start=1):
+            if not raw.strip():
+                continue
+            try:
+                r = json.loads(raw.decode("utf-8", errors="replace"))
+                if not isinstance(r, dict):
+                    raise ValueError
+            except ValueError:
+                if i == n and not ends_nl:
+                    self.partial = True
+                else:
+                    self.corrupt = True
+                continue
             t = r.get("type")
             p = r.get("payload") or {}
-            if t == "event_msg":
+            if not isinstance(p, dict):
+                continue
+            ts = parse_ts(r.get("timestamp"))
+            if self.first_ts is None:
+                self.first_ts = ts
+            if t == "session_meta" and not self.meta:
+                self.meta = p
+            elif t == "event_msg":
                 pt = p.get("type")
                 tid = p.get("turn_id")
                 if pt == "task_started" and tid:
                     current = tid
                     if tid not in self.turn_order:
                         self.turn_order.append(tid)
-                    self.turn_started[tid] = parse_ts(r.get("timestamp")) or 0.0
+                    self.turn_started[tid] = ts or 0.0
+                    if isinstance(p.get("turn_attribution"), dict):
+                        self.turn_attr[tid] = p["turn_attribution"]
                 elif pt == "task_complete" and tid:
-                    self.turn_completed[tid] = dict(p, _ts=parse_ts(r.get("timestamp")))
+                    self.turn_completed[tid] = {"last_agent_message": p.get("last_agent_message"), "ts": ts}
             elif t == "turn_context":
                 tid = p.get("turn_id") or current
                 if tid:
@@ -411,102 +469,145 @@ class Rollout:
             elif t == "response_item":
                 meta = p.get("internal_chat_message_metadata_passthrough") or {}
                 tid = meta.get("turn_id") or current
-                if tid:
-                    self.turn_items.setdefault(tid, []).append(p)
+                pt = p.get("type")
+                if not tid:
+                    continue
+                if pt == "message" and p.get("role") == "user":
+                    texts = [c["text"] for c in p.get("content") or []
+                             if isinstance(c, dict) and isinstance(c.get("text"), str)]
+                    self.user_msgs.setdefault(tid, []).append("\n".join(texts))
+                elif pt in ("function_call", "custom_tool_call"):
+                    self.calls.setdefault(tid, []).append({
+                        "name": p.get("name") or "", "namespace": p.get("namespace"),
+                        "arguments": p.get("arguments"), "input": p.get("input"),
+                        "call_id": p.get("call_id"), "line": i})
+                elif pt == "function_call_output" and p.get("call_id"):
+                    out = p.get("output")
+                    if isinstance(out, str):
+                        self.spawn_outputs[p["call_id"]] = out
 
-    def user_texts(self, turn_id: str) -> List[str]:
-        out = []
-        for p in self.turn_items.get(turn_id, []):
-            if p.get("type") == "message" and p.get("role") == "user":
-                for c in p.get("content") or []:
-                    if isinstance(c, dict) and isinstance(c.get("text"), str):
-                        out.append(c["text"])
-        return out
+    @property
+    def thread_id(self) -> Optional[str]:
+        return self.meta.get("id") or thread_id_from_name(self.path)
+
+    @property
+    def parent_thread_id(self) -> Optional[str]:
+        return meta_parent(self.meta)
+
+    @property
+    def agent_path(self) -> Optional[str]:
+        src = self.meta.get("source")
+        if isinstance(src, dict):
+            ap = ((src.get("subagent") or {}).get("thread_spawn") or {}).get("agent_path")
+            return ap if isinstance(ap, str) and ap else None
+        return None
+
+    @property
+    def start_ts(self) -> Optional[float]:
+        return parse_ts(self.meta.get("timestamp")) or self.first_ts
+
+    def first_real_user_text(self, turn_id: str) -> Optional[str]:
+        for t in self.user_msgs.get(turn_id, []):
+            if not t.lstrip().startswith(INJECTED_PREFIXES):
+                return t
+        return None
 
     def turns_with_call_id(self, call_id: str) -> List[str]:
-        rx = call_id_line_re(call_id)
-        return [t for t in self.turn_order if any(rx.search(x) for x in self.user_texts(t))]
-
-    def tool_calls(self, turn_id: Optional[str] = None) -> List[dict]:
-        tids = [turn_id] if turn_id else list(self.turn_items)
+        """该轮第一条真实用户消息的首行恰好是 ``CODEX_CALL_ID=<编号>`` 的轮次。"""
+        want = f"CODEX_CALL_ID={call_id}"
         out = []
-        for tid in tids:
-            for p in self.turn_items.get(tid, []):
-                if p.get("type") in ("function_call", "custom_tool_call"):
-                    out.append(p)
+        for t in self.turn_order:
+            txt = self.first_real_user_text(t)
+            if txt is not None and txt.lstrip("﻿").split("\n", 1)[0].rstrip(" \t\r") == want:
+                out.append(t)
         return out
 
-
-def thread_id_from_name(path: Path) -> Optional[str]:
-    stem = Path(path).stem
-    m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", stem)
-    return m.group(1) if m else None
-
-
-def iter_rollout_files(root: Path, since: Optional[float] = None) -> List[Path]:
-    if not root.is_dir():
-        return []
-    out = []
-    for p in root.rglob("rollout-*.jsonl"):
-        try:
-            if since is not None and p.stat().st_mtime < since:
-                continue
-        except OSError:
-            continue
-        out.append(p)
-    return sorted(out)
+    def tool_calls(self, turn_id: Optional[str] = None) -> List[dict]:
+        if turn_id:
+            return list(self.calls.get(turn_id, []))
+        return [c for t in self.calls for c in self.calls[t]]
 
 
-def find_rollout(root: Path, thread_id: str) -> Optional[Path]:
-    if not root.is_dir():
-        return None
-    hits = sorted(root.rglob(f"rollout-*{thread_id}.jsonl"))
-    if hits:
-        return hits[0]
-    for p in iter_rollout_files(root):
-        if Rollout(p).thread_id == thread_id:
-            return p
+def meta_parent(meta: dict) -> Optional[str]:
+    pid = meta.get("parent_thread_id")
+    if pid:
+        return pid
+    src = meta.get("source")
+    if isinstance(src, dict):
+        return ((src.get("subagent") or {}).get("thread_spawn") or {}).get("parent_thread_id")
     return None
 
 
-def children_of(root: Path, thread_id: str, since: Optional[float]) -> List[Rollout]:
-    out = []
-    for p in iter_rollout_files(root, since):
-        first = read_jsonl_head(p)
-        if first is None:
-            continue
-        payload = first.get("payload") or {}
-        pid = payload.get("parent_thread_id")
-        if not pid:
-            src = payload.get("source")
-            if isinstance(src, dict):
-                pid = ((src.get("subagent") or {}).get("thread_spawn") or {}).get("parent_thread_id")
-        if pid == thread_id:
-            out.append(Rollout(p))
-    return out
+def thread_id_from_name(path: Path) -> Optional[str]:
+    m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", Path(path).stem)
+    return m.group(1) if m else None
 
 
-def read_jsonl_head(path: Path) -> Optional[dict]:
+def read_head(path: Path) -> Optional[dict]:
+    """只读首行的 session_meta payload。"""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    rec = json.loads(line)
-                    return rec if isinstance(rec, dict) and rec.get("type") == "session_meta" else None
+            line = f.readline()
+        rec = json.loads(line)
+        if isinstance(rec, dict) and rec.get("type") == "session_meta" and isinstance(rec.get("payload"), dict):
+            return rec["payload"]
     except (OSError, ValueError):
         return None
     return None
 
 
+class SessionIndex:
+    """会话目录按 session_meta 首行一次性索引：thread → 记录文件，父 thread → 子 thread。"""
+
+    def __init__(self, root: Path, since: Optional[float] = None):
+        self.by_thread: Dict[str, List[Path]] = {}
+        self.children: Dict[str, List[str]] = {}
+        self.heads: Dict[Path, dict] = {}
+        if not root.is_dir():
+            return
+        for p in sorted(root.rglob("rollout-*.jsonl")):
+            try:
+                if since is not None and p.stat().st_mtime < since:
+                    continue
+            except OSError:
+                continue
+            head = read_head(p) or {}
+            self.heads[p] = head
+            tid = head.get("id") or thread_id_from_name(p)
+            if not tid:
+                continue
+            self.by_thread.setdefault(tid, []).append(p)
+            pid = meta_parent(head)
+            if pid and tid not in self.children.get(pid, []):
+                self.children.setdefault(pid, []).append(tid)
+
+    def path(self, tid: str) -> Optional[Path]:
+        ps = self.by_thread.get(tid) or []
+        if len(ps) > 1:
+            raise DuplicateRollout(tid)
+        return ps[0] if ps else None
+
+
+def find_rollout(root: Path, thread_id: str) -> Optional[Path]:
+    """按文件名定位；同一 thread 多份记录 → DuplicateRollout。"""
+    if not root.is_dir():
+        return None
+    hits = sorted(root.rglob(f"rollout-*{thread_id}.jsonl"))
+    if len(hits) > 1:
+        raise DuplicateRollout(thread_id)
+    if hits:
+        return hits[0]
+    return SessionIndex(root).path(thread_id)
+
+
 def find_by_call_id(root: Path, call_id: str, since: Optional[float]) -> List[Tuple[Path, str]]:
-    """修改时间不早于 since、没有 parent_thread_id、用户消息含该调用编号的 (记录, 轮次)。"""
+    """修改时间不早于 since、没有父会话、某轮第一条真实用户消息首行为该调用编号的 (记录, 轮次)。"""
+    idx = SessionIndex(root, since)
     out = []
-    for p in iter_rollout_files(root, since):
-        ro = Rollout(p)
-        if ro.parent_thread_id:
+    for p, head in idx.heads.items():
+        if meta_parent(head):
             continue
-        for t in ro.turns_with_call_id(call_id):
+        for t in Rollout(p).turns_with_call_id(call_id):
             out.append((p, t))
     return out
 
@@ -568,10 +669,7 @@ def _tool_names(tc: dict) -> List[str]:
     """一次工具调用涉及的工具名：本身的名字，加上 exec 代码里 tools.<名>( 调用的名字。"""
     name = tc.get("name") or ""
     ns = tc.get("namespace")
-    if ns and ns != "collaboration" and not name.startswith("mcp__"):
-        names = [f"{ns}.{name}"]
-    else:
-        names = [name]
+    names = [f"{ns}.{name}"] if (ns and ns != "collaboration" and not name.startswith("mcp__")) else [name]
     src = tc.get("input") if isinstance(tc.get("input"), str) else ""
     if name == "exec" and src:
         names.extend(JS_TOOL_RE.findall(src))
@@ -582,71 +680,118 @@ def _is_external(name: str) -> bool:
     return name not in CORE_TOOLS
 
 
-def _parse_args(tc: dict) -> dict:
+def _parse_args(tc: dict) -> Optional[dict]:
+    """派发参数解析为 dict；缺失或解析不了返回 None。"""
     a = tc.get("arguments")
     if isinstance(a, dict):
         return a
     if isinstance(a, str) and a.strip():
         try:
             v = json.loads(a)
-            return v if isinstance(v, dict) else {}
+            return v if isinstance(v, dict) else None
         except ValueError:
-            return {}
-    return {}
+            return None
+    return None
 
 
-def _short(s: Any, n: int = 200) -> str:
-    s = s if isinstance(s, str) else json.dumps(s, ensure_ascii=False)
-    return s if len(s) <= n else s[:n] + "…"
+def _spawn_output_path(ro: Rollout, call_id: Optional[str]) -> Optional[str]:
+    out = ro.spawn_outputs.get(call_id or "")
+    if not out:
+        return None
+    try:
+        v = json.loads(out)
+    except ValueError:
+        return None
+    tn = v.get("task_name") if isinstance(v, dict) else None
+    return tn if isinstance(tn, str) else None
 
 
-def _walk_descendants(root: Path, parent: Rollout, spawns: List[dict], depth: int,
-                      turn_window: Optional[Tuple[float, float]], since: Optional[float],
-                      out: List[dict], missing: List[str]) -> None:
-    """递归收集后代。根层只收本轮 spawn_agent 派出的（按 task_name 对 agent_path，或落在本轮时间窗内）；
-    更深层收该子会话的全部后代（子会话整个属于本次调用）。"""
-    by_name: Dict[str, dict] = {}
-    for s in spawns:
-        a = _parse_args(s)
-        nm = a.get("task_name") or a.get("name")
-        if isinstance(nm, str):
-            by_name[nm] = s
-    kids = children_of(root, parent.thread_id or "", since)
-    matched_names = set()
-    for ch in kids:
-        spawn = by_name.get(ch.agent_name or "")
-        if turn_window is not None and spawn is None:
-            st = ch.start_ts
-            if st is None or not (turn_window[0] - 1 <= st <= turn_window[1] + 1):
+def _walk(idx: SessionIndex, parent: Rollout, turn_filter: Optional[str], depth: int,
+          nodes: List[dict], flags: Dict[str, List[str]]) -> None:
+    """递归收集后代。根层只收本轮派出的（子会话首轮 turn_attribution.parent_turn_id 等于本轮）；
+    更深层收该子会话的全部后代（子会话整个属于本次调用）。每个后代与一次结构化派发一一对应。"""
+    ptid = parent.thread_id or ""
+    calls = parent.tool_calls(turn_filter)
+    spawns = [c for c in calls if c["name"] == "spawn_agent"]
+    if any(c["name"] == "exec" and isinstance(c.get("input"), str) and JS_SPAWN_RE.search(c["input"]) for c in calls):
+        flags["subagent_unparsed"].append(f"{ptid}:js_spawn")
+    kids: List[Rollout] = []
+    for ktid in idx.children.get(ptid, []):
+        try:
+            kp = idx.path(ktid)
+        except DuplicateRollout:
+            flags["duplicate_rollout"].append(ktid)
+            continue
+        if kp is None:
+            continue
+        k = Rollout(kp)
+        if k.corrupt:
+            flags["corrupt_rollout"].append(ktid)
+        if turn_filter is not None:
+            first = k.turn_order[0] if k.turn_order else None
+            attr = k.turn_attr.get(first or "") if first else None
+            if not attr:
+                if not k.turn_order:
+                    flags["subagent_running"].append(f"{ktid}:no_turn")  # 日志只写到开头
+                else:
+                    flags["subagent_unparsed"].append(f"{ktid}:no_attribution")
                 continue
-        if spawn is not None:
-            matched_names.add(ch.agent_name)
-        node = {"thread": ch.thread_id, "parent": parent.thread_id, "depth": depth, "path": str(ch.path),
-                "agent": ch.agent_name, "spawn_args": _parse_args(spawn) if spawn else None, "rollout": ch}
-        out.append(node)
-        ch_spawns = [t for t in ch.tool_calls(None) if t.get("name") == "spawn_agent"]
-        _walk_descendants(root, ch, ch_spawns, depth + 1, None, since, out, missing)
-    for nm, s in by_name.items():
-        if nm not in matched_names:
-            missing.append(f"{parent.thread_id}:{nm}")
-    if not by_name:
-        # 没有 task_name 可对：派发次数多于找到的子会话即视为缺失
-        found = sum(1 for n in out if n["parent"] == parent.thread_id)
-        for i in range(max(0, len(spawns) - found)):
-            missing.append(f"{parent.thread_id}:#{i}")
+            if attr.get("parent_turn_id") != turn_filter:
+                continue
+        kids.append(k)
+
+    paired: Dict[str, Optional[dict]] = {k.thread_id or "": None for k in kids}
+    for s in spawns:
+        args = _parse_args(s)
+        if args is None:
+            flags["subagent_unparsed"].append(f"{ptid}:line{s['line']}:args")
+            continue
+        name = args.get("task_name")
+        full = _spawn_output_path(parent, s.get("call_id"))
+        cands = [k for k in kids if (full and k.agent_path == full)
+                 or (isinstance(name, str) and k.agent_path and k.agent_path.rstrip("/").split("/")[-1] == name)]
+        if len(cands) == 1:
+            ktid = cands[0].thread_id or ""
+            if paired[ktid] is not None:
+                flags["subagent_unparsed"].append(f"{ptid}:{name}:ambiguous")
+            paired[ktid] = {"args": args, "line": s["line"]}
+        elif not cands:
+            flags["subagent_missing"].append(f"{ptid}:{name}")
+        else:
+            flags["subagent_unparsed"].append(f"{ptid}:{name}:ambiguous")
+    for k in kids:
+        ktid = k.thread_id or ""
+        sp = paired.get(ktid)
+        if sp is None:
+            flags["subagent_unparsed"].append(f"{ktid}:no_structured_spawn")
+        nodes.append({"rollout": k, "thread": ktid, "parent": ptid, "depth": depth, "agent_path": k.agent_path,
+                      "spawn_args": sp["args"] if sp else None, "spawn_line": sp["line"] if sp else None})
+        _walk(idx, k, None, depth + 1, nodes, flags)
 
 
-def verify_turn(root: Path, thread_id: str, turn_id: str, expect_model: Optional[str],
-                expect_effort: Optional[str], expect_sandbox: Optional[str] = None,
-                expect_approval: Optional[str] = None, exit_code: Optional[int] = None,
-                schema_errors: Optional[List[str]] = None, expect_cwd: Optional[str] = None) -> Dict[str, Any]:
-    """核验一轮。返回 {"verdict", "reason", "fields", "details"}。"""
+def _ctx_sandbox(ctx: dict) -> Optional[str]:
+    sp = ctx.get("sandbox_policy")
+    return sp.get("type") if isinstance(sp, dict) else sp
+
+
+def _verify_once(root: Path, thread_id: str, turn_id: str, expect: Dict[str, Any]) -> Dict[str, Any]:
     res: Dict[str, Any] = {"verdict": "UNVERIFIED", "reason": None, "fields": {}, "details": {}}
-    path = find_rollout(root, thread_id)
+    if expect.get("exit_code") not in (None, 0):
+        res.update(verdict="FAIL", reason="exit")
+        res["details"]["exit_code"] = expect.get("exit_code")
+        return res
+    try:
+        path = find_rollout(root, thread_id)
+    except DuplicateRollout:
+        res["reason"] = "duplicate_rollout"
+        return res
     if path is None:
         res["reason"] = "no_rollout"
         return res
     ro = Rollout(path)
+    if ro.corrupt:
+        res["reason"] = "corrupt_rollout"
+        return res
     tc = ro.turn_contexts.get(turn_id)
     if turn_id not in ro.turn_order or tc is None:
         res["reason"] = "no_turn_context"
@@ -654,29 +799,23 @@ def verify_turn(root: Path, thread_id: str, turn_id: str, expect_model: Optional
     if turn_id not in ro.turn_completed:
         res["reason"] = "incomplete_turn"
         return res
-    model = tc.get("model")
-    effort = tc.get("effort")
-    sandbox = (tc.get("sandbox_policy") or {}).get("type") if isinstance(tc.get("sandbox_policy"), dict) else tc.get("sandbox_policy")
-    approval = tc.get("approval_policy")
+    model, effort = tc.get("model"), tc.get("effort")
+    sandbox, approval, cwd = _ctx_sandbox(tc), tc.get("approval_policy"), tc.get("cwd")
     if not model or not effort:
         res["reason"] = "missing_fields"
         return res
 
-    # 后代
-    start = ro.turn_started.get(turn_id) or 0.0
-    end = (ro.turn_completed[turn_id].get("_ts") or time.time())
-    since = (ro.start_ts or start) - 5 if (ro.start_ts or start) else None
-    spawns = [t for t in ro.tool_calls(turn_id) if t.get("name") == "spawn_agent"]
+    since = (ro.start_ts - 5) if ro.start_ts else None
+    idx = SessionIndex(root, since)
     nodes: List[dict] = []
-    missing: List[str] = []
-    _walk_descendants(root, ro, spawns, 1, (start, end), since, nodes, missing)
+    flags: Dict[str, List[str]] = {k: [] for k in SUB_UNVERIFIED_ORDER}
+    _walk(idx, ro, turn_id, 1, nodes, flags)
 
     parent_ext = sorted({n for t in ro.tool_calls(turn_id) for n in _tool_names(t) if _is_external(n)})
     sub_ext: set = set()
-    sub_bad_threads: set = set()
-    reasons_sub: List[str] = []
+    bad_threads: set = set()
+    sub_fail: List[str] = []
     sub_cmds: List[dict] = []
-    sub_unverified = False
     max_depth = 0
     for n in nodes:
         ch: Rollout = n["rollout"]
@@ -686,82 +825,100 @@ def verify_turn(root: Path, thread_id: str, turn_id: str, expect_model: Optional
         if sa is not None:
             if sa.get("fork_turns") != "none":
                 bad = True
-                reasons_sub.append("subagent_model")
             if sa.get("model") is not None and not in_family(str(sa.get("model")), "luna"):
                 bad = True
-                reasons_sub.append("subagent_model")
             if sa.get("reasoning_effort") is not None and str(sa.get("reasoning_effort")).lower() != "high":
                 bad = True
-                reasons_sub.append("subagent_model")
-        if not ch.turn_contexts:
-            sub_unverified = True
         for ctx in ch.turn_contexts.values():
             if not in_family(str(ctx.get("model") or ""), "luna") or str(ctx.get("effort") or "").lower() != "high":
                 bad = True
-                reasons_sub.append("subagent_model")
-        is_luna = all(in_family(str(c.get("model") or ""), "luna") for c in ch.turn_contexts.values()) and ch.turn_contexts
+        if bad:
+            sub_fail.append("subagent_model")
+        # 每一轮都要有 task_complete 才算核验完成
+        if not ch.turn_order:
+            flags["subagent_running"].append(f"{n['thread']}:no_turn")
+        for t in ch.turn_order:
+            if t not in ch.turn_completed:
+                flags["subagent_running"].append(f"{n['thread']}:{t}")
+            elif t not in ch.turn_contexts:
+                flags["subagent_fields"].append(f"{n['thread']}:{t}")
+        if ch.partial:
+            flags["subagent_running"].append(f"{n['thread']}:partial")
+        is_luna = bool(ch.turn_contexts) and all(in_family(str(c.get("model") or ""), "luna")
+                                                 for c in ch.turn_contexts.values())
         for t in ch.tool_calls(None):
             names = _tool_names(t)
-            for nm in names:
-                if _is_external(nm):
-                    sub_ext.add(nm)
+            ext = [nm for nm in names if _is_external(nm)]
+            sub_ext.update(ext)
             src = t.get("input") if isinstance(t.get("input"), str) else ""
             wrote = any(nm in WRITE_TOOLS for nm in names) or "tools.apply_patch" in src
             if wrote and is_luna:
                 bad = True
-                reasons_sub.append("subagent_write")
-            if any(nm in COMMAND_TOOLS for nm in names) or any(_is_external(nm) for nm in names):
-                sub_cmds.append({"thread": ch.thread_id, "tool": t.get("name"),
-                                 "detail": _short(t.get("input") or t.get("arguments"))})
+                sub_fail.append("subagent_write")
+            if wrote or ext or any(nm in COMMAND_TOOLS for nm in names):
+                # 完整参数，不截断；另给记录文件与行号
+                sub_cmds.append({"thread": n["thread"], "tool": t["name"], "namespace": t.get("namespace"),
+                                 "arguments": t.get("arguments"), "input": t.get("input"),
+                                 "rollout": str(ch.path), "line": t["line"]})
         if bad:
-            sub_bad_threads.add(ch.thread_id)
+            bad_threads.add(n["thread"])
 
-    sub_review = "none"
-    if sandbox != "read-only" and sub_cmds:
-        sub_review = "needed"
-
-    fields = {
+    sub_review = "needed" if (sandbox != "read-only" and sub_cmds) else "none"
+    res["fields"] = {
         "model": model, "effort": effort, "sandbox": sandbox or "-", "thread": thread_id, "turn": turn_id,
-        "subagents": len(nodes), "depth": max_depth, "sub_bad": len(sub_bad_threads), "sub_review": sub_review,
+        "subagents": len(nodes), "depth": max_depth, "sub_bad": len(bad_threads), "sub_review": sub_review,
         "external_tools": ",".join(parent_ext) or "none", "sub_external_tools": ",".join(sorted(sub_ext)) or "none",
     }
-    res["fields"] = fields
     res["details"] = {
-        "approval": approval, "cwd": tc.get("cwd"), "rollout": str(path),
+        "approval": approval, "cwd": cwd, "rollout": str(path),
         "subagents": [{k: v for k, v in n.items() if k != "rollout"} for n in nodes],
-        "subagent_commands": sub_cmds, "missing_subagents": missing,
+        "subagent_commands": sub_cmds, "subagent_flags": {k: v for k, v in flags.items() if v},
         "last_agent_message": ro.turn_completed[turn_id].get("last_agent_message"),
     }
 
     reasons: List[str] = []
-    if exit_code not in (None, 0):
-        reasons.append("exit")
-    if expect_model and model != expect_model:
+    if expect.get("model") and model != expect["model"]:
         reasons.append("model")
-    if expect_effort and effort_rank(effort) < effort_rank(expect_effort):
+    if expect.get("effort") and effort_rank(effort) < effort_rank(expect["effort"]):
         reasons.append("effort")
-    if expect_sandbox and sandbox != expect_sandbox:
+    if expect.get("sandbox") and sandbox != expect["sandbox"]:
         reasons.append("sandbox")
-    if expect_approval and approval != expect_approval:
+    if expect.get("approval") and approval != expect["approval"]:
         reasons.append("approval")
-    if schema_errors:
+    if expect.get("cwd") and norm_path(cwd) != norm_path(expect["cwd"]):
+        reasons.append("cwd")
+    if expect.get("schema_errors"):
         reasons.append("schema")
-    for r in ("subagent_model", "subagent_write"):
-        if r in reasons_sub:
-            reasons.append(r)
+    reasons += [r for r in ("subagent_model", "subagent_write") if r in sub_fail]
+    reasons = [r for r in FAIL_ORDER if r in reasons]
     if reasons:
-        res["verdict"] = "FAIL"
-        res["reason"] = reasons[0]
+        res.update(verdict="FAIL", reason=reasons[0])
         res["details"]["all_reasons"] = reasons
         return res
-    if missing:
-        res["reason"] = "subagent_missing"
-        return res
-    if sub_unverified:
-        res["reason"] = "subagent_fields"
-        return res
+    for r in SUB_UNVERIFIED_ORDER:
+        if flags[r]:
+            res["reason"] = r
+            return res
     res["verdict"] = "PASS"
     return res
+
+
+def verify_turn(root: Path, thread_id: str, turn_id: str, expect_model: Optional[str],
+                expect_effort: Optional[str], expect_sandbox: Optional[str] = None,
+                expect_approval: Optional[str] = None, exit_code: Optional[int] = None,
+                schema_errors: Optional[List[str]] = None, expect_cwd: Optional[str] = None,
+                subagent_wait: float = 0.0) -> Dict[str, Any]:
+    """核验一轮。后代仍在运行或记录未落盘时有限等待（subagent_wait 秒），仍不完整即 UNVERIFIED。"""
+    expect = {"model": expect_model, "effort": expect_effort, "sandbox": expect_sandbox,
+              "approval": expect_approval, "exit_code": exit_code, "schema_errors": schema_errors,
+              "cwd": expect_cwd}
+    deadline = time.time() + max(0.0, subagent_wait)
+    while True:
+        res = _verify_once(root, thread_id, turn_id, expect)
+        if res["verdict"] == "UNVERIFIED" and res["reason"] in WAITABLE and time.time() < deadline:
+            time.sleep(min(poll_interval() or 0.05, max(0.0, deadline - time.time())))
+            continue
+        return res
 
 
 def format_call_line(res: Dict[str, Any], call_id: str = "-", role: str = "-") -> str:
@@ -786,8 +943,8 @@ def run_tmux(args: Sequence[str]) -> int:
         return 127
 
 
-def tmux_alive(name: str) -> bool:
-    return run_tmux(["has-session", "-t", f"={name}"]) == 0
+def tmux_alive(name: Optional[str]) -> bool:
+    return bool(name) and run_tmux(["has-session", "-t", f"={name}"]) == 0
 
 
 MODEL_UNAVAILABLE_RE = re.compile(
@@ -800,21 +957,33 @@ def looks_model_unavailable(text: str) -> bool:
 
 
 def thread_from_events(path: Path) -> Optional[str]:
-    for rec in read_jsonl(path)[:20]:
-        for k in ("thread_id", "session_id", "conversation_id"):
-            v = rec.get(k)
-            if isinstance(v, str) and v:
-                return v
-        msg = rec.get("msg") if isinstance(rec.get("msg"), dict) else None
-        if msg and isinstance(msg.get("thread_id"), str):
-            return msg["thread_id"]
+    """读到 thread.started 即停。"""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("type") == "thread.started":
+                    v = rec.get("thread_id")
+                    return v if isinstance(v, str) and v else None
+    except OSError:
+        return None
     return None
 
 
-def exec_argv(model: str, effort: str, sandbox: str, workdir: Path, schema: Optional[str],
+def read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def exec_argv(model: str, effort: str, sandbox: str, workdir: str, schema: Optional[str],
               image: Optional[str], report: Path) -> List[str]:
     argv = [codex_bin(), "exec", "-m", model, "-c", f'model_reasoning_effort="{effort}"',
-            "-c", 'approval_policy="never"', "-s", sandbox, "-C", str(workdir), "--skip-git-repo-check", "--json"]
+            "-c", 'approval_policy="never"', "-s", sandbox, "-C", workdir, "--skip-git-repo-check", "--json"]
     if schema:
         argv += ["--output-schema", schema]
     if image:
@@ -823,13 +992,55 @@ def exec_argv(model: str, effort: str, sandbox: str, workdir: Path, schema: Opti
     return argv
 
 
+def bind_in_thread(root: Path, thread: str, call_id: str, need_complete: bool = True) -> Tuple[Optional[str], str]:
+    """在已知线程里按调用编号绑定轮次；刚结束的调用做有限次读回重试。返回 (turn_id, 原因)。"""
+    reason = "no_rollout"
+    for attempt in range(read_retries() + 1):
+        if attempt:
+            time.sleep(poll_interval() or 0.05)
+        try:
+            path = find_rollout(root, thread)
+        except DuplicateRollout:
+            return None, "duplicate_rollout"
+        if path is None:
+            reason = "no_rollout"
+            continue
+        ro = Rollout(path)
+        if ro.corrupt:
+            return None, "corrupt_rollout"
+        turns = ro.turns_with_call_id(call_id)
+        if len(turns) > 1:
+            return None, "ambiguous"
+        if not turns:
+            reason = "no_turn"
+            continue
+        if need_complete and (turns[0] not in ro.turn_completed or ro.partial):
+            reason = "incomplete_turn"
+            continue
+        return turns[0], "ok"
+    return None, reason
+
+
+def turn_done_now(root: Path, thread: str, call_id: str) -> bool:
+    """不重试地看一眼：该线程里本调用的轮次是否已完成（用于判断能否换型号重试）。"""
+    try:
+        p = find_rollout(root, thread)
+    except DuplicateRollout:
+        return True  # 证据不明，不再重试
+    if p is None:
+        return False
+    ro = Rollout(p)
+    return any(t in ro.turn_completed for t in ro.turns_with_call_id(call_id))
+
+
 # ---------------------------------------------------------------- 子命令：models
 
 def cmd_models(args: argparse.Namespace) -> int:
+    host_check()
     try:
         cat = read_catalog()
     except CatalogError as e:
-        emit(f"CODEX_MODELS=FAIL reason=catalog detail={shlex.quote(str(e))}")
+        emit(f"CODEX_MODELS=FAIL reason=catalog detail={qd(e)}")
         return 1
     picks = {f: select_family(cat, f) for f in ("sol", "astra", "luna")}
     cli = cli_version()
@@ -843,17 +1054,35 @@ def cmd_models(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- 公共准备
 
+def check_inputs(args: argparse.Namespace) -> None:
+    """输入文件与目录必须存在（路径已在入口转成绝对路径）。"""
+    if not (os.path.exists(args.prompt) and not os.path.isdir(args.prompt)):
+        raise Failed("input_missing", f"prompt={args.prompt}")
+    if not os.path.isdir(args.cwd):
+        raise Failed("input_missing", f"cwd={args.cwd}")
+    for attr in ("schema", "image"):
+        v = getattr(args, attr, None)
+        if v and not os.path.isfile(v):
+            raise Failed("input_missing", f"{attr}={v}")
+
+
 def prepare(sub: str, args: argparse.Namespace) -> Tuple[str, List[str], str]:
-    """参数检查 + 选型。返回 (强度, 候选型号, luna 型号)。"""
-    effort = check_args(sub, args.role, getattr(args, "effort", None), getattr(args, "model", None))
+    """参数检查 + 输入检查 + 选型。返回 (强度, 候选型号, luna 型号)。"""
+    effort = check_args(sub, args.role, args.effort, args.model)
+    check_inputs(args)
+    if sub == "tui":
+        if args.send_task and args.role != "operate":
+            raise Refused("role_mode", "send_task_only_operate")
+        size = os.path.getsize(args.prompt) if os.path.isfile(args.prompt) else 0
+        if size + len(header_text(args.role).encode()) + 2048 > TUI_PROMPT_LIMIT:
+            raise Refused("prompt_too_large", f"bytes={size}")
     cat = read_catalog()
-    family = ROLES[args.role]["family"]
     luna = select_family(cat, "luna")
     if not luna:
         raise CatalogError("目录里没有可见的 Luna 族型号")
-    cands = [args.model] if getattr(args, "model", None) else select_family(cat, family)
+    cands = [args.model] if args.model else select_family(cat, ROLES[args.role]["family"])
     if not cands:
-        raise CatalogError(f"目录里没有可见的 {family} 族型号")
+        raise CatalogError(f"目录里没有可见的 {ROLES[args.role]['family']} 族型号")
     return effort, cands, luna[0]
 
 
@@ -862,110 +1091,118 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
     role = args.role
     spec = ROLES[role]
     call_id = new_call_id(role)
-    out = Path(args.out).expanduser().resolve() / call_id
+    out = Path(args.out) / call_id
     out.mkdir(parents=True, exist_ok=False)
-    caller = str(Path(args.cwd).expanduser().resolve())
-    workdir = out if role == "draw" else Path(caller)
-    body = Path(args.prompt).read_text(encoding="utf-8") if args.prompt else ""
+    caller = args.cwd
+    workdir = str(out) if role == "draw" else caller
+    body = Path(args.prompt).read_text(encoding="utf-8")
     prompt = build_prompt(call_id, role, body, luna, caller_dir=caller, send_task=send_task)
+    if mode == "tui" and len(prompt.encode()) > TUI_PROMPT_LIMIT:
+        raise Refused("prompt_too_large", f"bytes={len(prompt.encode())}")
     (out / "prompt.full.md").write_text(prompt, encoding="utf-8")
     schema = getattr(args, "schema", None)
     if not schema and spec["schema"] and mode == "run":
         schema = str(templates_dir() / "codex_review_schema.json")
     call = {
-        "call_id": call_id, "role": role, "mode": mode, "model": model, "effort": effort,
-        "sandbox": spec["sandbox"], "approval": spec["approval"], "caller_dir": caller,
-        "workdir": str(workdir), "out_dir": str(out), "tmux_session": None,
+        "call_id": call_id, "role": role, "mode": mode, "detach": bool(getattr(args, "detach", False)),
+        "model": model, "effort": effort, "sandbox": spec["sandbox"], "approval": spec["approval"],
+        "caller_dir": caller, "workdir": workdir, "out_dir": str(out), "tmux_session": None,
         "schema": schema, "image": getattr(args, "image", None), "luna_model": luna,
-        "sessions_root": str(sessions_root(getattr(args, "sessions_root", None))),
-        "started_at": time.time(), "started_at_et": now_et().isoformat(timespec="seconds"),
-        "turns": [], "exit_code": None, "attempts": [],
+        "sessions_root": args.sessions_root, "started_at": time.time(),
+        "started_at_et": now_et().isoformat(timespec="seconds"),
+        "turns": [{"call_id": call_id, "prompt": "prompt.full.md", "report": "report.md", "model": model,
+                   "effort": effort, "sandbox": spec["sandbox"], "approval": spec["approval"],
+                   "cwd": workdir, "exit_code": None}],
+        "exit_code": None, "attempts": [],
     }
     write_json(out / "call.json", call)
     return call_id, out, call
 
 
-def refused_or_catalog(fn):
-    def wrapper(args: argparse.Namespace) -> int:
-        try:
-            return fn(args)
-        except Refused as e:
-            emit(f"CODEX_CALL=REFUSED reason={e.reason}")
-            return 2
-        except CatalogError as e:
-            emit(f"CODEX_CALL=FAIL reason=model_unavailable detail={shlex.quote(str(e))}")
-            return 1
-    return wrapper
-
-
-def finalize_bound(call: Dict[str, Any], out: Path, thread: str, turn: str, report_name: str,
-                   turn_record: Dict[str, Any], expect: Dict[str, Optional[str]]) -> Dict[str, Any]:
-    """绑定后：取报告、校验 schema、核验，写回 call.json。"""
+def finalize_bound(cpath: Path, idx: int, thread: str, turn: str, exit_code: Optional[int],
+                   schema: Optional[str], subagent_wait: float, report_from_rollout: bool) -> Dict[str, Any]:
+    """绑定后：取报告（空报告即 FAIL）、校验 schema、核验，写回 call.json。"""
+    with call_lock(cpath):
+        call = read_json(cpath)
+    rec = call["turns"][idx]
     root = Path(call["sessions_root"])
-    report_path = out / report_name
-    ro_path = find_rollout(root, thread)
-    last_msg = None
-    if ro_path:
-        last_msg = Rollout(ro_path).turn_completed.get(turn, {}).get("last_agent_message")
-    if (not report_path.exists() or not report_path.read_text(encoding="utf-8").strip()) and last_msg is not None:
-        report_path.write_text(last_msg, encoding="utf-8")
-    schema_errors = None
-    if expect.get("schema"):
-        text = report_path.read_text(encoding="utf-8") if report_path.exists() else ""
-        schema_errors = check_report_schema(text, expect["schema"])  # type: ignore[arg-type]
-    res = verify_turn(root, thread, turn, expect.get("model"), expect.get("effort"), expect.get("sandbox"),
-                      expect.get("approval"), exit_code=turn_record.get("exit_code"), schema_errors=schema_errors)
-    turn_record.update({"thread_id": thread, "turn_id": turn, "verdict": res["verdict"], "reason": res["reason"],
-                        "schema_errors": schema_errors or [], "verify": res["details"], "fields": res["fields"]})
-    write_json(out / "call.json", call)
+    out = cpath.parent
+    report_path = out / rec.get("report", "report.md")
+    last = None
+    try:
+        p = find_rollout(root, thread)
+        if p:
+            last = Rollout(p).turn_completed.get(turn, {}).get("last_agent_message")
+    except DuplicateRollout:
+        pass
+    text = "" if report_from_rollout else read_text(report_path)
+    if not text.strip() and isinstance(last, str):
+        text = last
+    if not text.strip():
+        with contextlib.suppress(FileNotFoundError):
+            report_path.unlink()
+        res = {"verdict": "FAIL", "reason": "empty_report", "fields": {"thread": thread, "turn": turn},
+               "details": {}}
+    else:
+        report_path.write_text(text, encoding="utf-8")
+        schema_errors = check_report_schema(text, schema) if schema else None
+        res = verify_turn(root, thread, turn, rec.get("model"), rec.get("effort"), rec.get("sandbox"),
+                          rec.get("approval"), exit_code=exit_code, schema_errors=schema_errors,
+                          expect_cwd=rec.get("cwd"), subagent_wait=subagent_wait)
+        res["details"]["schema_errors"] = schema_errors or []
+
+    def upd(c: Dict[str, Any]) -> None:
+        c["turns"][idx].update({"thread_id": thread, "turn_id": turn, "verdict": res["verdict"],
+                                "reason": res["reason"], "verify": res["details"], "fields": res["fields"]})
+    update_call(cpath, upd)
     return res
 
 
 # ---------------------------------------------------------------- 子命令：run
 
-@refused_or_catalog
 def cmd_run(args: argparse.Namespace) -> int:
     effort, cands, luna = prepare("run", args)
     call_id, out, call = init_call(args, "run", effort, cands[0], luna)
+    cpath = out / "call.json"
     spec = ROLES[args.role]
-    workdir = Path(call["workdir"])
     report = out / "report.md"
+    q = shlex.quote
 
     if args.detach:
-        argv = exec_argv(cands[0], effort, spec["sandbox"], workdir, call["schema"], call["image"], report)
-        q = shlex.quote
+        argv = exec_argv(cands[0], effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], report)
+        log = out / "run.log"
         script = "\n".join([
             "#!/bin/bash",
-            "# codex_call.py 生成的后台运行脚本：输出 tee 到 run.log，退出码先写 call.json 再追加 EXIT_CODE=",
+            "# codex_call.py 生成的后台运行脚本：输出 tee 到 run.log；退出码写回 call.json 成功后才追加 EXIT_CODE=",
             "set -o pipefail",
             f"cd {q(str(out))}",
             f"{' '.join(q(a) for a in argv)} < {q(str(out / 'prompt.full.md'))} 2> {q(str(out / 'stderr.log'))}"
-            f" | tee {q(str(out / 'events.jsonl'))} > {q(str(out / 'run.log'))}",
+            f" | tee {q(str(out / 'events.jsonl'))} > {q(str(log))}",
             "rc=$?",
-            f"{q(sys.executable)} {q(str(SCRIPT_PATH))} record-exit --call {q(str(out / 'call.json'))} --code \"$rc\"",
-            f"echo \"EXIT_CODE=$rc\" >> {q(str(out / 'run.log'))}",
+            f"if {q(sys.executable)} {q(str(SCRIPT_PATH))} record-exit --call {q(str(cpath))} --code \"$rc\"; then",
+            f"  echo \"EXIT_CODE=$rc\" >> {q(str(log))}",
+            "else",
+            f"  echo \"CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=$rc\" >> {q(str(log))}",
+            "fi",
             "",
         ])
         (out / "run.sh").write_text(script, encoding="utf-8")
         name = tmux_session_name(call_id)
-        call["tmux_session"] = name
-        call["detach"] = True
-        call["turns"].append({"call_id": call_id, "prompt": "prompt.full.md", "report": "report.md",
-                              "model": cands[0], "effort": effort, "sandbox": spec["sandbox"],
-                              "approval": spec["approval"], "exit_code": None})
-        write_json(out / "call.json", call)
-        rc = run_tmux(["new-session", "-d", "-s", name, f"bash {shlex.quote(str(out / 'run.sh'))}"])
+        update_call(cpath, lambda c: c.update(tmux_session=name))
+        rc = run_tmux(["new-session", "-d", "-s", name, f"bash {q(str(out / 'run.sh'))}"])
         if rc != 0:
-            emit(f"CODEX_CALL=FAIL reason=exit call={call_id} detail=tmux_new_session_rc_{rc}")
+            emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} detail=tmux_new_session_rc_{rc}")
             return 1
         emit(f"CODEX_CALL=STARTED call={call_id} role={args.role} mode=detach session={name} "
-             f"log={out / 'run.log'} call_json={out / 'call.json'}")
+             f"log={q(str(log))} call_json={q(str(cpath))}")
         return 0
 
-    rc = None
-    used = None
+    rc: Optional[int] = None
+    used = cands[0]
+    root = Path(call["sessions_root"])
+    exhausted = True
     for model in cands:
-        argv = exec_argv(model, effort, spec["sandbox"], workdir, call["schema"], call["image"], report)
+        argv = exec_argv(model, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], report)
         with open(out / "prompt.full.md", "rb") as fin, open(out / "events.jsonl", "wb") as fev, \
                 open(out / "stderr.log", "wb") as ferr:
             try:
@@ -973,196 +1210,252 @@ def cmd_run(args: argparse.Namespace) -> int:
             except OSError as e:
                 ferr.write(str(e).encode())
                 rc = 127
-        err = (out / "stderr.log").read_text(encoding="utf-8", errors="replace")
-        call["attempts"].append({"model": model, "exit_code": rc})
         used = model
-        thread = thread_from_events(out / "events.jsonl")
-        if rc != 0 and not args.model and thread is None and looks_model_unavailable(err):
-            continue  # 型号不可用：按版本从高到低试同族下一个
+        update_call(cpath, lambda c, m=model, r=rc: c["attempts"].append({"model": m, "exit_code": r}))
+        if rc != 0 and not args.model:
+            text = read_text(out / "stderr.log") + read_text(out / "events.jsonl")
+            thread = thread_from_events(out / "events.jsonl")
+            done = bool(thread) and turn_done_now(root, thread, call_id)
+            if looks_model_unavailable(text) and not done:
+                continue  # 型号不可用、任务正文未执行完：按版本从高到低试同族下一个
+        exhausted = False
         break
-    else:
-        call["exit_code"] = rc
-        write_json(out / "call.json", call)
-        emit(f"CODEX_CALL=FAIL reason=model_unavailable call={call_id} role={args.role} "
-             f"tried={','.join(a['model'] for a in call['attempts'])}")
+    if exhausted:
+        update_call(cpath, lambda c: c.update(exit_code=rc))
+        tried = ",".join(a["model"] for a in read_json(cpath)["attempts"])
+        emit(f"CODEX_CALL=FAIL reason=model_unavailable call={call_id} role={args.role} tried={tried}")
         return 1
 
-    call["model"] = used
-    call["exit_code"] = rc
-    turn_rec = {"call_id": call_id, "prompt": "prompt.full.md", "report": "report.md", "model": used,
-                "effort": effort, "sandbox": spec["sandbox"], "approval": spec["approval"], "exit_code": rc}
-    call["turns"].append(turn_rec)
-    write_json(out / "call.json", call)
+    def upd(c: Dict[str, Any]) -> None:
+        c["model"] = used
+        c["exit_code"] = rc
+        c["turns"][0].update(model=used, exit_code=rc)
+    update_call(cpath, upd)
+    if rc != 0:
+        # 已知非 0 退出码优先于一切
+        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} exit_code={rc}")
+        return 1
     thread = thread_from_events(out / "events.jsonl")
     if thread is None:
-        verdict = "FAIL reason=exit" if rc != 0 else "UNVERIFIED reason=no_thread"
-        emit(f"CODEX_CALL={verdict} call={call_id} role={args.role}")
+        emit(f"CODEX_CALL=UNVERIFIED reason=no_thread call={call_id} role={args.role}")
         return 1
-    root = Path(call["sessions_root"])
-    path = find_rollout(root, thread)
-    if path is None:
-        emit(f"CODEX_CALL={'FAIL reason=exit' if rc else 'UNVERIFIED reason=no_rollout'} call={call_id} "
-             f"role={args.role} thread={thread}")
+    turn, why = bind_in_thread(root, thread, call_id)
+    if turn is None:
+        emit(f"CODEX_CALL=UNVERIFIED reason={why} call={call_id} role={args.role} thread={thread}")
         return 1
-    turns = Rollout(path).turns_with_call_id(call_id)
-    if len(turns) != 1:
-        emit(f"CODEX_CALL=UNVERIFIED reason={'no_turn' if not turns else 'ambiguous'} call={call_id} "
-             f"role={args.role} thread={thread}")
-        return 1
-    res = finalize_bound(call, out, thread, turns[0], "report.md", turn_rec,
-                         {"model": used, "effort": effort, "sandbox": spec["sandbox"],
-                          "approval": spec["approval"], "schema": call["schema"]})
+    res = finalize_bound(cpath, 0, thread, turn, 0, call["schema"], args.subagent_wait, report_from_rollout=False)
     emit(format_call_line(res, call_id, args.role))
     return 0 if res["verdict"] == "PASS" else 1
 
 
 def cmd_record_exit(args: argparse.Namespace) -> int:
-    """run.sh 内部用：把退出码写进 call.json（先于 EXIT_CODE= 行）。"""
-    p = Path(args.call)
-    call = read_json(p)
-    call["exit_code"] = int(args.code)
-    if call.get("turns"):
-        call["turns"][0]["exit_code"] = int(args.code)
-    write_json(p, call)
+    """run.sh／tui.sh 内部用：把退出码写进 call.json；成功才返回 0。"""
+    cpath = Path(args.call)
+    code = int(args.code)
+
+    def upd(c: Dict[str, Any]) -> None:
+        c["exit_code"] = code
+        if c.get("turns"):
+            c["turns"][0]["exit_code"] = code
+    update_call(cpath, upd)
     return 0
 
 
 # ---------------------------------------------------------------- 子命令：tui
 
-@refused_or_catalog
 def cmd_tui(args: argparse.Namespace) -> int:
-    check_args("tui", args.role, args.effort, args.model)
-    if args.send_task and args.role != "operate":
-        raise Refused("role_mode")
     effort, cands, luna = prepare("tui", args)
     call_id, out, call = init_call(args, "tui", effort, cands[0], luna, send_task=args.send_task)
+    cpath = out / "call.json"
     spec = ROLES[args.role]
     q = shlex.quote
     parts = [q(codex_bin()), "-m", q(cands[0]), "-c", q(f'model_reasoning_effort="{effort}"')]
     if spec["sandbox"] is not None:
         parts += ["-c", q('approval_policy="never"'), "-s", q(spec["sandbox"])]
     parts += ["-C", q(call["workdir"]), f'"$(cat {q(str(out / "prompt.full.md"))})"']
-    (out / "tui.sh").write_text("#!/bin/bash\n# codex_call.py 生成的交互界面启动脚本\nexec " + " ".join(parts) + "\n",
-                                encoding="utf-8")
+    (out / "tui.sh").write_text("\n".join([
+        "#!/bin/bash",
+        "# codex_call.py 生成的交互界面启动脚本；退出后把退出码写回 call.json",
+        " ".join(parts),
+        "rc=$?",
+        f"{q(sys.executable)} {q(str(SCRIPT_PATH))} record-exit --call {q(str(cpath))} --code \"$rc\"",
+        "",
+    ]), encoding="utf-8")
     name = tmux_session_name(call_id)
-    call["tmux_session"] = name
-    call["turns"].append({"call_id": call_id, "prompt": "prompt.full.md", "report": "report.md",
-                          "model": cands[0], "effort": effort, "sandbox": spec["sandbox"],
-                          "approval": spec["approval"], "exit_code": None})
-    write_json(out / "call.json", call)
+    update_call(cpath, lambda c: c.update(tmux_session=name))
     rc = run_tmux(["new-session", "-d", "-x", "120", "-y", "40", "-s", name, f"bash {q(str(out / 'tui.sh'))}"])
     if rc != 0:
-        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} detail=tmux_new_session_rc_{rc}")
+        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} detail=tmux_new_session_rc_{rc}")
         return 1
-    emit(f"CODEX_CALL=STARTED call={call_id} role={args.role} mode=tui session={name} call_json={out / 'call.json'}")
+    emit(f"CODEX_CALL=STARTED call={call_id} role={args.role} mode=tui session={name} call_json={q(str(cpath))}")
     emit(f"ATTACH: tmux attach -t '={name}'")
     return 0
 
 
 # ---------------------------------------------------------------- 子命令：collect
 
+def _exit_failure(call: Dict[str, Any], cpath: Path) -> str:
+    err = read_text(cpath.parent / "stderr.log") + read_text(cpath.parent / "events.jsonl")
+    return "model_unavailable" if looks_model_unavailable(err) else "exit"
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
-    cpath = Path(args.call).expanduser().resolve()
-    call = read_json(cpath)
-    out = cpath.parent
+    cpath, call = load_call(args.call)
     call_id = call["call_id"]
+    role = call.get("role", "-")
     root = Path(call["sessions_root"])
-    timeout = float(args.timeout)
-    deadline = time.time() + timeout
+    detach = call.get("mode") == "run"
+    if call.get("mode") not in ("run", "tui") or (detach and not call.get("detach")):
+        raise Refused("role_mode", "collect_only_tui_or_detach")
+    deadline = time.time() + args.timeout
     since = float(call.get("started_at") or 0) // 1
     name = call.get("tmux_session")
-    detach = call.get("mode") == "run"
+    bound: Optional[Tuple[str, str]] = None  # (thread, turn)
+    retries_left = read_retries()
 
-    bound: Optional[Tuple[Path, str]] = None
+    def fail_exit(ec: int) -> int:
+        why = _exit_failure(call, cpath) if detach else "exit"
+        emit(f"CODEX_COLLECT=FAIL reason={why} call={call_id} exit_code={ec}")
+        emit(f"CODEX_CALL=FAIL reason={why} call={call_id} role={role} exit_code={ec}")
+        return 1
+
     while True:
-        hits = find_by_call_id(root, call_id, since)
-        if len(hits) > 1:
-            emit(f"CODEX_COLLECT=UNVERIFIED reason=ambiguous call={call_id} matches={len(hits)}")
-            return 1
-        if len(hits) == 1:
-            bound = hits[0]
-            ro = Rollout(bound[0])
-            done = bound[1] in ro.turn_completed
-            if done and (not detach or call_exit_known(cpath) or not (name and tmux_alive(name))):
+        with call_lock(cpath):
+            call = read_json(cpath)
+        ec = call.get("exit_code")
+        alive = tmux_alive(name)
+        if detach:
+            if ec not in (None, 0):
+                return fail_exit(ec)
+            thread = thread_from_events(cpath.parent / "events.jsonl")
+            state = "wait"
+            if thread:
+                try:
+                    p = find_rollout(root, thread)
+                except DuplicateRollout:
+                    emit(f"CODEX_COLLECT=UNVERIFIED reason=duplicate_rollout call={call_id} thread={thread}")
+                    return 1
+                if p is not None:
+                    ro = Rollout(p)
+                    turns = ro.turns_with_call_id(call_id)
+                    if len(turns) > 1:
+                        emit(f"CODEX_COLLECT=UNVERIFIED reason=ambiguous call={call_id} thread={thread}")
+                        return 1
+                    if turns and turns[0] in ro.turn_completed and not ro.partial:
+                        bound = (thread, turns[0])
+            if bound and ec == 0:
                 break
-        alive = bool(name) and tmux_alive(name)
-        if not alive:
-            if bound is None:
-                emit(f"CODEX_COLLECT=UNVERIFIED reason=no_match call={call_id}")
+            if ec == 0:
+                # 进程已结束且退出码 0，但证据不完整：有限次读回重试
+                if retries_left > 0:
+                    retries_left -= 1
+                    time.sleep(poll_interval() or 0.05)
+                    continue
+                why = "no_thread" if not thread else "no_match"
+                emit(f"CODEX_COLLECT=UNVERIFIED reason={why} call={call_id}")
                 return 1
-            ro = Rollout(bound[0])
-            if bound[1] in ro.turn_completed:
-                break
-            emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id} thread={ro.thread_id} turn={bound[1]}")
-            return 1
+            if not alive:
+                # 会话已消失却没有已持久化的退出码
+                emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id}")
+                return 1
+        else:
+            hits = find_by_call_id(root, call_id, since)
+            if len(hits) > 1:
+                emit(f"CODEX_COLLECT=UNVERIFIED reason=ambiguous call={call_id} matches={len(hits)}")
+                return 1
+            if len(hits) == 1:
+                ro = Rollout(hits[0][0])
+                if hits[0][1] in ro.turn_completed and not ro.partial:
+                    bound = (ro.thread_id or "", hits[0][1])
+                    break
+            if not alive:
+                if ec not in (None, 0):
+                    return fail_exit(ec)
+                if retries_left > 0:
+                    retries_left -= 1
+                    time.sleep(poll_interval() or 0.05)
+                    continue
+                if not hits:
+                    emit(f"CODEX_COLLECT=UNVERIFIED reason=no_match call={call_id}")
+                else:
+                    emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id} turn={hits[0][1]}")
+                return 1
         if time.time() >= deadline:
-            if bound is None:
-                emit(f"CODEX_COLLECT=UNVERIFIED reason=no_match call={call_id}")
-            else:
-                emit(f"CODEX_COLLECT=FAIL reason=timeout call={call_id} turn={bound[1]}")
+            emit(f"CODEX_COLLECT=FAIL reason=timeout call={call_id}" + (f" turn={bound[1]}" if bound else ""))
             return 1
-        time.sleep(poll_interval())
+        time.sleep(poll_interval() or 0.05)
 
-    call = read_json(cpath)  # run.sh 可能写回了退出码
-    ro = Rollout(bound[0])
-    thread = ro.thread_id or ""
-    turn = bound[1]
+    thread, turn = bound
+    ro = Rollout(find_rollout(root, thread))  # type: ignore[arg-type]
     extra = len([t for t in ro.turn_order if t != turn])
-    report_name = "report.md"
-    rec = call["turns"][0] if call.get("turns") else {}
+    if not detach:
+        # 交互界面：报告只取绑定轮自己的最终回答；先删掉旧报告
+        with contextlib.suppress(FileNotFoundError):
+            (cpath.parent / "report.md").unlink()
     last = ro.turn_completed[turn].get("last_agent_message")
-    if not detach and last is not None:
-        (out / report_name).write_text(last, encoding="utf-8")
-    if detach:
-        rec["exit_code"] = call.get("exit_code")
+    if not detach and not (isinstance(last, str) and last.strip()):
+        emit(f"CODEX_COLLECT=FAIL reason=empty_report call={call_id} thread={thread} turn={turn}")
+        return 1
+    update_call(cpath, lambda c: c.update(extra_turns=extra))
+    res = finalize_bound(cpath, 0, thread, turn, 0 if detach else None,
+                         call.get("schema") if detach else None, args.subagent_wait,
+                         report_from_rollout=not detach)
+    if res["reason"] == "empty_report":
+        emit(f"CODEX_COLLECT=FAIL reason=empty_report call={call_id} thread={thread} turn={turn}")
+        return 1
     emit(f"CODEX_COLLECT=PASS call={call_id} thread={thread} turn={turn} extra_turns={extra}")
-    if call.get("turns"):
-        call["turns"][0] = rec
-    call["extra_turns"] = extra
-    expect = {"model": rec.get("model") or call.get("model"), "effort": rec.get("effort") or call.get("effort"),
-              "sandbox": call.get("sandbox"), "approval": call.get("approval"),
-              "schema": call.get("schema") if detach else None}
-    res = finalize_bound(call, out, thread, turn, report_name, rec, expect)
-    emit(format_call_line(res, call_id, call["role"]))
+    emit(format_call_line(res, call_id, role))
     return 0 if res["verdict"] == "PASS" else 1
-
-
-def call_exit_known(cpath: Path) -> bool:
-    try:
-        return read_json(cpath).get("exit_code") is not None
-    except (OSError, ValueError):
-        return False
 
 
 # ---------------------------------------------------------------- 子命令：resume
 
-@refused_or_catalog
 def cmd_resume(args: argparse.Namespace) -> int:
-    cpath = Path(args.call).expanduser().resolve()
-    call = read_json(cpath)
-    out = cpath.parent
-    if machine_env() == "aws":
-        raise Refused("aws_host")
+    host_check()  # 先于读取调用文件
+    effort_arg = args.effort.lower() if args.effort else None
+    if effort_arg is not None and effort_arg not in EFFORT_ORDER:
+        raise Refused("bad_args", f"effort={effort_arg}")
+    cpath, call = load_call(args.call)
     if call.get("role") not in SUBCOMMAND_ROLES["resume"] or call.get("mode") != "run":
         raise Refused("role_mode")
-    effort = (args.effort or call.get("effort") or "high").lower()
+    effort = effort_arg or call.get("effort") or "high"
     if effort_rank(effort) < effort_rank("medium"):
         raise Refused("effort_below_medium")
+    if not (os.path.exists(args.prompt) and not os.path.isdir(args.prompt)):
+        raise Failed("input_missing", f"prompt={args.prompt}")
     first = call["turns"][0] if call.get("turns") else {}
-    thread = first.get("thread_id")
-    if not thread:
-        emit(f"CODEX_CALL=UNVERIFIED reason=no_thread call={call['call_id']}")
+    thread, first_turn = first.get("thread_id"), first.get("turn_id")
+    root = Path(call["sessions_root"])
+    if not thread or not first_turn:
+        emit(f"CODEX_CALL=UNVERIFIED reason=unbound call={call['call_id']}")
         return 1
-    n = len(call["turns"])
-    rid = f"{call['call_id']}.r{n}"
-    body = Path(args.prompt).read_text(encoding="utf-8")
-    (out / f"prompt.r{n}.md").write_text(f"CODEX_CALL_ID={rid}\n{body.rstrip(chr(10))}\n", encoding="utf-8")
-    schema = call.get("schema") or str(templates_dir() / "codex_review_schema.json")
+    # 首轮工作目录证据
+    try:
+        p0 = find_rollout(root, thread)
+    except DuplicateRollout:
+        emit(f"CODEX_CALL=UNVERIFIED reason=duplicate_rollout call={call['call_id']}")
+        return 1
+    first_cwd = (Rollout(p0).turn_contexts.get(first_turn) or {}).get("cwd") if p0 else None
+    if not first_cwd:
+        emit(f"CODEX_CALL=UNVERIFIED reason=missing_fields call={call['call_id']} detail=first_turn_cwd")
+        return 1
     model = call["model"]
-    report = f"report.r{n}.md"
+    schema = call.get("schema") or str(templates_dir() / "codex_review_schema.json")
+    body = Path(args.prompt).read_text(encoding="utf-8")
+
+    def alloc(c: Dict[str, Any]) -> Tuple[int, str]:
+        n = len(c["turns"])
+        rid = f"{c['call_id']}.r{n}"
+        c["turns"].append({"call_id": rid, "prompt": f"prompt.r{n}.md", "report": f"report.r{n}.md",
+                           "model": model, "effort": effort, "sandbox": "read-only", "approval": "never",
+                           "cwd": first_cwd, "exit_code": None, "status": "running"})
+        return n, rid
+    n, rid = update_call(cpath, alloc)  # 加锁分配轮次，并发 resume 得到不同的 .r<n>
+    out = cpath.parent
+    (out / f"prompt.r{n}.md").write_text(f"CODEX_CALL_ID={rid}\n{body.rstrip(chr(10))}\n", encoding="utf-8")
     argv = [codex_bin(), "exec", "resume", thread, "-m", model, "-c", f'model_reasoning_effort="{effort}"',
             "-c", 'approval_policy="never"', "-c", 'sandbox_mode="read-only"', "--skip-git-repo-check", "--json",
-            "--output-schema", schema, "-o", str(out / report), "-"]
+            "--output-schema", schema, "-o", str(out / f"report.r{n}.md"), "-"]
     with open(out / f"prompt.r{n}.md", "rb") as fin, open(out / f"events.r{n}.jsonl", "wb") as fev, \
             open(out / f"stderr.r{n}.log", "wb") as ferr:
         try:
@@ -1170,33 +1463,31 @@ def cmd_resume(args: argparse.Namespace) -> int:
         except OSError as e:
             ferr.write(str(e).encode())
             rc = 127
-    rec = {"call_id": rid, "prompt": f"prompt.r{n}.md", "report": report, "model": model, "effort": effort,
-           "sandbox": "read-only", "approval": "never", "exit_code": rc}
-    call["turns"].append(rec)
-    write_json(cpath, call)
-    root = Path(call["sessions_root"])
-    path = find_rollout(root, thread)
-    turns = Rollout(path).turns_with_call_id(rid) if path else []
-    if len(turns) != 1:
-        emit(f"CODEX_CALL={'FAIL reason=exit' if rc else 'UNVERIFIED reason=no_turn'} call={rid} role=review")
+    update_call(cpath, lambda c: c["turns"][n].update(exit_code=rc, status="done"))
+    if rc != 0:
+        emit(f"CODEX_CALL=FAIL reason=exit call={rid} role=review exit_code={rc}")
         return 1
-    ro = Rollout(path)  # type: ignore[arg-type]
-    ctx = ro.turn_contexts.get(turns[0]) or {}
-    sb = (ctx.get("sandbox_policy") or {}).get("type") if isinstance(ctx.get("sandbox_policy"), dict) else ctx.get("sandbox_policy")
-    first_ctx = ro.turn_contexts.get(first.get("turn_id") or "") or {}
-    if ctx and sb != "read-only":
-        rec.update({"turn_id": turns[0], "thread_id": thread, "verdict": "UNSUPPORTED", "reason": "sandbox"})
-        write_json(cpath, call)
+    turn, why = bind_in_thread(root, thread, rid)
+    if turn is None:
+        emit(f"CODEX_CALL=UNVERIFIED reason={why} call={rid} role=review thread={thread}")
+        return 1
+    ro = Rollout(find_rollout(root, thread))  # type: ignore[arg-type]
+    ctx = ro.turn_contexts.get(turn) or {}
+    if not ctx:
+        emit(f"CODEX_CALL=UNVERIFIED reason=no_turn_context call={rid} role=review thread={thread}")
+        return 1
+    sb = _ctx_sandbox(ctx)
+    if sb != "read-only":
+        update_call(cpath, lambda c: c["turns"][n].update(thread_id=thread, turn_id=turn, verdict="UNSUPPORTED",
+                                                          reason="sandbox"))
         emit(f"RESUME=UNSUPPORTED reason=sandbox call={rid} sandbox={sb}")
         return 1
-    if ctx and first_ctx and ctx.get("cwd") != first_ctx.get("cwd"):
-        rec.update({"turn_id": turns[0], "thread_id": thread, "verdict": "UNSUPPORTED", "reason": "cwd"})
-        write_json(cpath, call)
+    if norm_path(ctx.get("cwd")) != norm_path(first_cwd):
+        update_call(cpath, lambda c: c["turns"][n].update(thread_id=thread, turn_id=turn, verdict="UNSUPPORTED",
+                                                          reason="cwd"))
         emit(f"RESUME=UNSUPPORTED reason=cwd call={rid}")
         return 1
-    res = finalize_bound(call, out, thread, turns[0], report, rec,
-                         {"model": model, "effort": effort, "sandbox": "read-only", "approval": "never",
-                          "schema": schema})
+    res = finalize_bound(cpath, n, thread, turn, 0, schema, args.subagent_wait, report_from_rollout=False)
     emit(format_call_line(res, rid, "review"))
     return 0 if res["verdict"] == "PASS" else 1
 
@@ -1204,45 +1495,72 @@ def cmd_resume(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- 子命令：verify
 
 def cmd_verify(args: argparse.Namespace) -> int:
+    if args.expect_effort is not None and args.expect_effort.lower() not in EFFORT_ORDER:
+        raise Refused("bad_args", f"expect_effort={args.expect_effort}")
     if args.call:
-        cpath = Path(args.call).expanduser().resolve()
-        call = read_json(cpath)
+        cpath, call = load_call(args.call)
         try:
-            idx = int(args.turn or 0)
+            idx = int(args.turn) if args.turn is not None else 0
         except ValueError:
-            emit("CODEX_CALL=UNVERIFIED reason=missing_args")
-            return 1
-        if idx >= len(call.get("turns") or []):
+            raise Refused("bad_args", f"turn={args.turn}")
+        if idx < 0:
+            raise Refused("bad_args", f"turn={idx}")
+        turns = call.get("turns") or []
+        if idx >= len(turns):
             emit(f"CODEX_CALL=UNVERIFIED reason=no_turn call={call.get('call_id')}")
             return 1
-        rec = call["turns"][idx]
+        rec = turns[idx]
+        if rec.get("exit_code") not in (None, 0):
+            emit(f"CODEX_CALL=FAIL reason=exit call={rec.get('call_id')} role={call.get('role', '-')} "
+                 f"exit_code={rec['exit_code']}")
+            return 1
         if not rec.get("thread_id") or not rec.get("turn_id"):
             emit(f"CODEX_CALL=UNVERIFIED reason=unbound call={rec.get('call_id')}")
             return 1
         schema_errors = None
-        if call.get("schema") and call.get("mode") == "run":
+        schema = call.get("schema") if call.get("mode") == "run" else None
+        if schema:
             rp = cpath.parent / rec.get("report", "report.md")
-            schema_errors = check_report_schema(rp.read_text(encoding="utf-8") if rp.exists() else "",
-                                                rec.get("schema") or call["schema"])
+            schema_errors = check_report_schema(read_text(rp), schema)
         res = verify_turn(Path(call["sessions_root"]), rec["thread_id"], rec["turn_id"], rec.get("model"),
                           rec.get("effort"), rec.get("sandbox"), rec.get("approval"),
-                          exit_code=rec.get("exit_code"), schema_errors=schema_errors)
+                          exit_code=rec.get("exit_code"), schema_errors=schema_errors,
+                          expect_cwd=rec.get("cwd"), subagent_wait=args.subagent_wait)
         emit(format_call_line(res, rec.get("call_id", "-"), call.get("role", "-")))
         return 0 if res["verdict"] == "PASS" else 1
     if not (args.rollout_dir and args.thread and args.turn and args.expect_model and args.expect_effort):
-        emit("CODEX_CALL=UNVERIFIED reason=missing_args")
-        return 1
-    res = verify_turn(Path(args.rollout_dir), args.thread, args.turn, args.expect_model, args.expect_effort,
-                      args.expect_sandbox, args.expect_approval)
+        raise Refused("bad_args", "need --call or --rollout-dir/--thread/--turn/--expect-model/--expect-effort")
+    res = verify_turn(Path(args.rollout_dir), args.thread, args.turn, args.expect_model, args.expect_effort.lower(),
+                      args.expect_sandbox, args.expect_approval, expect_cwd=args.expect_cwd,
+                      subagent_wait=args.subagent_wait)
     emit(format_call_line(res))
     return 0 if res["verdict"] == "PASS" else 1
 
 
 # ---------------------------------------------------------------- 命令行
 
+class BadArgs(Exception):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise BadArgs(message)
+
+
+def nonneg_float(s: str) -> float:
+    try:
+        v = float(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"不是数字：{s}")
+    if v < 0 or v != v:
+        raise argparse.ArgumentTypeError(f"不能为负：{s}")
+    return v
+
+
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="codex_call.py", description="Claude Code 调用 Codex CLI 的包装脚本（第 39 条）")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    ap = Parser(prog="codex_call.py", description="Claude Code 调用 Codex CLI 的包装脚本（第 39 条）")
+    sub = ap.add_subparsers(dest="cmd", required=True, parser_class=Parser)
 
     sub.add_parser("models", help="读实时模型目录，打印三族选中的型号与 CLI 版本")
 
@@ -1258,9 +1576,14 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--schema")
             p.add_argument("--image")
 
+    def wait_opt(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--subagent-wait", type=nonneg_float, default=DEFAULT_SUBAGENT_WAIT,
+                       help="后代仍在运行时最多等待的秒数（默认 60）")
+
     p = sub.add_parser("run", help="非交互起一次调用")
     common(p, True)
     p.add_argument("--detach", action="store_true")
+    wait_opt(p)
 
     p = sub.add_parser("tui", help="交互界面方式起一次调用（tmux，不阻塞）")
     common(p, False)
@@ -1269,12 +1592,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("collect", help="绑定交互界面或 --detach 的调用并取结果")
     p.add_argument("--call", required=True)
-    p.add_argument("--timeout", default="1800")
+    p.add_argument("--timeout", type=nonneg_float, default=1800.0)
+    wait_opt(p)
 
     p = sub.add_parser("resume", help="续接本脚本记录的非交互 review")
     p.add_argument("--call", required=True)
     p.add_argument("--prompt", required=True)
     p.add_argument("--effort")
+    wait_opt(p)
 
     p = sub.add_parser("verify", help="核验某一轮")
     p.add_argument("--call")
@@ -1285,18 +1610,54 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--expect-effort")
     p.add_argument("--expect-sandbox")
     p.add_argument("--expect-approval")
+    p.add_argument("--expect-cwd")
+    wait_opt(p)
 
     p = sub.add_parser("record-exit", help=argparse.SUPPRESS)
     p.add_argument("--call", required=True)
-    p.add_argument("--code", required=True)
+    p.add_argument("--code", required=True, type=int)
     return ap
 
 
+PATH_ARGS = ("prompt", "cwd", "out", "schema", "image", "sessions_root", "call", "rollout_dir")
+
+
+def absolutize(args: argparse.Namespace) -> None:
+    """路径参数在接收时按调用方当前目录转成绝对路径（Sol 8）。"""
+    for attr in PATH_ARGS:
+        v = getattr(args, attr, None)
+        if isinstance(v, str) and v:
+            setattr(args, attr, os.path.abspath(os.path.expanduser(v)))
+    if hasattr(args, "sessions_root") and getattr(args, "cmd", "") in ("run", "tui"):
+        if not args.sessions_root:
+            args.sessions_root = str(default_sessions_root())
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
     handlers = {"models": cmd_models, "run": cmd_run, "tui": cmd_tui, "collect": cmd_collect,
                 "resume": cmd_resume, "verify": cmd_verify, "record-exit": cmd_record_exit}
-    return handlers[args.cmd](args)
+    try:
+        args = build_parser().parse_args(argv)
+        absolutize(args)
+        return handlers[args.cmd](args)
+    except BadArgs as e:
+        emit(f"CODEX_CALL=REFUSED reason=bad_args detail={qd(e)}")
+        return 2
+    except Refused as e:
+        emit(f"CODEX_CALL=REFUSED reason={e.reason}" + (f" detail={qd(e.detail)}" if e.detail else ""))
+        return 2
+    except Failed as e:
+        emit(f"CODEX_CALL=FAIL reason={e.reason}" + (f" detail={qd(e.detail)}" if e.detail else ""))
+        return 1
+    except CatalogError as e:
+        emit(f"CODEX_CALL=FAIL reason=model_unavailable detail={qd(e)}")
+        return 1
+    except SystemExit as e:  # argparse --help 等
+        return int(e.code or 0) if isinstance(e.code, int) else 0
+    except Exception as e:  # 任何其他异常也要落一行具名判定
+        traceback.print_exc(file=sys.stderr)
+        emit(f"CODEX_CALL=FAIL reason=internal detail={qd(type(e).__name__ + ':' + str(e))}")
+        return 1
 
 
 if __name__ == "__main__":
