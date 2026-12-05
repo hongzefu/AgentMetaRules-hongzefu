@@ -89,7 +89,51 @@ WRITE_TOOLS = {"apply_patch"}
 COMMAND_TOOLS = {"exec", "exec_command", "write_stdin", "shell", "local_shell", "unified_exec", "container.exec"}
 JS_TOOL_RE = re.compile(r"tools\.([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 # exec 代码里直接派子代理（看不到结构化派发参数）
-JS_SPAWN_RE = re.compile(r"(?:tools|collaboration)\s*(?:\.\s*spawn_agent\b|\[\s*['\"`]spawn_agent['\"`]\s*\])")
+JS_SPAWN_RE = re.compile(r"(?:tools|collaboration)\s*(?:\.\s*spawn_agent\b|\[\s*__S(\d+)__\s*\])")
+
+
+def _strip_js(src: str) -> Tuple[str, List[str]]:
+    """去掉 JS 注释，把字符串字面量换成 __S<n>__ 占位并记下内容（便于识别 tools["spawn_agent"]）。"""
+    out: List[str] = []
+    strs: List[str] = []
+    i, n = 0, len(src)
+    while i < n:
+        ch = src[i]
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+            continue
+        if ch in "'\"`":
+            j = i + 1
+            buf = []
+            while j < n and src[j] != ch:
+                if src[j] == "\\" and j + 1 < n:
+                    buf.append(src[j + 1])
+                    j += 2
+                    continue
+                buf.append(src[j])
+                j += 1
+            strs.append("".join(buf))
+            out.append(f"__S{len(strs) - 1}__")
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), strs
+
+
+def js_spawns(src: str) -> bool:
+    """exec 代码里在代码位置（不在字符串与注释里）出现 tools／collaboration 的 spawn_agent 属性访问。"""
+    code, strs = _strip_js(src)
+    for m in JS_SPAWN_RE.finditer(code):
+        if m.group(1) is None or (int(m.group(1)) < len(strs) and strs[int(m.group(1))] == "spawn_agent"):
+            return True
+    return False
 # 会话开头由宿主注入、不算「真实用户消息」的前缀
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<INSTRUCTIONS>")
 
@@ -488,8 +532,13 @@ class Rollout:
                                  for x in cim]
                         utexts = [c.get("text") for i, c in enumerate(content)
                                   if i < len(provs) and provs[i] == "user" and isinstance(c.get("text"), str)]
+                        unknown = len(provs) < len(content) or any(not pv for pv in provs)
                         if utexts:
                             self.user_msgs.setdefault(tid, []).append(("\n".join(utexts), True))
+                        elif unknown:
+                            # 来源数组存在但内容项缺来源：按「来源未知」退回前缀规则
+                            texts = [c["text"] for c in content if isinstance(c.get("text"), str)]
+                            self.user_msgs.setdefault(tid, []).append(("\n".join(texts), None))
                         else:
                             self.user_msgs.setdefault(tid, []).append(("", False))
                     else:
@@ -719,6 +768,26 @@ def _parse_args(tc: dict) -> Optional[dict]:
     return None
 
 
+FOLLOWUP_TOOLS = {"followup_task"}  # 2026-12-05 真实记录：followup_task 成功后目标子会话开新一轮；send_message 不开新轮
+ERROR_RE = re.compile(r"^\s*(failed|error|unknown|invalid|no such|not found)", re.I)
+
+
+def _spawn_status(ro: Rollout, tc: dict) -> str:
+    """派发回执：ok（JSON 带 task_name）／failed（有回执但不是）／pending（回执未落盘）。"""
+    out = ro.spawn_outputs.get(tc.get("call_id") or "")
+    if out is None:
+        return "pending"
+    return "ok" if _spawn_output_path(ro, tc.get("call_id")) else "failed"
+
+
+def _followup_status(ro: Rollout, tc: dict) -> str:
+    """续派回执：真实记录成功时为空字符串；以 failed／error 等开头视为失败；未落盘为 pending。"""
+    out = ro.spawn_outputs.get(tc.get("call_id") or "")
+    if out is None:
+        return "pending"
+    return "failed" if ERROR_RE.match(out) else "ok"
+
+
 def _spawn_output_path(ro: Rollout, call_id: Optional[str]) -> Optional[str]:
     out = ro.spawn_outputs.get(call_id or "")
     if not out:
@@ -738,12 +807,22 @@ def _walk(idx: SessionIndex, parent: Rollout, scope: set, depth: int,
     每个纳入的子会话必须能在父会话里找到恰好一次结构化派发（三项派发参数显式带齐）。"""
     ptid = parent.thread_id or ""
     scope_calls = [c for t in scope for c in parent.tool_calls(t)]
-    if any(c["name"] == "exec" and isinstance(c.get("input"), str) and JS_SPAWN_RE.search(c["input"])
+    if any(c["name"] == "exec" and isinstance(c.get("input"), str) and js_spawns(c["input"])
            for c in scope_calls):
         flags["subagent_unparsed"].append(f"{ptid}:js_spawn")
-    all_spawns = [c for c in parent.tool_calls(None) if c["name"] == "spawn_agent"]
+    # 有明确拒绝或报错回执的派发不算（同名失败加成功重试不算歧义）
+    all_spawns = [c for c in parent.tool_calls(None) if c["name"] == "spawn_agent"
+                  and _spawn_status(parent, c) != "failed"]
     scope_spawn_ids = {id(c) for c in scope_calls if c["name"] == "spawn_agent"}
     matched_spawns: set = set()
+    # 成功（或回执未落盘）的续派：目标子会话须有归属本轮的新一轮
+    followups: Dict[str, int] = {}
+    for c in scope_calls:
+        if c["name"] in FOLLOWUP_TOOLS and _followup_status(parent, c) != "failed":
+            tgt = (_parse_args(c) or {}).get("target")
+            if isinstance(tgt, str) and tgt:
+                followups[tgt] = followups.get(tgt, 0) + 1
+    followed: Dict[str, int] = dict(followups)
     for ktid in idx.children.get(ptid, []):
         try:
             kp = idx.path(ktid)
@@ -761,9 +840,16 @@ def _walk(idx: SessionIndex, parent: Rollout, scope: set, depth: int,
             args = _parse_args(s)
             name = args.get("task_name") if args else None
             full = _spawn_output_path(parent, s.get("call_id"))
-            if (full and k.agent_path == full) or (isinstance(name, str) and k.agent_path
-                                                    and k.agent_path.rstrip("/").split("/")[-1] == name):
+            if full:  # 成功回执里的完整代理路径优先
+                if k.agent_path == full:
+                    cands.append(s)
+            elif isinstance(name, str) and k.agent_path and k.agent_path.rstrip("/").split("/")[-1] == name:
                 cands.append(s)
+        base = k.agent_path.rstrip("/").split("/")[-1] if k.agent_path else ""
+        n_follow = sum(v for t, v in followups.items() if t == base or t == k.agent_path)
+        for t in list(followed):
+            if t == base or t == k.agent_path:
+                followed.pop(t)
         if not k.turn_order:
             # 只写了首行的子记录：仍在启动
             if any(id(s) in scope_spawn_ids for s in cands) or not cands:
@@ -778,7 +864,13 @@ def _walk(idx: SessionIndex, parent: Rollout, scope: set, depth: int,
                 continue
             if attr.get("parent_turn_id") in scope:
                 attributed.append(t)
+        # 本轮需要的子轮数：本轮创建它的派发次数 + 本轮对它的续派次数
+        required = sum(1 for s in cands if id(s) in scope_spawn_ids) + n_follow
+        if len(attributed) < required:
+            flags["subagent_running"].append(f"{ktid}:awaiting_turns={required - len(attributed)}")
         if not attributed:
+            if required:
+                matched_spawns.update(id(s) for s in cands)
             continue
         matched_spawns.update(id(s) for s in cands)
         spawn_args = None
@@ -794,8 +886,10 @@ def _walk(idx: SessionIndex, parent: Rollout, scope: set, depth: int,
                       "turns": attributed, "spawn_args": spawn_args,
                       "spawn_line": cands[0]["line"] if len(cands) == 1 else None})
         _walk(idx, k, set(attributed), depth + 1, nodes, flags)
+    for tgt in followed:  # 续派目标连子会话记录都还没有
+        flags["subagent_missing"].append(f"{ptid}:followup:{tgt}")
     for c in scope_calls:
-        if c["name"] != "spawn_agent" or id(c) in matched_spawns:
+        if c["name"] != "spawn_agent" or id(c) in matched_spawns or _spawn_status(parent, c) == "failed":
             continue
         args = _parse_args(c)
         if args is None:
@@ -963,6 +1057,8 @@ def format_call_line(res: Dict[str, Any], call_id: str = "-", role: str = "-") -
         head += f" reason={res['reason']}"
     f = res.get("fields") or {}
     parts = [head, f"call={call_id}", f"role={role}"]
+    if res.get("reason") == "exit" and (res.get("details") or {}).get("exit_code") not in (None, 0):
+        parts.append(f"exit_code={res['details']['exit_code']}")
     for k in ("model", "effort", "sandbox", "thread", "turn", "subagents", "depth", "sub_bad", "sub_review",
               "external_tools", "sub_external_tools"):
         if k in f:
@@ -1055,6 +1151,35 @@ def bind_in_thread(root: Path, thread: str, call_id: str, need_complete: bool = 
             continue
         return turns[0], "ok"
     return None, reason
+
+
+START_EVENT_TYPES = {"turn.started"}  # 2026-12-05 真实事件流：thread.started／turn.started／item.started／item.completed／turn.completed
+
+
+def attempt_started(events: Path, report: Path, root: Path, call_id: str) -> bool:
+    """本次尝试是否已开始执行正文：事件流有轮次开始或 item 事件、写出了非空报告、或会话里本轮已有活动。"""
+    if read_text(report).strip():
+        return True
+    thread = None
+    for rec in read_jsonl_lines(events):
+        t = rec.get("type")
+        if t in START_EVENT_TYPES or (isinstance(t, str) and t.startswith("item.")):
+            return True
+        if t == "thread.started" and isinstance(rec.get("thread_id"), str):
+            thread = rec["thread_id"]
+    return bool(thread) and turn_has_activity(root, thread, call_id)
+
+
+def read_jsonl_lines(path: Path) -> List[dict]:
+    out = []
+    for line in read_text(path).splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
 
 
 def turn_has_activity(root: Path, thread: str, call_id: str) -> bool:
@@ -1156,8 +1281,10 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
 
 
 def finalize_bound(cpath: Path, idx: int, thread: str, turn: str, exit_code: Optional[int],
-                   schema: Optional[str], subagent_wait: float, report_from_rollout: bool) -> Dict[str, Any]:
-    """绑定后：取报告（空报告即 FAIL）、校验 schema、核验，写回 call.json。"""
+                   schema: Optional[str], subagent_wait: float, report_from_rollout: bool,
+                   report_src: Optional[Path] = None, mode: str = "run") -> Dict[str, Any]:
+    """绑定后：取报告（空报告即 FAIL）、校验 schema、核验；在写回判定的同一把锁内重读退出码，
+    非 0 即覆盖为 FAIL reason=exit；交互界面会话已消失而退出码仍缺失即 exited。"""
     with call_lock(cpath):
         call = read_json(cpath)
     rec = call["turns"][idx]
@@ -1171,7 +1298,7 @@ def finalize_bound(cpath: Path, idx: int, thread: str, turn: str, exit_code: Opt
             last = Rollout(p).turn_completed.get(turn, {}).get("last_agent_message")
     except DuplicateRollout:
         pass
-    text = "" if report_from_rollout else read_text(report_path)
+    text = "" if report_from_rollout else read_text(report_src or report_path)
     if not text.strip() and isinstance(last, str):
         text = last
     if not text.strip():
@@ -1188,10 +1315,22 @@ def finalize_bound(cpath: Path, idx: int, thread: str, turn: str, exit_code: Opt
         res["details"]["schema_errors"] = schema_errors or []
 
     def upd(c: Dict[str, Any]) -> None:
+        apply_exit_override(c, idx, res, mode)
         c["turns"][idx].update({"thread_id": thread, "turn_id": turn, "verdict": res["verdict"],
                                 "reason": res["reason"], "verify": res["details"], "fields": res["fields"]})
     update_call(cpath, upd)
     return res
+
+
+def apply_exit_override(c: Dict[str, Any], idx: int, res: Dict[str, Any], mode: str) -> None:
+    """在持锁状态下调用：重读退出码覆盖判定。"""
+    rec = c["turns"][idx]
+    ec = rec.get("exit_code") if idx > 0 else c.get("exit_code", rec.get("exit_code"))
+    if ec not in (None, 0):
+        res.update(verdict="FAIL", reason="exit", fields={})
+        res["details"]["exit_code"] = ec
+    elif mode == "tui" and ec is None and not tmux_alive(c.get("tmux_session")):
+        res.update(verdict="FAIL", reason="exited", fields={})
 
 
 # ---------------------------------------------------------------- 子命令：run
@@ -1254,20 +1393,18 @@ def cmd_run(args: argparse.Namespace) -> int:
         used = model
         update_call(cpath, lambda c, m=model, r=rc: c["attempts"].append({"model": m, "exit_code": r}))
         if rc != 0 and not args.model and looks_model_unavailable(read_text(err_try)):
-            # 只看 stderr；且本次尝试没有产生任何有内容的轮次时才回退
-            thread = thread_from_events(ev_try)
-            if not (thread and turn_has_activity(root, thread, call_id)):
+            # 只看 stderr；且有证据表明正文未开始（事件流里没有轮次开始与 item 事件、报告为空、会话里也没有活动）才回退
+            if not attempt_started(ev_try, rep_try, root, call_id):
                 with contextlib.suppress(FileNotFoundError):
                     rep_try.unlink()
                 continue
         exhausted = False
         break
     if n_try:
-        # 最终一次尝试的事件流与 stderr 发布为标准文件名；报告只有最终绑定轮才发布为 report.md
+        # 最终一次尝试的事件流与 stderr 发布为标准文件名；report.md 只在零退出且唯一绑定成功后发布
         shutil.copyfile(out / f"events.try{n_try}.jsonl", out / "events.jsonl")
         shutil.copyfile(out / f"stderr.try{n_try}.log", out / "stderr.log")
-        if not exhausted and (out / f"report.try{n_try}.md").exists():
-            os.replace(out / f"report.try{n_try}.md", report)
+    final_report = out / f"report.try{n_try}.md"
     if exhausted:
         update_call(cpath, lambda c: c.update(exit_code=rc))
         tried = ",".join(a["model"] for a in read_json(cpath)["attempts"])
@@ -1280,8 +1417,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         c["turns"][0].update(model=used, exit_code=rc)
     update_call(cpath, upd)
     if rc != 0:
-        # 已知非 0 退出码优先于一切
-        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} exit_code={rc}")
+        # 已知非 0 退出码优先于一切；型号诊断放 detail
+        det = " detail=model_unavailable" if looks_model_unavailable(read_text(out / "stderr.log")) else ""
+        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} exit_code={rc}{det}")
         return 1
     thread = thread_from_events(out / "events.jsonl")
     if thread is None:
@@ -1291,7 +1429,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     if turn is None:
         emit(f"CODEX_CALL=UNVERIFIED reason={why} call={call_id} role={args.role} thread={thread}")
         return 1
-    res = finalize_bound(cpath, 0, thread, turn, 0, call["schema"], args.subagent_wait, report_from_rollout=False)
+    res = finalize_bound(cpath, 0, thread, turn, 0, call["schema"], args.subagent_wait, report_from_rollout=False,
+                         report_src=final_report, mode="run")
+    with contextlib.suppress(FileNotFoundError):
+        final_report.unlink()
     emit(format_call_line(res, call_id, args.role))
     return 0 if res["verdict"] == "PASS" else 1
 
@@ -1463,7 +1604,12 @@ def cmd_collect(args: argparse.Namespace) -> int:
     update_call(cpath, lambda c: c.update(extra_turns=extra))
     res = finalize_bound(cpath, 0, thread, turn, 0 if detach else None,
                          call.get("schema") if detach else None, args.subagent_wait,
-                         report_from_rollout=not detach)
+                         report_from_rollout=not detach, mode="detach" if detach else "tui")
+    if res["reason"] == "exit":  # 核验期间写回了非 0 退出码
+        return fail_exit(res["details"]["exit_code"])
+    if res["reason"] == "exited":
+        emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id} thread={thread} turn={turn}")
+        return 1
     if res["reason"] == "empty_report":
         emit(f"CODEX_COLLECT=FAIL reason=empty_report call={call_id} thread={thread} turn={turn}")
         return 1
@@ -1595,7 +1741,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
                               expect_cwd=rec.get("cwd"), subagent_wait=args.subagent_wait)
             res["details"]["schema_errors"] = schema_errors or []
 
-        def upd(c: Dict[str, Any]) -> None:  # 打印判定前先把本次核验结果写回 call.json
+        def upd(c: Dict[str, Any]) -> None:  # 打印判定前先把本次核验结果写回 call.json（同一把锁内重读退出码）
+            apply_exit_override(c, idx, res, "verify")
             c["turns"][idx].update({"verdict": res["verdict"], "reason": res["reason"], "verify": res["details"],
                                     "fields": res["fields"], "verified_at": time.time()})
         update_call(cpath, upd)

@@ -152,6 +152,10 @@ if model in unavail and after_thread:
         for r in recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     print(json.dumps({"type": "thread.started", "thread_id": tid}))
+    if os.environ.get("FAKE_CODEX_EMIT_TURN_STARTED") == "1":
+        print(json.dumps({"type": "turn.started"}))
+    if os.environ.get("FAKE_CODEX_REPORT_BEFORE_FAIL") == "1" and opt("-o"):
+        open(opt("-o"), "w").write("已写出的报告")
     sys.stderr.write("Error: model %s not found\n" % model); sys.exit(1)
 recs += turn(prompt, report)
 for i in range(int(os.environ.get("FAKE_CODEX_EXTRA_TURNS", "0"))):
@@ -545,6 +549,7 @@ class TestBinding(Base):
         make_rollout(self.day, parent, [(t, "gpt-6.2-sol", "high", "read-only", f"CODEX_CALL_ID={cid}\nx", [], "r")])
         make_rollout(self.day, tid(), [(tid(), "gpt-6-luna", "high", "read-only", f"CODEX_CALL_ID={cid}\n转述", [], "s")],
                      parent=parent, agent="a", parent_turn=tid())
+        self.alive.write_text("")  # 会话仍在、退出码未写回：可以 PASS
         rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
         self.assert_line(out, rf"CODEX_COLLECT=PASS call={cid} thread={parent} turn={t} extra_turns=0", rc, None)
 
@@ -871,8 +876,10 @@ class TestRunEndToEnd(Base):
     def test_explicit_model_no_fallback(self):
         os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.1-sol"
         rc, out = self.cli(*self.run_args("review", "--model", "gpt-6.1-sol"))
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1", rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=1 detail=model_unavailable",
+                         rc, 1)
         self.assertEqual(len(self.exec_calls()), 1)
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
 
     def test_draw_workdir_is_out_dir(self):
         rc, out = self.cli(*self.run_args("draw"))
@@ -1327,8 +1334,10 @@ class TestRound3(Base):
         os.environ["FAKE_CODEX_ACTIVITY_BEFORE_FAIL"] = "1"
         rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
                            "--out", str(self.out), "--subagent-wait", "0")
-        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1", rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
+                         rc, 1)
         self.assertEqual(len(self.exec_calls()), 1)
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
 
     def test_fallback_deletes_failed_try_report(self):
         os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
@@ -1348,6 +1357,173 @@ class TestRound3(Base):
                            "--out", str(self.out), "--subagent-wait", "0")
         self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=2", rc, 1)
         self.assertEqual(len(self.exec_calls()), 1)
+
+
+class TestRound4(Base):
+    """第四轮：写回时重读退出码、续派待核验、回退前提、来源未知、失败派发、字符串里的派发名、报告发布时机。"""
+
+    def _tui_with_child_running(self):
+        rc, out = self.cli("tui", "--role", "review", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out))
+        self.assertEqual(rc, 0, out)
+        cpath = self.only_call_json()
+        call = cc.read_json(cpath)
+        p, pt, c, ct = tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only",
+                                    f"CODEX_CALL_ID={call['call_id']}\n正文", [spawn("k")], "报告")],
+                     cwd=str(self.work), spawn_outputs=[("call_k", json.dumps({"task_name": "/root/k"}))])
+        cp = make_rollout(self.day, c, [(ct, "gpt-6-luna", "high", "read-only", "y", [], None)], parent=p, agent="k",
+                          parent_turn=pt, cwd=str(self.work))
+        return cpath, cp, ct
+
+    # 1
+    def test_exit_written_while_waiting_for_descendants(self):
+        cpath, cp, ct = self._tui_with_child_running()
+        self.alive.write_text("")
+
+        def later():
+            cc.update_call(cpath, lambda c: c.update(exit_code=3))
+            with open(cp, "a") as f:
+                f.write(json.dumps(ev("event_msg", {"type": "task_complete", "turn_id": ct,
+                                                    "last_agent_message": "完成"})) + "\n")
+        threading.Timer(0.2, later).start()
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "5")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exit call={ID} exit_code=3", rc, 1)
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=3")
+        self.assertNotIn("PASS", out)
+
+    def test_tui_gone_without_exit_code_is_exited(self):
+        cpath, cp, ct = self._tui_with_child_running()
+        with open(cp, "a") as f:
+            f.write(json.dumps(ev("event_msg", {"type": "task_complete", "turn_id": ct, "last_agent_message": "完成"}))
+                    + "\n")
+        (cpath.parent / "tui.exit.log").write_text("CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=0\n")
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=exited call={ID}( thread=\S+ turn=\S+)?", rc, 1)
+        self.assertNotIn("PASS", out)
+
+    def test_verify_call_rereads_exit(self):
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        cpath = self.only_call_json()
+        cc.update_call(cpath, lambda c: c.update(exit_code=5))
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=5", rc, 1)
+        self.assertEqual(cc.read_json(cpath)["turns"][0]["reason"], "exit")
+
+    # 2
+    def _followup_tree(self, child_b_turn):
+        p, ta, tb, c, c1, c2 = tid(), tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(ta, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra"),
+                                   (tb, "gpt-6.2-sol", "high", "read-only", "b",
+                                    [{"type": "function_call", "name": "followup_task", "namespace": "collaboration",
+                                      "arguments": json.dumps({"target": "k", "message": "再查"}), "call_id": "fu1"},
+                                     {"type": "function_call", "name": "send_message", "namespace": "collaboration",
+                                      "arguments": json.dumps({"target": "k", "message": "提示"}), "call_id": "sm1"}],
+                                    "rb")],
+                     spawn_outputs=[("call_k", json.dumps({"task_name": "/root/k"})), ("fu1", ""), ("sm1", "")])
+        turns = [(c1, "gpt-6-luna", "high", "read-only", "y1", [], "ok1")]
+        parents = [ta]
+        if child_b_turn:
+            turns.append((c2, "gpt-6-luna", "high", "read-only", "y2", [], "ok2"))
+            parents.append(tb)
+        make_rollout(self.day, c, turns, parent=p, agent="k", turn_parents=parents)
+        return p, tb
+
+    def test_followup_turn_not_yet_written(self):
+        p, tb = self._followup_tree(child_b_turn=False)
+        r = cc.verify_turn(self.root, p, tb, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["reason"]), ("UNVERIFIED", "subagent_running"))
+
+    def test_followup_turn_written_and_done(self):
+        p, tb = self._followup_tree(child_b_turn=True)
+        r = cc.verify_turn(self.root, p, tb, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["fields"]["subagents"]), ("PASS", 1), r)
+
+    def test_failed_followup_not_required(self):
+        p, ta, tb, c, c1 = tid(), tid(), tid(), tid(), tid()
+        make_rollout(self.day, p, [(ta, "gpt-6.2-sol", "high", "read-only", "a", [spawn("k")], "ra"),
+                                   (tb, "gpt-6.2-sol", "high", "read-only", "b",
+                                    [{"type": "function_call", "name": "followup_task", "namespace": "collaboration",
+                                      "arguments": json.dumps({"target": "k"}), "call_id": "fu1"}], "rb")],
+                     spawn_outputs=[("call_k", json.dumps({"task_name": "/root/k"})),
+                                    ("fu1", "failed to parse function arguments: missing field `message`")])
+        make_rollout(self.day, c, [(c1, "gpt-6-luna", "high", "read-only", "y1", [], "ok1")], parent=p, agent="k",
+                     turn_parents=[ta])
+        r = cc.verify_turn(self.root, p, tb, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["fields"]["subagents"]), ("PASS", 0), r)
+
+    # 3
+    def test_no_fallback_when_turn_started_event(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
+        os.environ["FAKE_CODEX_UNAVAILABLE_AFTER_THREAD"] = "1"
+        os.environ["FAKE_CODEX_EMIT_TURN_STARTED"] = "1"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
+                         rc, 1)
+        self.assertEqual(len(self.exec_calls()), 1)
+
+    def test_no_fallback_when_report_written(self):
+        os.environ["FAKE_CODEX_UNAVAILABLE"] = "gpt-6.2-astra"
+        os.environ["FAKE_CODEX_UNAVAILABLE_AFTER_THREAD"] = "1"
+        os.environ["FAKE_CODEX_REPORT_BEFORE_FAIL"] = "1"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=think exit_code=1 detail=model_unavailable",
+                         rc, 1)
+        self.assertEqual(len(self.exec_calls()), 1)
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
+
+    # 4
+    def test_provenance_array_without_type_falls_back_to_prefix(self):
+        cid = "review-1205200000-cccc"
+        t, th = tid(), tid()
+        p = make_rollout(self.day, th, [(t, "gpt-6.2-sol", "high", "read-only", f"CODEX_CALL_ID={cid}\n正文", [], "r")])
+        lines = p.read_text().splitlines()
+        recs = [json.loads(x) for x in lines]
+        for r in recs:
+            if r["payload"].get("role") == "user":
+                r["payload"]["internal_chat_message_metadata_passthrough"]["content_item_metadata"] = [{}]
+        p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs))
+        self.assertEqual(cc.find_by_call_id(self.root, cid, None), [(p, t)])
+
+    # 5
+    def test_failed_spawn_then_successful_retry(self):
+        p, pt, c, ct = tid(), tid(), tid(), tid()
+        bad = spawn("k")
+        bad["call_id"] = "call_bad"
+        good = spawn("k")
+        good["call_id"] = "call_good"
+        make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "x", [bad, good], "done")],
+                     spawn_outputs=[("call_bad", "failed to parse function arguments: unknown field `target`"),
+                                    ("call_good", json.dumps({"task_name": "/root/k"}))])
+        make_rollout(self.day, c, [(ct, "gpt-6-luna", "high", "read-only", "y", [], "ok")], parent=p, agent="k",
+                     parent_turn=pt)
+        r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+        self.assertEqual((r["verdict"], r["fields"]["subagents"]), ("PASS", 1), r)
+
+    # 6
+    def test_spawn_name_in_string_or_comment_not_counted(self):
+        for src in ('text("tools.spawn_agent")', "// tools.spawn_agent({})\ntext('x')",
+                    "/* collaboration['spawn_agent'] */ text(1)", "const s = `tools[\"spawn_agent\"]`;"):
+            p, pt = tid(), tid()
+            make_rollout(self.day, p, [(pt, "gpt-6.2-sol", "high", "read-only", "x",
+                                        [{"type": "custom_tool_call", "name": "exec", "namespace": None, "input": src}],
+                                        "done")])
+            r = cc.verify_turn(self.root, p, pt, "gpt-6.2-sol", "high", subagent_wait=0)
+            self.assertEqual(r["verdict"], "PASS", (src, r))
+        self.assertTrue(cc.js_spawns('await tools . spawn_agent({})'))
+        self.assertTrue(cc.js_spawns("collaboration['spawn_agent']({})"))
+        self.assertFalse(cc.js_spawns("tools['other']({})"))
+
+    # 7
+    def test_report_not_published_on_failure(self):
+        os.environ["FAKE_CODEX_EXIT"] = "3"
+        rc, out = self.cli("run", "--role", "think", "--prompt", str(self.prompt), "--cwd", str(self.work),
+                           "--out", str(self.out), "--subagent-wait", "0")
+        self.assertEqual(rc, 1, out)
+        self.assertFalse((self.only_call_json().parent / "report.md").exists())
 
 
 if __name__ == "__main__":

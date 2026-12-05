@@ -83,7 +83,7 @@ cc verify --call <o>/<编号>/call.json [--turn n]
 ## 结果怎么采信
 
 - 判定行与原因名的完整含义见正本 `docs/claude-calls-codex.md`「判定行与原因名总表」。常见的：REFUSED 有 `machine_config`、`machine_unknown`、`aws_host`、`role_mode`、`bad_args`、`effort_below_medium`、`luna_effort`、`model_not_in_family`、`prompt_too_large`；FAIL 有 `input_missing`、`model_unavailable`、`exit`、`model`、`effort`、`sandbox`、`approval`、`cwd`、`schema`、`subagent_model`、`subagent_write`、`empty_report`、`internal`；UNVERIFIED 有 `duplicate_rollout`、`corrupt_rollout`、`subagent_unparsed`、`subagent_missing`、`subagent_running`、`subagent_fields` 等；`CODEX_MODELS=FAIL reason=catalog` 为目录读不到。
-- `collect` 的结果：`CODEX_COLLECT=PASS` 后另有一行 `CODEX_CALL=` 给核验结论；`CODEX_COLLECT=FAIL reason=timeout`（等到超时，可再 collect）、`exited`（会话已消失却没有完成事件或退出码）、`exit`（已持久化的非 0 退出码，优先于一切）、`empty_report`（绑定轮没有最终回答）；`CODEX_COLLECT=UNVERIFIED reason=no_match`（找不到本调用的记录）、`ambiguous`（不止一条）。都不采信。
+- `collect` 的结果：`CODEX_COLLECT=PASS` 后另有一行 `CODEX_CALL=` 给核验结论；`CODEX_COLLECT=FAIL reason=timeout`（等到超时，可再 collect）、`exited`（会话已消失却没有完成事件，或交互界面会话已消失而退出码缺失，含 `tui.exit.log` 记了写回失败）、`exit`（已持久化的非 0 退出码，优先于一切，核验期间写回的也会覆盖 PASS）、`empty_report`（绑定轮没有最终回答）；`CODEX_COLLECT=UNVERIFIED reason=no_match`（找不到本调用的记录）、`ambiguous`（不止一条）。都不采信。
 - 只采信判定行为 PASS 的结果：`CODEX_CALL=PASS ... model=<m> effort=<e> sandbox=<s> thread=<id> turn=<id> subagents=<n> depth=<d> sub_bad=0 sub_review=<none|needed> external_tools=<…> sub_external_tools=<…>`；`FAIL`／`UNVERIFIED`／`REFUSED` 一律不采信，按 reason 处理。
 - `sub_review=needed`：父进程不是只读沙箱而后代执行过命令或用过电脑与浏览器工具，先看 call.json 里 `verify.subagent_commands` 列出的后代命令与工具（完整参数，带会话记录文件路径与行号）再采信。
 - `external_tools`／`sub_external_tools` 列出的连接器、电脑控制、浏览器调用，当轮告诉用户。
