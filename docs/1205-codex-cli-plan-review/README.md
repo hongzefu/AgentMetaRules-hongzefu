@@ -1,0 +1,10 @@
+# 1205 计划开工前审查（第一版 27e45ec）
+
+审查对象：`1205-claude-codex-cli-plan.html` @ `27e45ec`。2026-12-05 美东 17:09–17:15，MacBook。两个审查者互不看对方结论。
+
+| 审查者 | 调用方式 | 实际模型／强度 | 结果 |
+|---|---|---|---|
+| Claude `sonnet` 子代理 | Agent 工具，只读 | sonnet | `PLAN_CONSISTENCY_REVIEW=FAIL base=27e45ec findings=8 blocking=3`，原文见 `sonnet-review.md` |
+| Codex Sol | 交互界面，tmux 会话 `cc-codex-review-12051712`，只读沙箱；提示词见 `sol-prompt.md` | `gpt-6.2-sol`／`high`（读自会话记录 `01a24841-f123-7bb2-bc80-aa6a1c2be39a`）；自行派出 2 个 `gpt-6-luna`／`high` 子代理；耗时 4 分 28 秒 | `SOL_PLAN_REVIEW=FAIL findings=22 blocking=11`，原文见 `sol-review.md` |
+
+主会话核实：Sol 第 3、12 条（每轮单独记录模型强度、续接不继承命令行覆盖）已回会话记录与 `codex exec resume --help` 核实属实；第 1 条的 9 个同目录同秒会话即当日冒烟所留。逐条处置见计划第二版第二部分第五节。
