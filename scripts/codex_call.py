@@ -35,6 +35,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import shlex
 import socket
 import subprocess
@@ -88,7 +89,7 @@ WRITE_TOOLS = {"apply_patch"}
 COMMAND_TOOLS = {"exec", "exec_command", "write_stdin", "shell", "local_shell", "unified_exec", "container.exec"}
 JS_TOOL_RE = re.compile(r"tools\.([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 # exec 代码里直接派子代理（看不到结构化派发参数）
-JS_SPAWN_RE = re.compile(r"(?:tools|collaboration)\.spawn_agent\s*\(")
+JS_SPAWN_RE = re.compile(r"(?:tools|collaboration)\s*(?:\.\s*spawn_agent\b|\[\s*['\"`]spawn_agent['\"`]\s*\])")
 # 会话开头由宿主注入、不算「真实用户消息」的前缀
 INJECTED_PREFIXES = ("# AGENTS.md instructions", "<environment_context", "<user_instructions", "<INSTRUCTIONS>")
 
@@ -106,8 +107,8 @@ OPERATE_SEND_LINE = "本任务即该发送任务，终稿与收件人见下文�
 # 核验 FAIL 原因的优先次序（排在前面的先报）
 FAIL_ORDER = ["exit", "model", "effort", "sandbox", "approval", "cwd", "schema", "subagent_model", "subagent_write"]
 # 后代证据不完整时的 UNVERIFIED 原因（FAIL 优先于这些）
-SUB_UNVERIFIED_ORDER = ["duplicate_rollout", "corrupt_rollout", "subagent_unparsed", "subagent_missing",
-                        "subagent_running", "subagent_fields"]
+SUB_UNVERIFIED_ORDER = ["duplicate_rollout", "corrupt_rollout", "subagent_unparsed", "subagent_running",
+                        "subagent_missing", "subagent_fields"]
 WAITABLE = {"subagent_running", "subagent_missing"}
 
 
@@ -195,23 +196,27 @@ def host_check() -> None:
         raw = json.loads(sync_targets_path().read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise Refused("machine_config", f"{sync_targets_path()}:{type(e).__name__}")
-    machines = raw.get("machines") if isinstance(raw, dict) else None
-    if machines is None:
-        machines = {}
+    if not isinstance(raw, dict):
+        raise Refused("machine_config", "not_object")
+    if "machines" not in raw:
+        raise Refused("machine_config", "no_machines")
+    machines = raw["machines"]
     if not isinstance(machines, dict):
         raise Refused("machine_config", "machines_not_object")
     keys = [k for k, v in machines.items() if not k.startswith("_") and isinstance(v, dict)]
+    # 先按实际 hostname 否决已登记的 AWS 主机；强制键不能覆盖这个否决
+    host = socket.gethostname()
+    cands = [k for k in keys if host == k or host.startswith(k)]
+    if cands:
+        hk = max(cands, key=len)
+        if machines[hk].get("_env") == "aws":
+            raise Refused("aws_host", hk)
     forced = os.environ.get("AGENTMETARULES_MACHINE")
     if forced:
         if forced not in keys:
             raise Refused("machine_unknown", forced)
-        key: Optional[str] = forced
-    else:
-        host = socket.gethostname()
-        cands = [k for k in keys if host == k or host.startswith(k)]
-        key = max(cands, key=len) if cands else None
-    if key is not None and machines[key].get("_env") == "aws":
-        raise Refused("aws_host", key)
+        if machines[forced].get("_env") == "aws":
+            raise Refused("aws_host", forced)
 
 
 # ---------------------------------------------------------------- 型号与强度
@@ -412,7 +417,9 @@ class Rollout:
         self.turn_attr: Dict[str, dict] = {}
         self.turn_completed: Dict[str, dict] = {}
         self.turn_contexts: Dict[str, dict] = {}
-        self.user_msgs: Dict[str, List[str]] = {}
+        # 每条用户消息：(文本, 是否真实用户消息：True/False/None=无来源字段)
+        self.user_msgs: Dict[str, List[Tuple[str, Optional[bool]]]] = {}
+        self.activity: Dict[str, int] = {}  # 每轮的工具调用与助手消息数
         self.calls: Dict[str, List[dict]] = {}
         self.spawn_outputs: Dict[str, str] = {}
         self.first_ts: Optional[float] = None
@@ -473,10 +480,25 @@ class Rollout:
                 if not tid:
                     continue
                 if pt == "message" and p.get("role") == "user":
-                    texts = [c["text"] for c in p.get("content") or []
-                             if isinstance(c, dict) and isinstance(c.get("text"), str)]
-                    self.user_msgs.setdefault(tid, []).append("\n".join(texts))
+                    content = [c for c in p.get("content") or [] if isinstance(c, dict)]
+                    cim = meta.get("content_item_metadata")
+                    if isinstance(cim, list) and cim:
+                        # 按来源识别：只取 provenance.type == "user" 的内容项
+                        provs = [((x or {}).get("provenance") or {}).get("type") if isinstance(x, dict) else None
+                                 for x in cim]
+                        utexts = [c.get("text") for i, c in enumerate(content)
+                                  if i < len(provs) and provs[i] == "user" and isinstance(c.get("text"), str)]
+                        if utexts:
+                            self.user_msgs.setdefault(tid, []).append(("\n".join(utexts), True))
+                        else:
+                            self.user_msgs.setdefault(tid, []).append(("", False))
+                    else:
+                        texts = [c["text"] for c in content if isinstance(c.get("text"), str)]
+                        self.user_msgs.setdefault(tid, []).append(("\n".join(texts), None))
+                elif (pt == "message" and p.get("role") == "assistant") or pt in ("agent_message", "reasoning"):
+                    self.activity[tid] = self.activity.get(tid, 0) + 1
                 elif pt in ("function_call", "custom_tool_call"):
+                    self.activity[tid] = self.activity.get(tid, 0) + 1
                     self.calls.setdefault(tid, []).append({
                         "name": p.get("name") or "", "namespace": p.get("namespace"),
                         "arguments": p.get("arguments"), "input": p.get("input"),
@@ -507,9 +529,12 @@ class Rollout:
         return parse_ts(self.meta.get("timestamp")) or self.first_ts
 
     def first_real_user_text(self, turn_id: str) -> Optional[str]:
-        for t in self.user_msgs.get(turn_id, []):
-            if not t.lstrip().startswith(INJECTED_PREFIXES):
-                return t
+        """该轮第一条真实用户消息：有来源字段时只认 provenance.type == "user"；来源字段缺失时才退回前缀判断。"""
+        for text, is_user in self.user_msgs.get(turn_id, []):
+            if is_user is True:
+                return text
+            if is_user is None and not text.lstrip().startswith(INJECTED_PREFIXES):
+                return text
         return None
 
     def turns_with_call_id(self, call_id: str) -> List[str]:
@@ -706,16 +731,19 @@ def _spawn_output_path(ro: Rollout, call_id: Optional[str]) -> Optional[str]:
     return tn if isinstance(tn, str) else None
 
 
-def _walk(idx: SessionIndex, parent: Rollout, turn_filter: Optional[str], depth: int,
+def _walk(idx: SessionIndex, parent: Rollout, scope: set, depth: int,
           nodes: List[dict], flags: Dict[str, List[str]]) -> None:
-    """递归收集后代。根层只收本轮派出的（子会话首轮 turn_attribution.parent_turn_id 等于本轮）；
-    更深层收该子会话的全部后代（子会话整个属于本次调用）。每个后代与一次结构化派发一一对应。"""
+    """递归收集后代。按「每一轮」归属：子会话的任一轮只要 turn_attribution.parent_turn_id 落在
+    scope（被核验的父轮集合）里，就纳入核验并要求该轮已完成；再以这些轮为 scope 递归。
+    每个纳入的子会话必须能在父会话里找到恰好一次结构化派发（三项派发参数显式带齐）。"""
     ptid = parent.thread_id or ""
-    calls = parent.tool_calls(turn_filter)
-    spawns = [c for c in calls if c["name"] == "spawn_agent"]
-    if any(c["name"] == "exec" and isinstance(c.get("input"), str) and JS_SPAWN_RE.search(c["input"]) for c in calls):
+    scope_calls = [c for t in scope for c in parent.tool_calls(t)]
+    if any(c["name"] == "exec" and isinstance(c.get("input"), str) and JS_SPAWN_RE.search(c["input"])
+           for c in scope_calls):
         flags["subagent_unparsed"].append(f"{ptid}:js_spawn")
-    kids: List[Rollout] = []
+    all_spawns = [c for c in parent.tool_calls(None) if c["name"] == "spawn_agent"]
+    scope_spawn_ids = {id(c) for c in scope_calls if c["name"] == "spawn_agent"}
+    matched_spawns: set = set()
     for ktid in idx.children.get(ptid, []):
         try:
             kp = idx.path(ktid)
@@ -727,46 +755,53 @@ def _walk(idx: SessionIndex, parent: Rollout, turn_filter: Optional[str], depth:
         k = Rollout(kp)
         if k.corrupt:
             flags["corrupt_rollout"].append(ktid)
-        if turn_filter is not None:
-            first = k.turn_order[0] if k.turn_order else None
-            attr = k.turn_attr.get(first or "") if first else None
-            if not attr:
-                if not k.turn_order:
-                    flags["subagent_running"].append(f"{ktid}:no_turn")  # 日志只写到开头
-                else:
-                    flags["subagent_unparsed"].append(f"{ktid}:no_attribution")
-                continue
-            if attr.get("parent_turn_id") != turn_filter:
-                continue
-        kids.append(k)
-
-    paired: Dict[str, Optional[dict]] = {k.thread_id or "": None for k in kids}
-    for s in spawns:
-        args = _parse_args(s)
-        if args is None:
-            flags["subagent_unparsed"].append(f"{ptid}:line{s['line']}:args")
+        # 派发记录（按 agent_path 对应；不限于本轮，续派时子会话可能由更早的轮创建）
+        cands = []
+        for s in all_spawns:
+            args = _parse_args(s)
+            name = args.get("task_name") if args else None
+            full = _spawn_output_path(parent, s.get("call_id"))
+            if (full and k.agent_path == full) or (isinstance(name, str) and k.agent_path
+                                                    and k.agent_path.rstrip("/").split("/")[-1] == name):
+                cands.append(s)
+        if not k.turn_order:
+            # 只写了首行的子记录：仍在启动
+            if any(id(s) in scope_spawn_ids for s in cands) or not cands:
+                flags["subagent_running"].append(f"{ktid}:no_turn")
+                matched_spawns.update(id(s) for s in cands)
             continue
-        name = args.get("task_name")
-        full = _spawn_output_path(parent, s.get("call_id"))
-        cands = [k for k in kids if (full and k.agent_path == full)
-                 or (isinstance(name, str) and k.agent_path and k.agent_path.rstrip("/").split("/")[-1] == name)]
-        if len(cands) == 1:
-            ktid = cands[0].thread_id or ""
-            if paired[ktid] is not None:
-                flags["subagent_unparsed"].append(f"{ptid}:{name}:ambiguous")
-            paired[ktid] = {"args": args, "line": s["line"]}
-        elif not cands:
-            flags["subagent_missing"].append(f"{ptid}:{name}")
+        attributed = []
+        for t in k.turn_order:
+            attr = k.turn_attr.get(t)
+            if not isinstance(attr, dict) or "parent_turn_id" not in attr:
+                flags["subagent_unparsed"].append(f"{ktid}:{t}:no_attribution")
+                continue
+            if attr.get("parent_turn_id") in scope:
+                attributed.append(t)
+        if not attributed:
+            continue
+        matched_spawns.update(id(s) for s in cands)
+        spawn_args = None
+        if len(cands) != 1:
+            flags["subagent_unparsed"].append(f"{ktid}:spawn_records={len(cands)}")
         else:
-            flags["subagent_unparsed"].append(f"{ptid}:{name}:ambiguous")
-    for k in kids:
-        ktid = k.thread_id or ""
-        sp = paired.get(ktid)
-        if sp is None:
-            flags["subagent_unparsed"].append(f"{ktid}:no_structured_spawn")
+            spawn_args = _parse_args(cands[0])
+            if spawn_args is None:
+                flags["subagent_unparsed"].append(f"{ptid}:line{cands[0]['line']}:args")
+            elif any(x not in spawn_args for x in ("model", "reasoning_effort", "fork_turns")):
+                flags["subagent_unparsed"].append(f"{ptid}:line{cands[0]['line']}:args_incomplete")
         nodes.append({"rollout": k, "thread": ktid, "parent": ptid, "depth": depth, "agent_path": k.agent_path,
-                      "spawn_args": sp["args"] if sp else None, "spawn_line": sp["line"] if sp else None})
-        _walk(idx, k, None, depth + 1, nodes, flags)
+                      "turns": attributed, "spawn_args": spawn_args,
+                      "spawn_line": cands[0]["line"] if len(cands) == 1 else None})
+        _walk(idx, k, set(attributed), depth + 1, nodes, flags)
+    for c in scope_calls:
+        if c["name"] != "spawn_agent" or id(c) in matched_spawns:
+            continue
+        args = _parse_args(c)
+        if args is None:
+            flags["subagent_unparsed"].append(f"{ptid}:line{c['line']}:args")
+        else:
+            flags["subagent_missing"].append(f"{ptid}:{args.get('task_name')}")
 
 
 def _ctx_sandbox(ctx: dict) -> Optional[str]:
@@ -796,7 +831,8 @@ def _verify_once(root: Path, thread_id: str, turn_id: str, expect: Dict[str, Any
     if turn_id not in ro.turn_order or tc is None:
         res["reason"] = "no_turn_context"
         return res
-    if turn_id not in ro.turn_completed:
+    if turn_id not in ro.turn_completed or ro.partial:
+        # 父记录末行未写完也按未完成处理
         res["reason"] = "incomplete_turn"
         return res
     model, effort = tc.get("model"), tc.get("effort")
@@ -809,7 +845,7 @@ def _verify_once(root: Path, thread_id: str, turn_id: str, expect: Dict[str, Any
     idx = SessionIndex(root, since)
     nodes: List[dict] = []
     flags: Dict[str, List[str]] = {k: [] for k in SUB_UNVERIFIED_ORDER}
-    _walk(idx, ro, turn_id, 1, nodes, flags)
+    _walk(idx, ro, {turn_id}, 1, nodes, flags)
 
     parent_ext = sorted({n for t in ro.tool_calls(turn_id) for n in _tool_names(t) if _is_external(n)})
     sub_ext: set = set()
@@ -822,31 +858,31 @@ def _verify_once(root: Path, thread_id: str, turn_id: str, expect: Dict[str, Any
         max_depth = max(max_depth, n["depth"])
         bad = False
         sa = n["spawn_args"]
-        if sa is not None:
+        # 三项派发参数显式带齐时才比对取值（缺项已在 _walk 里记为 subagent_unparsed）
+        if sa is not None and all(x in sa for x in ("model", "reasoning_effort", "fork_turns")):
             if sa.get("fork_turns") != "none":
                 bad = True
-            if sa.get("model") is not None and not in_family(str(sa.get("model")), "luna"):
+            if not in_family(str(sa.get("model")), "luna"):
                 bad = True
-            if sa.get("reasoning_effort") is not None and str(sa.get("reasoning_effort")).lower() != "high":
+            if str(sa.get("reasoning_effort")).lower() != "high":
                 bad = True
-        for ctx in ch.turn_contexts.values():
+        turns = n["turns"]
+        ctxs = [ch.turn_contexts[t] for t in turns if t in ch.turn_contexts]
+        for ctx in ctxs:
             if not in_family(str(ctx.get("model") or ""), "luna") or str(ctx.get("effort") or "").lower() != "high":
                 bad = True
         if bad:
             sub_fail.append("subagent_model")
-        # 每一轮都要有 task_complete 才算核验完成
-        if not ch.turn_order:
-            flags["subagent_running"].append(f"{n['thread']}:no_turn")
-        for t in ch.turn_order:
+        # 归属本轮的每一轮都要有 task_complete 才算核验完成
+        for t in turns:
             if t not in ch.turn_completed:
                 flags["subagent_running"].append(f"{n['thread']}:{t}")
             elif t not in ch.turn_contexts:
                 flags["subagent_fields"].append(f"{n['thread']}:{t}")
         if ch.partial:
             flags["subagent_running"].append(f"{n['thread']}:partial")
-        is_luna = bool(ch.turn_contexts) and all(in_family(str(c.get("model") or ""), "luna")
-                                                 for c in ch.turn_contexts.values())
-        for t in ch.tool_calls(None):
+        is_luna = bool(ctxs) and all(in_family(str(c.get("model") or ""), "luna") for c in ctxs)
+        for t in [c for tt in turns for c in ch.tool_calls(tt)]:
             names = _tool_names(t)
             ext = [nm for nm in names if _is_external(nm)]
             sub_ext.update(ext)
@@ -1021,8 +1057,8 @@ def bind_in_thread(root: Path, thread: str, call_id: str, need_complete: bool = 
     return None, reason
 
 
-def turn_done_now(root: Path, thread: str, call_id: str) -> bool:
-    """不重试地看一眼：该线程里本调用的轮次是否已完成（用于判断能否换型号重试）。"""
+def turn_has_activity(root: Path, thread: str, call_id: str) -> bool:
+    """不重试地看一眼：本调用的轮次是否已开始且有工具调用、助手消息或完成事件（有则不得换型号重跑）。"""
     try:
         p = find_rollout(root, thread)
     except DuplicateRollout:
@@ -1030,7 +1066,7 @@ def turn_done_now(root: Path, thread: str, call_id: str) -> bool:
     if p is None:
         return False
     ro = Rollout(p)
-    return any(t in ro.turn_completed for t in ro.turns_with_call_id(call_id))
+    return any(ro.activity.get(t, 0) > 0 or t in ro.turn_completed for t in ro.turns_with_call_id(call_id))
 
 
 # ---------------------------------------------------------------- 子命令：models
@@ -1181,9 +1217,11 @@ def cmd_run(args: argparse.Namespace) -> int:
             "rc=$?",
             f"if {q(sys.executable)} {q(str(SCRIPT_PATH))} record-exit --call {q(str(cpath))} --code \"$rc\"; then",
             f"  echo \"EXIT_CODE=$rc\" >> {q(str(log))}",
-            "else",
-            f"  echo \"CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=$rc\" >> {q(str(log))}",
+            "  exit \"$rc\"",
             "fi",
+            f"echo \"CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=$rc\" >> {q(str(log))}",
+            "[ \"$rc\" -ne 0 ] && exit \"$rc\"",
+            "exit 125",
             "",
         ])
         (out / "run.sh").write_text(script, encoding="utf-8")
@@ -1201,10 +1239,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     used = cands[0]
     root = Path(call["sessions_root"])
     exhausted = True
-    for model in cands:
-        argv = exec_argv(model, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], report)
-        with open(out / "prompt.full.md", "rb") as fin, open(out / "events.jsonl", "wb") as fev, \
-                open(out / "stderr.log", "wb") as ferr:
+    n_try = 0
+    for n_try, model in enumerate(cands, start=1):
+        # 每次尝试用独立的报告、事件流与 stderr 文件
+        rep_try, ev_try, err_try = (out / f"report.try{n_try}.md", out / f"events.try{n_try}.jsonl",
+                                    out / f"stderr.try{n_try}.log")
+        argv = exec_argv(model, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], rep_try)
+        with open(out / "prompt.full.md", "rb") as fin, open(ev_try, "wb") as fev, open(err_try, "wb") as ferr:
             try:
                 rc = subprocess.run(argv, stdin=fin, stdout=fev, stderr=ferr).returncode
             except OSError as e:
@@ -1212,14 +1253,21 @@ def cmd_run(args: argparse.Namespace) -> int:
                 rc = 127
         used = model
         update_call(cpath, lambda c, m=model, r=rc: c["attempts"].append({"model": m, "exit_code": r}))
-        if rc != 0 and not args.model:
-            text = read_text(out / "stderr.log") + read_text(out / "events.jsonl")
-            thread = thread_from_events(out / "events.jsonl")
-            done = bool(thread) and turn_done_now(root, thread, call_id)
-            if looks_model_unavailable(text) and not done:
-                continue  # 型号不可用、任务正文未执行完：按版本从高到低试同族下一个
+        if rc != 0 and not args.model and looks_model_unavailable(read_text(err_try)):
+            # 只看 stderr；且本次尝试没有产生任何有内容的轮次时才回退
+            thread = thread_from_events(ev_try)
+            if not (thread and turn_has_activity(root, thread, call_id)):
+                with contextlib.suppress(FileNotFoundError):
+                    rep_try.unlink()
+                continue
         exhausted = False
         break
+    if n_try:
+        # 最终一次尝试的事件流与 stderr 发布为标准文件名；报告只有最终绑定轮才发布为 report.md
+        shutil.copyfile(out / f"events.try{n_try}.jsonl", out / "events.jsonl")
+        shutil.copyfile(out / f"stderr.try{n_try}.log", out / "stderr.log")
+        if not exhausted and (out / f"report.try{n_try}.md").exists():
+            os.replace(out / f"report.try{n_try}.md", report)
     if exhausted:
         update_call(cpath, lambda c: c.update(exit_code=rc))
         tried = ",".join(a["model"] for a in read_json(cpath)["attempts"])
@@ -1278,7 +1326,12 @@ def cmd_tui(args: argparse.Namespace) -> int:
         "# codex_call.py 生成的交互界面启动脚本；退出后把退出码写回 call.json",
         " ".join(parts),
         "rc=$?",
-        f"{q(sys.executable)} {q(str(SCRIPT_PATH))} record-exit --call {q(str(cpath))} --code \"$rc\"",
+        f"if {q(sys.executable)} {q(str(SCRIPT_PATH))} record-exit --call {q(str(cpath))} --code \"$rc\"; then",
+        "  exit \"$rc\"",
+        "fi",
+        f"echo \"CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=$rc\" >> {q(str(out / 'tui.exit.log'))}",
+        "[ \"$rc\" -ne 0 ] && exit \"$rc\"",
+        "exit 125",
         "",
     ]), encoding="utf-8")
     name = tmux_session_name(call_id)
@@ -1294,9 +1347,14 @@ def cmd_tui(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- 子命令：collect
 
-def _exit_failure(call: Dict[str, Any], cpath: Path) -> str:
-    err = read_text(cpath.parent / "stderr.log") + read_text(cpath.parent / "events.jsonl")
-    return "model_unavailable" if looks_model_unavailable(err) else "exit"
+def _exit_detail(cpath: Path) -> str:
+    """后台运行非 0 退出时的附加诊断：只看 stderr.log。"""
+    return " detail=model_unavailable" if looks_model_unavailable(read_text(cpath.parent / "stderr.log")) else ""
+
+
+def _persisted_exit(cpath: Path) -> Optional[int]:
+    with call_lock(cpath):
+        return read_json(cpath).get("exit_code")
 
 
 def cmd_collect(args: argparse.Namespace) -> int:
@@ -1314,21 +1372,26 @@ def cmd_collect(args: argparse.Namespace) -> int:
     retries_left = read_retries()
 
     def fail_exit(ec: int) -> int:
-        why = _exit_failure(call, cpath) if detach else "exit"
-        emit(f"CODEX_COLLECT=FAIL reason={why} call={call_id} exit_code={ec}")
-        emit(f"CODEX_CALL=FAIL reason={why} call={call_id} role={role} exit_code={ec}")
+        # 已持久化的非 0 退出码优先于一切，原因统一为 exit；型号诊断放进 detail
+        det = _exit_detail(cpath) if detach else ""
+        emit(f"CODEX_COLLECT=FAIL reason=exit call={call_id} exit_code={ec}{det}")
+        emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={role} exit_code={ec}{det}")
         return 1
 
     while True:
         with call_lock(cpath):
             call = read_json(cpath)
         ec = call.get("exit_code")
+        if ec not in (None, 0):  # 在任何绑定、歧义判断之前
+            return fail_exit(ec)
         alive = tmux_alive(name)
-        if detach:
+        if not alive:
+            # 两次读取之间进程可能恰好结束：会话已不存在时重读一次退出码
+            ec = _persisted_exit(cpath)
             if ec not in (None, 0):
                 return fail_exit(ec)
+        if detach:
             thread = thread_from_events(cpath.parent / "events.jsonl")
-            state = "wait"
             if thread:
                 try:
                     p = find_rollout(root, thread)
@@ -1369,8 +1432,6 @@ def cmd_collect(args: argparse.Namespace) -> int:
                     bound = (ro.thread_id or "", hits[0][1])
                     break
             if not alive:
-                if ec not in (None, 0):
-                    return fail_exit(ec)
                 if retries_left > 0:
                     retries_left -= 1
                     time.sleep(poll_interval() or 0.05)
@@ -1386,6 +1447,9 @@ def cmd_collect(args: argparse.Namespace) -> int:
         time.sleep(poll_interval() or 0.05)
 
     thread, turn = bound
+    ec = _persisted_exit(cpath)
+    if ec not in (None, 0):
+        return fail_exit(ec)
     ro = Rollout(find_rollout(root, thread))  # type: ignore[arg-type]
     extra = len([t for t in ro.turn_order if t != turn])
     if not detach:
@@ -1517,15 +1581,24 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if not rec.get("thread_id") or not rec.get("turn_id"):
             emit(f"CODEX_CALL=UNVERIFIED reason=unbound call={rec.get('call_id')}")
             return 1
-        schema_errors = None
-        schema = call.get("schema") if call.get("mode") == "run" else None
-        if schema:
-            rp = cpath.parent / rec.get("report", "report.md")
-            schema_errors = check_report_schema(read_text(rp), schema)
-        res = verify_turn(Path(call["sessions_root"]), rec["thread_id"], rec["turn_id"], rec.get("model"),
-                          rec.get("effort"), rec.get("sandbox"), rec.get("approval"),
-                          exit_code=rec.get("exit_code"), schema_errors=schema_errors,
-                          expect_cwd=rec.get("cwd"), subagent_wait=args.subagent_wait)
+        # 重新确认报告文件存在且非空
+        report_text = read_text(cpath.parent / rec.get("report", "report.md"))
+        if not report_text.strip():
+            res = {"verdict": "FAIL", "reason": "empty_report",
+                   "fields": {"thread": rec["thread_id"], "turn": rec["turn_id"]}, "details": {}}
+        else:
+            schema = call.get("schema") if call.get("mode") == "run" else None
+            schema_errors = check_report_schema(report_text, schema) if schema else None
+            res = verify_turn(Path(call["sessions_root"]), rec["thread_id"], rec["turn_id"], rec.get("model"),
+                              rec.get("effort"), rec.get("sandbox"), rec.get("approval"),
+                              exit_code=rec.get("exit_code"), schema_errors=schema_errors,
+                              expect_cwd=rec.get("cwd"), subagent_wait=args.subagent_wait)
+            res["details"]["schema_errors"] = schema_errors or []
+
+        def upd(c: Dict[str, Any]) -> None:  # 打印判定前先把本次核验结果写回 call.json
+            c["turns"][idx].update({"verdict": res["verdict"], "reason": res["reason"], "verify": res["details"],
+                                    "fields": res["fields"], "verified_at": time.time()})
+        update_call(cpath, upd)
         emit(format_call_line(res, rec.get("call_id", "-"), call.get("role", "-")))
         return 0 if res["verdict"] == "PASS" else 1
     if not (args.rollout_dir and args.thread and args.turn and args.expect_model and args.expect_effort):
