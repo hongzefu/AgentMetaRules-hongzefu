@@ -1,15 +1,15 @@
 # CLAUDE.global.md — 每台机器全局 `CLAUDE.md` 的通用块（正本 4）
 
-本文件是各机器全局 `CLAUDE.md`（`$CLAUDE_CONFIG_DIR/CLAUDE.md`，默认 `~/.claude/CLAUDE.md`）里 `common-global` 标记块的正本。全局文件对本机**所有目录、所有会话**生效，包括没有接入正本的目录（例如直接在工作盘根目录开的会话），所以这里只放一份**自包含的摘录**：语言（第 1 条）、子代理派发政策（`AGENTS.md` 第 26 条与 `CLAUDE.md`「Workflow 与 Agent 模型」）、跨会话沟通（第 28 条）、uv（第 3 条）、detached tmux（第 7 条）、Monitor（`CLAUDE.md`「Monitor 工具」）、git 提交纪律（第 11 条）、开工与提交后的同步检查（第 29 条与 `CLAUDE.md`「hook 配置」）、对外发送确认（第 30 条）、文件传输与 CPU 任务（第 31 条）、产出归档（第 32 条）、等待点并行（第 33 条）、抓取结论复核（第 34 条）、仓库外文件不改（第 35 条）、微信导出（第 36 条）、长时间不可逆操作先对抗验证（第 37 条）、PowerPoint 渲染免授权（第 38 条）、Claude Code 调用 Codex CLI（第 39 条）。不 `@` 导入正本——双份注入每会话多占约 30k token（见 README「维护规则」）。
+本文件是各机器全局 `CLAUDE.md`（`$CLAUDE_CONFIG_DIR/CLAUDE.md`，默认 `~/.claude/CLAUDE.md`）里 `common-global` 标记块的正本。全局文件对本机**所有目录、所有会话**生效，包括没有接入正本的目录（例如直接在工作盘根目录开的会话），所以这里只放一份**自包含的摘录**：语言（第 1 条）、子代理派发政策（`AGENTS.md` 第 26 条与 `CLAUDE.md`「Workflow 与 Agent 模型」）、跨会话沟通（第 28 条）、uv（第 3 条）、detached tmux（第 7 条）、Monitor（`CLAUDE.md`「Monitor 工具」）、git 提交纪律（第 11 条）、开工与提交后的同步检查（第 29 条与 `CLAUDE.md`「hook 配置」）、对外发送确认（第 30 条）、文件传输与 CPU 任务（第 31 条）、产出归档（第 32 条）、等待点并行（第 33 条）、抓取结论复核（第 34 条）、仓库外文件不改（第 35 条）、微信导出（第 36 条）、长时间不可逆操作先对抗验证（第 37 条）、PowerPoint 渲染免授权（第 38 条）、Claude Code 调用 Codex CLI（第 39 条）、审查两轮未过先判定（第 40 条）。不 `@` 导入正本——双份注入每会话多占约 30k token（见 README「维护规则」）。
 
 - **优先级**：接入正本的仓库里以仓库内 `AGENTS.md` / `CLAUDE.md` 标记块为准（更完整），本块只是兜底，两者冲突按仓库内规则执行。
-- **维护**：改第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39 条或 `CLAUDE.md` Agent／Monitor／hook 节时，**同一正本 commit 里同步改本文件**，不得只改一处；回流机制见 `AGENTS.md` 第 25 条「全局配置也是回流目标」（目标名 `global-claude`；全局文件不能用子模块，每次开工在本机正本 clone 里 fetch 快进后 `check`／`apply --repo global-claude`）。
+- **维护**：改第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39、40 条或 `CLAUDE.md` Agent／Monitor／hook 节时，**同一正本 commit 里同步改本文件**，不得只改一处；回流机制见 `AGENTS.md` 第 25 条「全局配置也是回流目标」（目标名 `global-claude`；全局文件不能用子模块，每次开工在本机正本 clone 里 fetch 快进后 `check`／`apply --repo global-claude`）。
 - **机器专属**内容（路径、集群有无、凭据、配置目录、正本 clone 位置）写在全局文件的标记外，骨架见 [`templates/CLAUDE.global.md`](templates/CLAUDE.global.md)，MacBook 用 [`templates/CLAUDE.global.macbook.md`](templates/CLAUDE.global.macbook.md)。
 
 <!-- AGENTMETARULES:BEGIN common-global -->
 ## 通用规则（AgentMetaRules 正本摘录，勿手改）
 
-本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
+本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39、40 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
 
 ### 语言：始终使用简体中文
 
@@ -31,16 +31,17 @@
   | 运行型（启动长任务、提交 job） | `opus` | 不加 worktree，在有环境与产物的主检出启动；只启动、验证起跑、交回句柄；不得改代码、配置、脚本、依赖或参数，不得自行派修复代理 |
   | 审查、对抗验证、文档与代码评审 | `sonnet` 加 Sol | 只读；钉死 BASE／TIP sha；每次审查派一个 `sonnet` 并经第 39 条加派一个 Sol（review），互不看结论，不因改动小而省掉 Sol；Sol 起不来时只用 `sonnet` 并记 `SOL_REVIEW=SKIPPED reason=<原因>`；主会话核实实际收回的报告后签发判定行（正常两份，Sol 起不来时一份）；同一来源内只派一个，不并行复制、不靠多数票（2026-12-05） |
   | 操作电脑（computer-use、浏览器、模拟器） | `opus` 或 Codex Sol | 凡点击、输入的代理（`mcp__computer-use__*`、`app_*`、`mcp__Claude_Browser__*`、`mcp__claude-in-chrome__*`、iOS 模拟器）默认 Claude `opus` 或经第 39 条 operate 调用的 Codex Sol，用户另行指定的除外；点击、输入不用 `haiku`／`sonnet`／Fable／Astra／Luna；`haiku`／Luna 探索代理只看屏、读页和识别，不算操作电脑的代理；不可用停止派发并报告，不降档（第 26 条 2026-11-28 子项，2026-12-05 修订，用户原话「之后的compute use 默认用sol或者opus 这两个 除非用户额外制定」） |
-  | 画图（内联 SVG、SVG／PNG） | `fable` | 第 2 条 2026-10-12 用户指定的唯一 Fable 例外；交付前主会话必须渲染成位图目视复查重叠／对齐／溢出／图例 |
+  | 审查判定（两轮未过后） | `fable` | 只读；与经第 39 条调用的 Astra 各判一次；一方不可用则由另一方单独判定，双方都不可用时由主会话按判据自判（第 40 条） |
+  | 画图（内联 SVG、SVG／PNG） | `fable` | 第 2 条 2026-10-12 用户指定的 Fable 例外；交付前主会话必须渲染成位图目视复查重叠／对齐／溢出／图例 |
 
-  - Claude Code 除画图外**不派 `fable`／Astra 或白名单外模型**（经第 39 条调用 Codex CLI 不属于 Claude 子代理派发，按下文「调用 Codex CLI」的角色表）；子代理及递归子代理档位不得高于本次用户主请求。大角色不降档给 Haiku，探索不升档。
+  - Claude Code 除画图与第 40 条审查判定外**不派 `fable`／Astra 或白名单外模型**（经第 39 条调用 Codex CLI 不属于 Claude 子代理派发，按下文「调用 Codex CLI」的角色表）；子代理及递归子代理档位不得高于本次用户主请求。大角色不降档给 Haiku，探索不升档。
   - Claude Code 的职责档位与可用模型、宿主限制冲突，或模型不可用时，停止该项派发并报告原始原因。`fork` 类型沿用父模型，适用同一角色表。
   - 非 AWS Codex 的主代理、全部子代理及递归子代理按 **GPT-6.2 → GPT-6.1 → GPT-6** 选择同角色中当前宿主实际可用的最高代际。主代理沿用用户所选模型族；通用、规划、写入、运行与审查子代理用 Sol，依次检查 `gpt-6.2-sol`、`gpt-6.1-sol`、`gpt-6-sol`。探索类子代理用 Luna，当前只有 `gpt-6-luna`。全部同角色候选均不可用时停止受影响工作并报告原始原因。禁止跨角色替代以及使用 GPT-5.6 或其他系列。子代理职责档位不得高于本次用户主请求，代际按同角色优先级独立判断。启动、派发与续接前核对实际绑定。
   - Claude 子代理不规定推理强度（非 AWS Codex 非 Luna 子代理默认 `medium`、允许更高，Luna 固定 `high`；AWS Codex 全部 `ultra`，这些要求均不适用于 Claude）。
   - 非 AWS Codex 的所有角色子代理及任意层级的递归子代理，除 Luna 外默认 `medium`、允许 `medium` 或更高，Luna 固定 `high`；主代理不受此项约束。每次派发显式指定 `model` 和 `reasoning_effort`，非 Luna 默认 `reasoning_effort="medium"`，Luna 必须 `reasoning_effort="high"`；全历史 fork 无法覆盖时使用 `fork_turns="none"` 并提供自含说明。无法设置或确认时停止该项派发并报告，不依赖默认值或继承规避要求。此为跨仓库通用规则，取代原非 AWS 子代理最低 `high` 的要求，AWS 的 Astra + ultra 规则保持原样。
 - **生命周期：同一决策点按批并发派出、一次性交回**：独立任务在同一条消息里发出全部 Agent 调用；一份结果交回即结束，下一决策点按需新派一批，不搭长期代理网络。`SendMessage` 只用于续接被中断、只差一步或审查失败需续改的同一代理。串行依赖不并行。数量按宿主容量（`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` 设 256、`CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` 设 50；2026-11-15 两项由 512 改为 256（512 实测未生效、退回默认 16），2026-11-24 因 Workflow 高并发撞用量限额、用户要求把 Workflow 一项改为 50，50 尚未实测，见正本 `CLAUDE.md`），满额报 `Concurrent subagent limit reached` 时等已派批次返回，不忙重试；多开只缩短等待，用量仍计入主会话额度。
 - **委派说明必须写清**：目标、上下文、工作树绝对路径与基线 sha、可读／可写文件、禁触路径、依赖、交付格式、验收命令与判定行。只读代理写明「只读，不改文件、不跑有副作用的命令」（只读提示不是权限沙箱）。同一文件单一 owner，告知「代码库里不只你一个在改：不碰集合外文件、不回滚他人改动」。有计划的任务按计划里的「子代理分配表」派，已授权范围内可调整职责、数量、依赖与整合顺序并说明原因；无分工时先形成明确委派再派，不把「可以自行拆分」当成可以扩权。
-- **写入型子代理统一独立 worktree**：不得以写集不相交为由共用主检出写代码；派发前核对全局 `settings.json` 的 `worktree.baseRef` 为 `"head"`。子代理只在自己的 worktree 工作，commit subject 固定前缀 `sub/<子任务编号>: ` + 中文描述，全部原样保留；**子代理不 push、不合主分支、不 `--amend`／`reset --hard`**。主会话合并前审查（`sonnet` 加经第 39 条调用的 Sol 各审一遍，钉死 `REVIEW_BASE`／`REVIEW_TIP`，输出 `PRE_MERGE_REVIEW=PASS|FAIL …`）→ `git merge --no-ff <TIP sha>` → 合并后审查（对钉死的合并 sha 由 `sonnet` 加 Sol 各审一遍，输出 `POST_MERGE_REVIEW=PASS|FAIL …`；Sol 起不来时记 `SOL_REVIEW=SKIPPED reason=<原因>`，主会话核实实际收回的报告后签发，正常两份、Sol 起不来时一份）→ push → 清理 worktree（清理不早于该子代理可能续改的最后时点，2026-11-12）。写入方与审查方不得是同一代理。**不用 worktree 里的脚本跑主数据**：脚本按自身位置推仓库根，相对路径（`<STORE_ROOT>`、资产目录）会落空，先合入或显式传全部绝对路径（2026-11-12）。
+- **写入型子代理统一独立 worktree**：不得以写集不相交为由共用主检出写代码；派发前核对全局 `settings.json` 的 `worktree.baseRef` 为 `"head"`。子代理只在自己的 worktree 工作，commit subject 固定前缀 `sub/<子任务编号>: ` + 中文描述，全部原样保留；**子代理不 push、不合主分支、不 `--amend`／`reset --hard`**。主会话合并前审查（`sonnet` 加经第 39 条调用的 Sol 各审一遍，钉死 `REVIEW_BASE`／`REVIEW_TIP`，输出 `PRE_MERGE_REVIEW=PASS|FAIL …`；两轮仍未通过按下文「审查两轮未过先判定」处理）→ `git merge --no-ff <TIP sha>` → 合并后审查（对钉死的合并 sha 由 `sonnet` 加 Sol 各审一遍，输出 `POST_MERGE_REVIEW=PASS|FAIL …`，FAIL 时写 `AGENTMETARULES_HOLD`、暂停其他任务的合并与推送，原写入代理在其 worktree 分支续改（必要时先快进到当前主检出），主会话在 HOLD 仍在时把修复 `--no-ff` 合入、复跑失败的闸门并以修复后的主检出提交为锚点复审，两轮仍未通过按第 40 条判定；审查通过后，或用户裁决已处置完毕且裁决允许当前提交放行后，才由主会话删除 HOLD 并推送（裁决要求先改再审的，改完复审通过才删除）；Sol 起不来时记 `SOL_REVIEW=SKIPPED reason=<原因>`，主会话核实实际收回的报告后签发，正常两份、Sol 起不来时一份）→ push → 清理 worktree（清理不早于该子代理可能续改的最后时点，2026-11-12）。写入方与审查方不得是同一代理。**不用 worktree 里的脚本跑主数据**：脚本按自身位置推仓库根，相对路径（`<STORE_ROOT>`、资产目录）会落空，先合入或显式传全部绝对路径（2026-11-12）。
 - **运行与修代码严格分工**：运行代理发现代码问题收集证据交主会话，主会话另派独立修复代理，修复经审查、验证、整合后再交确定版本续跑。主会话是唯一的资源、预算、监听、接续和清理负责人，登记全部 JobID／tmux 名；运行代理不得自行取消 job 或清理会话。
 - **孤儿进程清理（2026-11-12）**：子代理被杀或训练崩溃后，主会话只读查 PPID=1 的 `multiprocessing.spawn`（`grep '[m]ultiprocessing.spawn'`），按 `/proc/<pid>/cwd`／`environ` 与启动时间核实属本轮后按确切 PID 终止，前后各列清单，核实不了的不动；匹配 pattern 视项目而定，`multiprocessing.spawn` 为 Python dataloader worker 示例，一律按 `/proc` 核实归属后按确切 PID 终止；子代理留下的等待类后台任务由主会话 `TaskStop`。子代理自己不按 `ps`／`grep` 找 PID 去 kill。
 - **等待点先排满并行（`AGENTS.md` 第 33 条，2026-11-12）**：每个等待点（子代理、审查、下载、GPU 任务、用户）先看 GPU／CPU／网络是否空闲，把不依赖它的工作立即派出；输入依赖提前 dry-run 列全并下载；互不依赖的 GPU 测试分卡并行；审查与同 sha 验证同时跑；子代理委派写预期时长，超 1.5 倍主动查；哈希校验、解压、解包、导出等 CPU 密集步骤先判断能否并行（进程池、`xargs -P`、`xz -T0`／`pigz`／`zstd -T0`），并发按核数留余量，启动后看 CPU 利用率，只吃满一核就改。
@@ -114,7 +115,7 @@
 
 - **开工检查**：接入正本的仓库根目录有子模块 `.agentmetarules/`。全局 `settings.json` 的 `SessionStart` hook 跑 `repo_guard.py start`（优先用仓库子模块里的脚本，没有就用本机正本 clone 的），把 `REPO_SYNC=…`、`PUSH_STATE=…`、`RULES_SYNC=…` 三行注入上下文；第一条回复原样照抄这三行，再执行 `uv run --no-project python .agentmetarules/scripts/repo_guard.py fix`：只快进 → 补推未推送 commit → 没有子模块时 `git submodule add -b main https://github.com/hongzefu/AgentMetaRules-hongzefu.git .agentmetarules` 接入 → 子模块更新到正本最新 → `self-apply` 写回根目录规则文件 → 子模块指针与规则文件同一个 commit 提交并推送。
 - **停下**：`GUARD_FIX=STOP reason=<diverged|ff_refused|push_rejected|rules_dirty|foreign_staged|detached>`，或步骤自身失败的 `submodule_add_failed`／`submodule_update_failed`／`self_apply_failed`／`add_failed`／`commit_failed` 时不做后续步骤，把 git 原文与 `git status -sb` 交用户，不 rebase、不 merge、不 force；一次处理多个仓库时跳过该仓库、继续其他仓库。
-- **豁免**（`PUSH_STATE=EXEMPT`）：`sub_worktree`（`worktree-agent-*` 分支，不提交不推送）、`no_upstream`（只提交不推送，问用户一次是否 `git push -u`）、`hold`（存在 `$(git rev-parse --git-dir)/AGENTMETARULES_HOLD`，由主会话在合并后审查 FAIL 或进入冻结期时写入，`fix` 不提交、不推送、不快进；用户裁决或打包完成后删除）。
+- **豁免**（`PUSH_STATE=EXEMPT`）：`sub_worktree`（`worktree-agent-*` 分支，不提交不推送）、`no_upstream`（只提交不推送，问用户一次是否 `git push -u`）、`hold`（存在 `$(git rev-parse --git-dir)/AGENTMETARULES_HOLD`，由主会话在合并后审查 FAIL 或进入冻结期时写入，`fix` 不提交、不推送、不快进；合并后审查 FAIL 的按第 40 条处理，审查通过后，或用户裁决已处置完毕且裁决允许当前提交放行后，才由主会话删除（裁决要求先改再审的，改完复审通过才删除），冻结期的打包完成后删除）。
 - **提交后检查**：每次 `git commit` 后确认没有 `ahead`；`PostToolUse` hook（匹配 Bash 里的 `git … commit`）在有未推送 commit 时注入 `PUSH_STATE=AHEAD` 提醒，见到即裸 `git push`。
 - **hook 不写仓库**、任何异常只输出 `GUARD_ERROR=` 且退出码为 0；写入都在 agent 可见的 `fix` 步骤里。Codex 无 hook，开工手动跑 `start`／`fix`，提交后手动 `git status -sb`。worktree 里的子代理不跑检查、不改规则文件。新 clone、第二份检出开工时由 `fix` 自动接入子模块，不按路径登记。
 - **Codex 百万上下文启动核验（仅 Codex，2026-11-02）**：每次主会话开工，人工核对实际 `CODEX_HOME/config.toml`（默认 `~/.codex`，远程服务可能另用 `remote-control-host`），顶层设置 `model_context_window = 1000000`、`model_auto_compact_token_limit = 900000`，核查活动 profile 与启动参数覆盖；缺失或不符时保留其他配置对齐，权限受限按宿主流程处理。读回解析后报告 `CODEX_CONTEXT_CONFIG=PASS|FAIL home=<实际目录> window=<读回值> compact=<读回值>`，启动覆盖未核实不能报 PASS。另从本会话 `token_count` 的 `info.model_context_window` 读取实际窗口，报告 `CODEX_CONTEXT_RUNTIME=OBSERVED|UNVERIFIED model=<模型> effective=<实测值或unknown> evidence=<日志路径或none>`；OBSERVED 只表示观测到运行值，不表示达到配置值。有效容量受模型与宿主限制，900000 也只是配置阈值，不是已测压缩时点。旧会话不保证热更新，无新证据就写未验证，仍是旧值就照实报告；不改模型缓存、不擅自重启或停止会话与服务。这是 agent 手动检查，不能用 `repo_guard.py` 三行同步判定冒充上下文已核验；不改变 Claude Code 的上下文设置。
@@ -165,7 +166,7 @@
 ### 长时间、没有回头路的操作先做对抗验证（`AGENTS.md` 第 37 条摘录，2026-12-05）
 
 - **适用**：预计约 10 分钟以上，或中途出错就无法挽回的操作（长时间录屏／录制、批量电脑控制、一次性采集、长传输后删源、起跑训练或建库、批量删除覆盖、一连串对外发送）。
-- **做法**：先写清每步命令、开始与结束方式、产物落点、怎么确认落盘、失败处置；每个来源各派一个只读对抗验证子代理（Claude `sonnet` 加经第 39 条调用的 Sol，互不看结论；2026-12-05）审：机制是否实测清楚、是否逐段落盘、有无竞态与外部打断、有无更简单可靠的做法；各子代理交回各自结论，最终 `PRE_RUN_REVIEW=PASS|FAIL findings=<n>` 由主会话核实实际收回的报告后签发（正常两份；Sol 起不来时核一份，并记 `SOL_REVIEW=SKIPPED reason=<原因>`）；FAIL 先改方案再审。
+- **做法**：先写清每步命令、开始与结束方式、产物落点、怎么确认落盘、失败处置；每个来源各派一个只读对抗验证子代理（Claude `sonnet` 加经第 39 条调用的 Sol，互不看结论；2026-12-05）审：机制是否实测清楚、是否逐段落盘、有无竞态与外部打断、有无更简单可靠的做法；各子代理交回各自结论，最终 `PRE_RUN_REVIEW=PASS|FAIL findings=<n>` 由主会话核实实际收回的报告后签发（正常两份；Sol 起不来时核一份，并记 `SOL_REVIEW=SKIPPED reason=<原因>`）；FAIL 先改方案再审，两轮后按第 40 条判定。
 - **短测与分段**：没测过的工具先用几秒短跑测清开始、结束、保存方式；长产出切成短段、每段确认文件存在且可读再开下一段；不靠发信号强行结束行为不清楚的进程。实测：`screencapture -v` 发 SIGTERM 后不写文件，`-V <秒数>` 自然结束才可靠。
 
 ### PowerPoint 渲染文件只放 Office 容器目录（`AGENTS.md` 第 38 条摘录，2026-12-05）
@@ -186,4 +187,15 @@
 - **Luna**：六个角色都可派 Luna，Luna 可再派 Luna；只做探索，不写代码、不改文件，电脑与浏览器只看和识别、不点不输入（用户原话「luna和haiku都放松 任何agent都可以调用」「但也是只做探索」）；固定头里的子代理约束须逐层原样传给下级。Claude 子代理可经脚本直接调 explore，不调其他角色。
 - **归档**：提示词、报告、判定行都进仓库，敏感信息删去并注明「已略」，事件流不归档。
 - **脚本位置**：接入正本的仓库用 `.agentmetarules/scripts/codex_call.py`，否则用本机正本 clone 里的 `scripts/codex_call.py`（全局文件标记外写明 clone 路径）；用法见全局 skill `codex-call`。都没有就停下告诉用户。
+
+### 审查两轮未过先判定（`AGENTS.md` 第 40 条摘录，2026-12-05）
+
+- **适用**：Claude Code 宿主下的一切审查（合并前后、开工前计划审查与调整审查、长操作前审查、文档与投稿前核对）；Codex 宿主不变。AWS 上的 Claude 审查同样适用：第 39 条在 AWS 不启动 Codex，Astra 按「起不来」处理、由 Fable 单独判定；AWS Codex 专属覆盖不变。拒绝 overthink。
+- **流程**：第一、二轮照旧（`sonnet` 加 Sol），问题都改；第二轮仍未通过即停止续改，剩余 finding 交一个新起的 `fable` 子代理与经第 39 条 `think` 调用的 Astra 各自独立只读判定（主会话不兼任判定者）。只修「必须修」，「极端」写进已知局限，「逻辑变动」交用户；复审照第 26 条派 `sonnet` 加 Sol，只看这次改动本身，未修妥的旧「必须修」与增量引出的新 finding 一并再判定；「修 → 复审 → 判定」最多三次。
+- **三类判据**：必须修＝按文档正常使用就会碰到，且会采信错结果、丢数据、做不可撤销的事或做不下去；极端＝靠手改文件、畸形输入、极窄时序或恶意构造才触发，或只让结果偏保守，或属性能、风格、加固；逻辑变动＝修它会改用户定过的口径（接口含义、适用范围、失败处理、验收标准）。
+- **意见不一致**：任一方判「必须修」就修；两方都判「极端」才放下；任一方判「逻辑变动」就交用户；同一条一方判「必须修」、另一方判「逻辑变动」时逻辑变动优先，用户裁决前不实施。
+- **放行**：某次判定无「必须修」即按通过处理；待裁决的逻辑变动不阻止其余部分合并或开工，但其直接影响的部分在裁决前不实施、不宣称完成，若使整个交付物无法独立成立则停下问用户；三次用完仍有「必须修」停下问用户。
+- **额度不够**：一个起不来就用另一个单独判并记明；两个都起不来就跳过判定，由主会话按文字判据自判，同样记明。
+- **交用户只有两种**：「逻辑变动」（写清旧口径、新口径、为什么变），与本次修复同批推进、在该次复审后一并交（最后一次也无「必须修」时在收尾汇报里交）；三轮用完仍有「必须修」。其余自己做完，事后列出修改与已知局限。
+- **判定行**（主会话签发）：`OVERTHINK_REVIEW=DONE|SKIPPED round=<n> must_fix=<n> extreme=<n> logic=<n> fable=<ok|skipped> astra=<ok|skipped>`；首次判定 `round=0`，追加三次依次 `1`、`2`、`3`；至少一位判定者完成记 `DONE`，两位都没起来记 `SKIPPED`（计数由主会话自判后填写）。
 <!-- AGENTMETARULES:END common-global -->
