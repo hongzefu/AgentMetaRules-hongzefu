@@ -1,6 +1,6 @@
 ---
 name: codex-call
-description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS.md 第 39 条）。触发条件：要让 Sol 审查（每一次审查都要在 sonnet 之外加一个 Sol，含合并前后审查、开工前计划审查、长操作前审查、调整审查、文档与投稿前核对）；用户点名 Astra 画图、要 Astra 给开放问题第二意见或要与 Astra 直接对话；要 Luna 检索（haiku 报「没找到」需要复核、或 Claude 用量吃紧时的大批量检索）；用户点名把电脑操作交给 Codex（operate）。
+description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS.md 第 39 条）。触发条件：要让 Sol 审查（每一次审查都要在 sonnet 之外加一个 Sol，含合并前后审查、开工前计划审查、长操作前审查、调整审查、文档与投稿前核对）；用户点名 Astra 画图、要 Astra 给开放问题第二意见或要与 Astra 直接对话；要 Luna 检索（haiku 报「没找到」需要复核、或 Claude 用量吃紧时的大批量检索）；用户点名把电脑操作交给 Codex（operate）；审查两轮未过需要 Astra 判定（第 40 条）。
 ---
 
 # codex-call：Claude Code 调用 Codex CLI
@@ -27,6 +27,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 | 一切审查 | Claude sonnet 加 Sol（review）各一，互不看对方结论，不因改动小而省掉 Sol | 自动 |
 | 画图 | 默认 Fable；用户点名 Astra 时用 draw | 用户点名 |
 | 开放问题第二意见 | think | 用户点名，或同一问题两轮无进展时提议 |
+| 审查两轮未过后的判定（第 40 条） | think，与一个 Claude fable 子代理各自独立判定 | 自动 |
 | 用户要与 Astra 直接讨论 | chat | 用户点名 |
 | haiku 报「没找到」需要复核；用量吃紧时的大批量检索 | explore | 自动；主会话与任何层级的 Claude 子代理都可直接调 explore，不调其他角色 |
 | 操作电脑、浏览器点按 | 默认 Claude opus；用户点名交给 Codex 时用 operate | 用户点名 |
@@ -34,6 +35,8 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 | 写代码、改仓库文件、起长任务 | 只用 Claude | — |
 
 每次审查主会话手写一行 `SOL_REVIEW=PASS|FAIL findings=<n> blocking=<n> call=<编号>`，Sol 起不来（CLI 不可用、限额、Sol 族全不可用）时写 `SOL_REVIEW=SKIPPED reason=<原因>`，本次只用 sonnet 并在汇报里写明；两份 finding 由主会话逐条核实后签发判定行。
+
+**审查两轮未过的判定（AGENTS.md 第 40 条）**：第二轮仍未通过时，用 `think` 角色调 Astra，与一个新起的 Claude `fable` 子代理各自独立、只读判定，互不看结论。提示词给出剩余 finding 清单（每条原文与出处）和三类判据——必须修（按文档正常使用就会碰到，且会采信错结果、丢数据、做不可撤销的事或做不下去）、极端（靠手改文件、畸形输入、极窄时序或恶意构造才触发，或只让结果偏保守，或属性能、风格、加固）、逻辑变动（修它会改用户定过的口径：接口含义、适用范围、失败处理、验收标准）——要求逐条分类并给理由。Astra 起不来就只用 fable 判并记明；两者都起不来跳过判定，由主会话按判据自判。判定行 `OVERTHINK_REVIEW=…` 由主会话签发。
 
 ## 会话首次调用前：先主机检查，再更新 CLI 并报告版本
 
