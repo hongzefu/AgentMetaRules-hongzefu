@@ -30,3 +30,14 @@
 | 合并后（5a00fa1） | — | PASS（1 条非阻塞） | 7 条／1 blocking | `postmerge-sol.md`、`postmerge-sol-prompt.md` |
 
 S1 两轮未过后交用户裁决，用户原话：「只修误判后合并」。此后只把「正常使用下会误判通过」的问题当阻塞项，其余写进 `docs/claude-calls-codex.md` 的「已知局限」。合并后审查那一次是用合入的 `scripts/codex_call.py tui` 发起、`collect` 收集的：`CODEX_CALL=PASS call=review-1205184716-7a2f role=review model=gpt-6.2-sol effort=high sandbox=read-only subagents=1 depth=1 sub_bad=0`。
+
+## 第 40 条（审查两轮未过先判定）的审查与首次判定（2026-12-05 美东 19:04–19:17）
+
+| 步骤 | sonnet | Sol（`gpt-6.2-sol`／`high`／只读） | 文件 |
+|---|---|---|---|
+| 第一轮（7192c31） | PASS，4 条 minor | 8 条／5 blocking | `s3-premerge-sol-round1.md` |
+| 第二轮（967083d） | PASS，3 条 minor | 6 条／5 blocking | `s3-premerge-sol-round2.md` |
+| 判定 round=0 | Fable 子代理：必须修 F1、F2、F4；极端 F3、F5–F8 | Astra（`gpt-6.2-astra`／`high`）：必须修 F1–F4；逻辑变动 F5；极端 F6–F8 | `s3-judge-prompt.md`、`s3-judge-astra.md` |
+| 复审 round=1（05428c9） | PASS，0 条 | PASS，1 条非阻塞 | `s3-rereview-sol.md` |
+
+`OVERTHINK_REVIEW=DONE round=0 must_fix=4 extreme=3 logic=1 fable=ok astra=ok`。合并取法：任一方判必须修即修（F1–F4），两方都判极端才放下（F6–F8），任一方判逻辑变动交用户（F5）。Fable 子代理的判定在会话内交回，结论已写进合并提交正文。
