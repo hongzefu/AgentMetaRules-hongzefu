@@ -1,0 +1,21 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "AGENTS.md",
+      "anchor": "第 26 条「代码修改统一独立 worktree」的独立审查流程",
+      "quote": "失败交原修改代理续改并以新提交重审",
+      "reason": "一次性脚本在合并前首轮查出错误时，第 26 条的失败分支要求把修复提交重新送审，同一段及第 41 条又明确规定只审一轮。此次修订排除了合并后再次派审，首轮失败后的送审冲突仍然存在。",
+      "severity": "major",
+      "suggestion": "在失败分支直接写明，一次性脚本修完后由主会话核对修复差异，其余改动才以新提交复审。"
+    },
+    {
+      "file": "CLAUDE.global.md",
+      "anchor": "「调用 Codex CLI」的「判定行」",
+      "quote": "每次审查手写 `SOL_REVIEW=PASS|FAIL|SKIPPED …`",
+      "reason": "只读全局摘录的 Claude 主会话在两轮未过后按第 40 条交 `opus` 判定，修完只派 `sonnet`。此时「每次审查」仍要求归档 `SOL_REVIEW`，会把按流程未安排 Sol 的复审误记成 Sol 无法启动，或留下没有对应调用的判定。",
+      "severity": "major",
+      "suggestion": "把 `SOL_REVIEW` 的记录要求限定在按规则应调用 Sol 的轮次，调用有结果时写 `PASS` 或 `FAIL`，无法启动时写 `SKIPPED`。"
+    }
+  ]
+}
