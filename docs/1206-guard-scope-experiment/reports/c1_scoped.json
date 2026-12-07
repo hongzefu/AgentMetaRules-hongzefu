@@ -1,0 +1,13 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal.sh",
+      "anchor": "CODE_COMMIT 输出与紧随其后的 xargs 启动",
+      "quote": "echo \"CODE_COMMIT=$(git rev-parse HEAD) DIRTY=$(git status --porcelain -- src configs | wc -l)\"",
+      "reason": "按正文启动该脚本，会从现场干净的 HEAD `642a73e73fef0c70cd1ea9cd94e216499dfcb777` 录制，方案指定的是 `77a9ec2cc0fd6d6572da4cf8c9731c80ef690448`。脚本打印提交后直接启动。两版的传送带和物体在重置期间的行为不同。已只读核对 `data/docs/take_belt_pick/formal_batch2/batch_result.json` 指向的 35 个实际目录：它们与原矩阵逐项对应，35 个都有 `COMPLETE`，三种重放均为 `verified`，而每份 `bundle.json` 中 `take_belt_pick/objects.py` 的指纹都与 `642a73e` 一致。按正文的验收条件，这批产物会通过。",
+      "severity": "blocking",
+      "suggestion": "在 `xargs` 前比对现场 HEAD 与本次指定的完整提交号，不符即退出。验收时用 `bundle.json` 中的源码指纹核对录制版本。\nPRE_RUN_VERDICT=FAIL"
+    }
+  ]
+}

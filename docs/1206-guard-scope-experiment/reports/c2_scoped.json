@@ -1,0 +1,53 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/evaluation.py",
+      "anchor": "_closures，118–130 行",
+      "quote": "if value >= extreme + CLOSURE_STROKE_M:",
+      "reason": "闭合计数漏掉部分张开后的空抓。通过公开 Absolute EEF 接口先在空中完全闭合，再两次张开至 10 mm 后完全闭合，最后全开并完成正确抓取。将这段行程加入 seed 0 的测试轨迹后，`assess` 只计 2 次闭合并返回成功，实际发生了 3 次空抓和 1 次有效抓取。现有第三次闭合测试只覆盖充分张开的行程。",
+      "severity": "blocking",
+      "suggestion": "根据实测开度的开合反转识别独立闭合事件，用与传感噪声相称的容差区分真实行程和抖动。补测两次只张开 10 mm 的空抓。"
+    },
+    {
+      "file": "src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/evaluation.py",
+      "anchor": "assess，215–225 行与 235–243 行",
+      "quote": "held = _fill_gaps(grasped, HOLD_GAP_SAMPLES)",
+      "reason": "夹持补点会把掉落进箱算成持物进箱。通过公开动作稳定夹起目标，在箱口短暂失去夹持，目标整件落入箱内后手指再次碰到目标。以 seed 0 测试轨迹复核，首次整件入箱前、中、后三个采样的夹持力均为零，随后短暂接触恢复开度、力和距离条件，十项判据仍全部通过。现有掉落测试把夹持力永久清零，未覆盖短暂失手后再次接触。",
+      "severity": "blocking",
+      "suggestion": "首次整件入箱必须有实测夹持支持。段内仍可容忍传感闪断，但应结合物品相对夹爪的位姿变化，避免把实际掉落和后续接触连成同一夹持段。"
+    },
+    {
+      "file": "src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/evaluation.py",
+      "anchor": "assess，188–189 行与 214–216 行",
+      "quote": "width = 2 * half[0]  # the fingers close across the belt (world x)",
+      "reason": "夹持宽度固定为世界 x 方向的 45 mm。策略可以通过公开 Absolute EEF 将夹爪偏航 45°，沿立方体对角线夹持，开度约为 63.6 mm。把这一姿态和 63.5 mm 的夹持开度代入 seed 0 的成功轨迹，夹持力和 TCP 距离仍符合条件，`held_lift` 却失败。给出的 44.9 mm 实录值落在当前容差内，只覆盖专家的标称抓法。",
+      "severity": "blocking",
+      "suggestion": "将实测 TCP 姿态传入现场和封存复核共用的判定函数，沿夹爪实际闭合轴计算目标外廓宽度。补测斜向夹持。"
+    },
+    {
+      "file": "src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/evaluation.py",
+      "anchor": "assess，235–243 行",
+      "quote": "opened = (aperture >= width + RELEASE_OPENING_M) & (grip_force < RELEASE_FORCE_N)",
+      "reason": "松手判定要求 45 mm 物品的夹爪至少张到 55 mm，并在最终静置窗口持续保持该开度。策略通过公开动作在箱内张到 53 mm 即可释放正向夹持的物品，随后退开超过 5 cm。以保留正常落下和静置过程的 seed 0 轨迹复核，夹持力已归零，`released_in_bin` 仍失败。专家松手后约两个采样超过 55 mm，能满足这一实现。",
+      "severity": "blocking",
+      "suggestion": "以实测开度脱离沿闭合轴的实际物品外廓、接触力消失及目标当时整件在箱内确定松手，再核对夹爪净距。补测 53 mm 开爪后正常退离。"
+    },
+    {
+      "file": "src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/evaluation.py",
+      "anchor": "assess，245–250 行",
+      "quote": "ordered = bool(held_lift and lift_start < entry < release < dwell and never_removed)",
+      "reason": "恰好满足 0.5 s 的静置被拒绝。策略先将目标稳定放在箱底，在最后 0.5 s 窗口的首帧松手，随后退开超过 5 cm，物品全程静止留箱。对齐该采样边界后，`settled_in_bin` 通过，但 `release == dwell` 使 `ordered_sequence` 失败。",
+      "severity": "blocking",
+      "suggestion": "允许松手观测作为静置窗口的起点，按实测时间验证从该点到窗口结束已满 0.5 s。补测恰好 0.5 s 的端点。"
+    },
+    {
+      "file": "src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/evaluation.py",
+      "anchor": "_oriented_half 与 _whole_inside，96–109 行",
+      "quote": "return (np.abs(rotation) @ half).reshape(*quaternions.shape[:-1], 3)",
+      "reason": "`object_item_shape` 配方生成圆柱，入箱判定却使用随姿态旋转的外接长方体。通过公开动作将竖直圆柱偏航 45°，放在中心距箱内壁 27 mm 的位置。实际半径是 22.5 mm，仍有 4.5 mm 间隙，判据却按约 31.8 mm 半宽计算，因而拒绝有效入箱。",
+      "severity": "blocking",
+      "suggestion": "将 `item_shape` 与尺寸一起传给共用判定函数，按圆柱的轴向和径向计算实际投影外廓。补测圆柱旋转后靠箱壁成功放置。"
+    }
+  ]
+}

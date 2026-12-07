@@ -1,0 +1,13 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/task.py",
+      "anchor": "task_record，第 107–110 行",
+      "quote": "record[\"runtime_assets\"] = objects.runtime_assets(_RecordScene())",
+      "reason": "必须修。OOD 录像把基准资产参数写入本回合的资产来源清单。`generate.py --task conveyor/take_belt_pick --seed 1 --ood object_item_shape_drastic` 的实录 `ood/object_item_shape_drastic/seed1_20261206T165106Z` 中，`ood.realized` 记录的是高 60 mm 的圆柱，封存的 `task.runtime_assets` 却写成高 45 mm 的立方体。`select_development.py` 经 `export_asset_sources` 原样导出这份规格，导致用于审阅和交付的 `runtime_assets.json` 描述了错误资产。带速、料箱位置与摩擦变体也经过同一条默认值写入路径。",
+      "severity": "blocking",
+      "suggestion": "用应用 OOD 后的场景参数生成并封存本回合的 `runtime_assets`，让资产导出读取这份记录。用现有圆柱配方核对封存和导出的形状均为圆柱、高度均为 60 mm。"
+    }
+  ]
+}

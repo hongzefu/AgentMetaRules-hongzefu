@@ -1,6 +1,6 @@
 # AgentMetaRules-hongzefu
 
-hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具体项目无关的条目——`AGENTS.md` 第 0–39 条（第 20 条仅 Codex；第 26 条统一两宿主子代理职责并保留 Harness 生命周期差异）、`CLAUDE.md`（Claude Code 的 Agent 子代理与 Workflow、Monitor、Skill、plan mode）与 `greatlakes.md`（占位 job 口径的集群规约）——在这里合成三份正本，外加各机器全局 `CLAUDE.md` 摘录块的正本 `CLAUDE.global.md`（2026-10-16 起，第 4 份）；项目专属内容一律不收，只留占位符与各仓库实际取值对照表。
+hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具体项目无关的条目——`AGENTS.md` 第 0–41 条（第 20 条仅 Codex；第 26 条统一两宿主子代理职责并保留 Harness 生命周期差异）、`CLAUDE.md`（Claude Code 的 Agent 子代理与 Workflow、Monitor、Skill、plan mode）与 `greatlakes.md`（占位 job 口径的集群规约）——在这里合成三份正本，外加各机器全局 `CLAUDE.md` 摘录块的正本 `CLAUDE.global.md`（2026-10-16 起，第 4 份）；项目专属内容一律不收，只留占位符与各仓库实际取值对照表。
 
 各项目仓库自带三份正本通用块的**逐字副本**（用 `AGENTMETARULES` 标记圈出，标记外写项目专属内容），平时只在项目仓库内读写规则。2026-10-19 起副本的来源是各仓库自带的子模块 `.agentmetarules/`（指向本仓库 `main`）：每次开工由 `AGENTS.md` 第 29 条的 [`scripts/repo_guard.py`](scripts/repo_guard.py) 把子模块更新到最新、用 [`scripts/sync_rules.py`](scripts/sync_rules.py) `self-apply` 写回根目录规则文件，并与子模块指针同一个 commit 提交推送；本仓库只直接回流各机器的全局 `CLAUDE.md`（`--repo global-claude`）。用户 2026-09-26 原话：「每个仓库都要有一份agentsmd greatlake md等等 AgentMetaRules只负责每次同步的时候检查一下 平时只在仓库内交互 不要每次都读github太麻烦了」。
 
@@ -8,7 +8,7 @@ hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具
 
 | 路径 | 内容 |
 |---|---|
-| [`AGENTS.md`](AGENTS.md) | **正本 1**：通用规则第 0–39 条，末尾附录 A 占位符表、附录 B 四仓库实际取值、附录 C 规则来源。通用块 = 「强制规则（最高优先级）」到附录 A 表末，标记名 `common-agents`（第 0 条与附录 B/C 在块外） |
+| [`AGENTS.md`](AGENTS.md) | **正本 1**：通用规则第 0–41 条，末尾附录 A 占位符表、附录 B 四仓库实际取值、附录 C 规则来源。通用块 = 「强制规则（最高优先级）」到附录 A 表末，标记名 `common-agents`（第 0 条与附录 B/C 在块外） |
 | [`CLAUDE.md`](CLAUDE.md) | **正本 2**：Claude Code 独有操作（`@AGENTS.md` 导入；Agent 一次性按批交回、独立 worktree 修改与起跑交接、Workflow 审批阈值（<50 免批）、Monitor、会话交接、hook 配置、Skill、plan mode）；模型、角色与授权统一引用 `AGENTS.md` 第 26 条。通用块 = `@AGENTS.md` 行之后到文末，标记名 `common-claude` |
 | [`greatlakes.md`](greatlakes.md) | **正本 3**：GreatLakes Slurm 提交规约通用部分（认证 / 占位 job 与资源约束 / 路径 / venv / ControlMaster 流程 / Okta / 占位 job 与运行器骨架 / job array / PENDING 读法 / 放行制度 / 算力使用规则）。通用块 = H1 标题之后到文末，标记名 `common-greatlakes` |
 | [`CLAUDE.global.md`](CLAUDE.global.md) | **正本 4**（2026-10-16）：各机器全局 `CLAUDE.md`（`$CLAUDE_CONFIG_DIR/CLAUDE.md`）里 `common-global` 块的正本——第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39 条与 `CLAUDE.md` Agent／Monitor／hook 节的自包含摘录（语言、子代理派发政策、跨会话沟通、uv、tmux、Monitor、git 纪律、开工与提交后的同步检查、对外发送确认、产出归档、调用 Codex CLI 等），给未接入正本的目录兜底；改被摘录的条目时同一 commit 同步改它。通用块 = 文件内唯一标记对，标记名 `common-global`；目标名 `global-claude` |
@@ -29,6 +29,7 @@ hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具
 | [`templates/monitor_filter.sh`](templates/monitor_filter.sh) | Monitor 行缓冲过滤管道 |
 | [`templates/CLAUDE.global.md`](templates/CLAUDE.global.md) | 新机器全局 `CLAUDE.md` 骨架（2026-10-16）：「本机专属」占位清单 + `common-global` 空标记块；复制到 `$CLAUDE_CONFIG_DIR/CLAUDE.md`，填本机专属后 `apply --repo global-claude` |
 | [`templates/CLAUDE.global.macbook.md`](templates/CLAUDE.global.macbook.md) | MacBook 全局 `~/.claude/CLAUDE.md` 骨架：macOS 单机、无集群、`brew install tmux` 等本机专属 + `common-global` 空标记块（2026-10-16 改为标记块接入；此前自包含抄录的 uv / tmux / Monitor 三块已并入 `CLAUDE.global.md`） |
+| [`templates/review_scope.md`](templates/review_scope.md) | 审查范围声明（`AGENTS.md` 第 41 条，2026-12-06）：派任何审查者时原样附在提示词末尾 |
 | [`docs/sources.md`](docs/sources.md) | 溯源：每条规则来自哪个仓库的哪一节；日期沿革表 |
 | [`docs/merge-decisions.md`](docs/merge-decisions.md) | 四仓库版本冲突与机制取舍（A–R）与口径统一清单 |
 | [`docs/excluded.md`](docs/excluded.md) | 明确不收的项目专属内容（按仓库列） |
@@ -38,6 +39,7 @@ hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具
 | [`docs/codex-aspen-gpt56-roles.md`](docs/codex-aspen-gpt56-roles.md) | 非 AWS Codex 的同角色模型优先级（GPT-6.2 → GPT-6.1 → GPT-6）及 Aspen 迁移记录；AWS 专属规则和历史验收见该文档 |
 | [`docs/codex-ssh-update.md`](docs/codex-ssh-update.md) | Codex SSH App 更新、常驻后端切换及桌面模型菜单验证记录（2026-10-01） |
 | [`docs/subagent-claude-vs-codex.md`](docs/subagent-claude-vs-codex.md) | Claude Code 与 Codex 统一角色政策、各自 Harness 生命周期及带日期官方依据／历史实测对照（2026-10-10 规则修订，非新实测） |
+| [`docs/1206-guard-scope-experiment/`](docs/1206-guard-scope-experiment/) | `AGENTS.md` 第 41 条的对照试验归档（2026-12-06）：同一份审查材料加不加范围声明时 Sol 的 finding 数对照，提示词、报告与调用清单 |
 | [`codex/aspen/agents/`](codex/aspen/agents/) | Aspen 六角色配置文件，五个 Sol 角色仍绑定 `gpt-6.1-sol`，探索角色绑定 `gpt-6-luna`；调用时按第 26 条显式选择并核验 |
 
 ## 来源锚定

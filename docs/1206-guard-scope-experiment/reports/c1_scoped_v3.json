@@ -1,0 +1,21 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal.sh",
+      "anchor": "CODE_COMMIT 与其后的 xargs 调用",
+      "quote": "echo \"CODE_COMMIT=$(git rev-parse HEAD) DIRTY=$(git status --porcelain -- src configs | wc -l)\"",
+      "reason": "代码审查锚定在 `77a9ec2cc0fd6d6572da4cf8c9731c80ef690448`。审查开始和结束时，现场干净工作区的 HEAD 均为 `642a73e73fef0c70cd1ea9cd94e216499dfcb777`。按原命令启动时，脚本打印这个不同的提交后仍会分发 35 条任务，子脚本从同一工作区运行 `generate.py`。如果这些产物均通过物理重放，目录数量、矩阵对应、`COMPLETE` 和三模式 `verified` 都可以满足，验收仍会把另一提交生成的产物算入指定批次。",
+      "severity": "blocking",
+      "suggestion": "从指定提交的干净检出启动，并在批次验收时核对 `CODE_COMMIT` 的完整值。"
+    },
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal_jobs_idx.txt",
+      "anchor": "icl_s0_cross、icl_s4_bar",
+      "quote": "--seed 0 --settings /data/hongzefu/robomme2/data/code/take_belt_pick/icl_target_cross.json",
+      "reason": "两条命令分别传入 `{\"target\":\"cross\"}` 和 `{\"target\":\"bar\"}`。`src/robomme2/tasks/novel_task/hongzefu/take_belt_pick/task.py` 的 `Scene.prepare` 直接覆盖目标图案，`expert.py` 的 `generate` 从场景元数据读取目标索引。整条路径没有给执行绑定独立示范。已有 seed 0 的同设置实录 `base/seed0_20261206T045252Z` 同时具备 `COMPLETE` 和三个 `verified`，证明现有检查可以通过一次目标覆盖，却无法证明系统根据换入的示范选中了目标。",
+      "severity": "major",
+      "suggestion": "若要验收换示范，逐条核对该执行绑定的示范标识、示范图案及实测拾取图案。若本批只做配置驱动的目标切换检验，在交付结论中据此标注这两条。\nPRE_RUN_VERDICT=FAIL"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal.sh",
+      "anchor": "CODE_COMMIT / DIRTY",
+      "quote": "echo \"CODE_COMMIT=$(git rev-parse HEAD) DIRTY=$(git status --porcelain -- src configs | wc -l)\"",
+      "reason": "脚本打印版本后就继续启动。审查按指定的 77a9ec2cc0fd6d6572da4cf8c9731c80ef690448 读取源码，当前 hongzefu/beta-v1 的干净 HEAD 实为 642a73e73fef0c70cd1ea9cd94e216499dfcb777，直接启动会执行另一版代码。upstream/main 仍是 b17afd9。`runner.py::main` 的源码身份校验可发现单条录制期间的依赖变化，但无法证明 35 条都从同一个预定版本启动。",
+      "severity": "blocking",
+      "suggestion": "在派发前强制校验预期完整提交和工作区状态。把实际执行的脚本、索引清单、矩阵和两份 ICL 设置一并锁定，并在整个批次中冻结运行检出。"
+    },
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal_job.sh",
+      "anchor": "JOB <name> EXIT / tbp_formal.sh 的 ALL_DONE",
+      "quote": "echo \"JOB $name EXIT=$?\"",
+      "reason": "记录生成器退出码后的 `echo` 成为 worker 的退出状态，正常写日志时会向 `xargs` 返回 0。启动脚本也无条件打印 `ALL_DONE`，使外层 `tee` 即使启用 `pipefail` 仍可能记录 `EXIT_CODE=0`。此外，现存批次日志包含 `JOB_START` 与 `JOB_END ... episode=`，当前脚本只会输出 `JOB ... EXIT=`，因此该日志不能证明这份启动脚本的退出流程已经实测。",
+      "severity": "blocking",
+      "suggestion": "逐条保存任务名、退出码和实际产物路径，并将退出码返回给调度器。让其余矩阵条目继续执行，收尾核对 35 个唯一终态，区分全部尝试结束、部分失败和批次中断。"
+    },
+    {
+      "file": "src/robomme2/tasks/pipeline.py",
+      "anchor": "generate_episode / runner.py::main / verification.py::verify_episode",
+      "quote": "subprocess.run(command, cwd=ROOT, check=True)；subprocess.run(verification, cwd=ROOT, check=True)",
+      "reason": "录制和逐模式回放确实分进程落盘。`COMPLETE` 由录制进程提前写入，回放失败后依然存在。现场的 `physics_belt_speed_drastic` seed 7 和 `configuration_item_spacing` seed 8 均有 `COMPLETE`，但三种回放均报失败，单条生成退出 1。前者实测录制截止时间为 10.010 秒，录制也通过了入箱时限，因此现有证据支持该 seed 可完成录制，回放尚未通过。初始化失败或异常退出也可能只留下日志。",
+      "severity": "blocking",
+      "suggestion": "以逐条退出码、录制物校验和同一源 bundle 对应的三种 `verified` 回执共同判定完整成功。保留失败路径与已有录制，先查回放错误，避免因回放失败替换已锁定的 seed。"
+    },
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal.sh",
+      "anchor": "xargs -P 4 / tbp_formal_job.sh 的 index % 2",
+      "quote": "xargs -d '\\n' -P 4 -n 1；gpu=$(( index % 2 ))",
+      "reason": "GPU 按索引奇偶分配。`xargs` 只限制全局四路，先结束的任务释放槽位后，同一张卡可能接到第三个并发任务。当前清单的 35 个任务名唯一，基础与 OOD 输出按 seed 和配方隔开，`prepare_cache` 有独占锁，共享回放索引也在加锁后原子替换。本次 `nvidia-smi` 无法访问驱动，无法现场确认 GPU 空闲、显存峰值或 16 核下的 CPU 余量。",
+      "severity": "major",
+      "suggestion": "用两条固定 GPU 队列各限两路，维持全局四路上限。以同版本、同批次配置的录制与回放实测核定每卡峰值显存和 CPU 负载。"
+    },
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal_job.sh",
+      "anchor": "tbpF_$name.log / tbpF_$name 缓存 / 两个 ICL 的固定 --output",
+      "quote": "> /data/hongzefu/robomme2/data/logs/tbpF_$name.log 2>&1",
+      "reason": "同名日志已经存在，重跑会在生成器启动前截断原日志。两个 ICL 任务指定固定输出路径，首次落盘后再次使用同一路径会触发 `runner.py::main` 的 `exist_ok=False`。当前实际派发的 `tbp_formal_jobs_idx.txt` 去掉索引后与原清单逐行一致，矩阵的 10 个基础 seed、23 个 OOD 条目和两份 ICL 设置也一致，但批次重启仍可能破坏原尝试的证据。",
+      "severity": "major",
+      "suggestion": "每次启动使用独立批次目录保存日志、缓存和任务回执，为两条 ICL 设置独立尝试路径。直接锁定实际派发的清单，保留已结束、失败与被中断的所有尝试。"
+    },
+    {
+      "file": "/data/hongzefu/robomme2/data/logs/tbp_formal.log",
+      "anchor": "JOB_START / JOB_END / 批次尾行",
+      "quote": "JOB_END ood_physics_belt_speed_drastic EXIT=1 episode=none",
+      "reason": "现存日志从美东 12:12:58 到 13:14:56 已历时 61 分 58 秒，只记录 32 条启动、28 条结束，其中 25 条退出 0、3 条退出 1，缺少批次结束行。约 40 分钟的估计缺乏这份实测记录支持。当前脚本把生成器输出写入单条日志，总日志的 `Traceback` 过滤看不到这些内容，静默卡住也不会产生结束事件。本次无法访问 tmux 套接字，日志停更原因和会话状态未核实。",
+      "severity": "major",
+      "suggestion": "总日志逐条记录启动、结束和失败日志路径。为静默任务设置基于已有步时和日志更新时间的巡检，区分进程退出、主机或会话中断与正常结束。按同版本实测重新估算批次时长。\nPRE_RUN_VERDICT=FAIL"
+    }
+  ]
+}
