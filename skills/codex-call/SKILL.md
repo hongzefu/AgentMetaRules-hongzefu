@@ -1,6 +1,6 @@
 ---
 name: codex-call
-description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS.md 第 39 条）。触发条件：要让 Sol 审查（每一次审查都要在 sonnet 之外加一个 Sol，含合并前后审查、开工前计划审查、长操作前审查、调整审查、文档与投稿前核对；一次性脚本只审一轮正确性（第 41 条））；用户点名 Astra 画图、要 Astra 给开放问题第二意见或要与 Astra 直接对话；要 Luna 检索（haiku 报「没找到」需要复核、或 Claude 用量吃紧时的大批量检索）；用户点名把电脑操作交给 Codex（operate）。
+description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS.md 第 39 条）。触发条件：要让 Sol 审查（每道审查门的前两轮（一次性脚本只有一轮）；第 40 条判定之后的复审不调 Sol；含合并前后审查、开工前计划审查、长操作前审查、调整审查、文档与投稿前核对；一次性脚本只审一轮正确性（第 41 条））；用户点名 Astra 画图、要 Astra 给开放问题第二意见或要与 Astra 直接对话；要 Luna 检索（haiku 报「没找到」需要复核、或 Claude 用量吃紧时的大批量检索）；用户点名把电脑操作交给 Codex（operate）。
 ---
 
 # codex-call：Claude Code 调用 Codex CLI
@@ -24,7 +24,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 
 | 场景 | 用谁 | 触发 |
 |---|---|---|
-| 一切审查（一次性脚本只审一轮正确性（第 41 条）） | Claude sonnet 加 Sol（review）各一，互不看对方结论，不因改动小而省掉 Sol | 自动 |
+| 一切审查（一次性脚本只审一轮正确性（第 41 条）） | 每道审查门的前两轮（一次性脚本只有一轮）；第 40 条判定之后的复审不调 Sol：Claude sonnet 加 Sol（review）各一，互不看对方结论，不因改动小而省掉 Sol | 自动 |
 | 画图 | 默认 Fable；用户点名 Astra 时用 draw | 用户点名 |
 | 开放问题第二意见 | think | 用户点名，或同一问题两轮无进展时提议 |
 | 审查两轮未过后的判定（第 40 条） | Claude `opus` 子代理单独判定，不调 Codex | 自动 |
@@ -34,7 +34,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 | 对外发送 | 默认 Claude 连接器；一律先起草，用户确认终稿后才发（第 30 条） | 用户确认终稿 |
 | 写代码、改仓库文件、起长任务 | 只用 Claude | — |
 
-每次审查主会话手写一行 `SOL_REVIEW=PASS|FAIL findings=<n> blocking=<n> call=<编号>`，Sol 起不来（CLI 不可用、限额、Sol 族全不可用）时写 `SOL_REVIEW=SKIPPED reason=<原因>`，本次只用 sonnet 并在汇报里写明；两份 finding 由主会话逐条核实后签发判定行。
+每次调了 Sol 的审查主会话手写一行 `SOL_REVIEW=PASS|FAIL findings=<n> blocking=<n> call=<编号>`，Sol 起不来（CLI 不可用、限额、Sol 族全不可用）时写 `SOL_REVIEW=SKIPPED reason=<原因>`，本次只用 sonnet 并在汇报里写明；两份 finding 由主会话逐条核实后签发判定行。
 
 **审查两轮未过的判定（AGENTS.md 第 40 条，2026-12-06 起）**：判定不再调 Codex，由一个新起的 Claude `opus` 子代理单独、只读判定（三类判据：必须修／极端／逻辑变动），起不来或没交回逐条分类时由主会话按判据自判；判定之后的复审只派 `sonnet`，Sol 只用于每道审查门的前两轮。判定行 `OVERTHINK_REVIEW=… judge=<opus|self>` 由主会话签发。
 
@@ -69,7 +69,7 @@ cc collect --call <o>/<编号>/call.json
 # 交互界面（不阻塞）：打印 tmux attach 命令
 cc tui --role review --prompt <p> --cwd <d> --out <o>
 cc collect --call <o>/<编号>/call.json            # 可重复执行，extra_turns 报用户追加的轮数
-# 续审：只用于本脚本记录的非交互 review；新提示词正文须含旧、新两个 sha
+# 续审：只用于本脚本记录的非交互 review，且只用于同一道审查门的第二轮；新提示词正文须含旧、新两个 sha
 cc resume --call <o>/<编号>/call.json --prompt <p2> [--effort high]
 # 事后复核
 cc verify --call <o>/<编号>/call.json [--turn n]
