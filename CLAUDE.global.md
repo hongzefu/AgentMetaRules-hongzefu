@@ -9,7 +9,7 @@
 <!-- AGENTMETARULES:BEGIN common-global -->
 ## 通用规则（AgentMetaRules 正本摘录，勿手改）
 
-本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39、40、41 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
+本节由 [AgentMetaRules-hongzefu](https://github.com/hongzefu/AgentMetaRules-hongzefu) 的 `CLAUDE.global.md` 经 `scripts/sync_rules.py` 回流，是 `AGENTS.md` 第 1、3、7、11、26、28、29、30、31、32、33、34、35、36、37、38、39、40、41、42 条与 `CLAUDE.md`「Workflow 与 Agent 模型」「Monitor 工具」「hook 配置」的自包含摘录。**当前目录或其上级已有带 `AGENTMETARULES` 标记块的 `CLAUDE.md` / `AGENTS.md` 时，以仓库内规则为准**（更完整，含第 0 条环境判定、第 2 条计划与开工令、第 27 条交接等），本节只约束未接入正本的目录，并在两者一致处重申。
 
 ### 语言：始终使用简体中文
 
@@ -210,4 +210,12 @@
 - **不可逆那一步另算**：含删除或覆盖源数据、对外发送、无法重来的采集时，只对那一步按第 37 条做对抗验证，且先用结构性办法消掉不可逆（写新路径、先备份、先 dry-run 列清单给用户看、删除放到产物核对通过之后单独执行），消掉后不再做；时间长但失败后重跑即可的不算不可逆，不触发第 37 条，只做 smoke 与分段落盘。送审这一步时，提示词写明它不适用范围声明第一节。
 - **审查提示词**：派任何审查者（Claude 子代理或 Codex）都写明被审对象的分级与守卫清单，末尾原样附正本 `templates/review_scope.md` 全文；没有写出「本次实际运行或文档写明的正常用法下的触发路径」的 finding 主会话直接丢弃，不逐条答辩、不再起一轮。
 - **判定行**：开工 `GUARD_SCOPE=SET core=<n> oneoff=<n> guards=<n>`；收尾 `GUARD_SCOPE=HELD added=0 dropped_findings=<n>`（`added` 不为 0 即违反本条，须说明哪位用户裁决放行）。只此两行。
+
+### 每天自动更新 Claude Code 与 Codex 的 CLI（`AGENTS.md` 第 42 条摘录，2026-12-11）
+
+- **适用**：每台非 AWS 机器上的 Claude Code CLI（`claude update`）与 Codex CLI（`codex update`）；Codex CLI 同时是 Codex app 连服务器时的后端（`codex app-server proxy`）。Claude 桌面 app 在服务器上的后端（`~/.claude/remote/ccd-cli/`、`~/.claude/remote/srv/`）由 app 自己下载，不碰。AWS 不做。
+- **做法**：一律跑正本 `scripts/update_agent_clis.sh`（手动更新也用它）。sled-aspen、sled-vail 用户 crontab 每天美东 04:37：`37 4 * * * bash /data/hongzefu/AgentMetaRules-hongzefu/scripts/update_agent_clis.sh >/dev/null 2>&1`；安装或检查先 `crontab -l`，追加时保留已有条目、不覆盖、不重复加。MacBook 保持 Claude 与 ChatGPT（Codex）两个 app 自动更新开着，另装了 CLI 的由下次 Mac 会话用 launchd 装同样的每日任务。新机器接入时照装。
+- **不杀、不重启**任何会话或进程：旧会话继续用旧版，新会话用新版；Codex app 后台服务等 app 重连才换版本。
+- **日志**：`~/.local/state/agent-update/<YYYY-MM-DD>.log`，末行 `AGENT_UPDATE=PASS|FAIL host=<主机> claude=<旧>-><新>|missing|fail(<码>) codex=<同上>`；一个失败不影响另一个；命令不存在记 `missing` 不算 FAIL；失败只记日志、不通知。
+- **汇报与版本**：更新后在当轮汇报里写版本（日志末行）。各机器安装方式不同，版本可能暂时不一致（实测 2026-12-11：aspen npm 安装得 2.1.341，vail 得 2.1.345），属正常，不强求一致。
 <!-- AGENTMETARULES:END common-global -->

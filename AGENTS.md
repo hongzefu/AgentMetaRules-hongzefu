@@ -729,6 +729,20 @@ command -v micromamba >/dev/null && echo "micromamba: 有" || echo "micromamba: 
 
     来源：2026-12-06 sled-aspen 会话（RoboMME-2-v3 仓库）。任务 11.TAKE.F1A1（conveyor/take_belt_pick）约 4 小时内过了 7 道审查门、调了 9 次 Codex（Sol 7 次、Astra 2 次），外加 sonnet 7 次、fable 2 次。一次性的 35 条录制批次启动脚本本来 14 行，`sonnet` 两次都判通过，Sol 两次判不通过（6 条、5 条），脚本被改成 59 行并加上 SHA256 冻结清单、双队列、status 目录与验收脚本，Sol 接着要求「清单本身的摘要也要钉住」；核心判据 `evaluation.py` 第二轮被提 10 条，两位判定者合计只认 1 条必须修，其余全是构造轨迹与偏保守。同日对照试验（正本 `docs/1206-guard-scope-experiment/`）：同一份材料附上范围声明后，批次脚本 6 条降为 2 条，核心判据 10 条降为 1 条，且剩下的正是当时唯一被判必须修的那条；试验中还测到两种写坏的情形——守卫清单写成总括句时 Sol 仍报 6 条且全标阻塞，声明里不写「沿每条实际使用路径走一遍」时 Sol 报 0 条、漏掉那条真问题——本条的「清单写成具体场景」「第二件事与清单无关」两句由此而来。用户原话（2026-12-06）：「我现在发现你，尤其是这个 Codex 经常会对于我们这种一次性的脚本做大大量的对抗验证，大量的这个这个堆叠这种安全机制。」「你在每次制定计划开始工作之前，你先确定一下我们的核心机制是什么，就是就是它会一直复用的这些机制是哪些，然后保证这个机制的这个这个守卫这个机制的守卫工作啊，不能够在任务中间不断的去叠加」「如果需要一直复用的程序……它的守卫范围应该是有限的，然后对于一次性跑的这种程序脚本来说，我们就不应该做很多的守卫」。同日对方案的答复：「一次性脚本还是要审核的，但是你你怎么样能够就是就是只审核正确性，不做加固处理呢？」（一次性脚本因此由「不派审查」改为「只审一轮正确性」）；「同意 看完差异送正本」。
 
+42. **每天自动更新 Claude Code 与 Codex 的 CLI（含 app 连服务器时的后端），不杀、不重启任何会话（2026-12-11 新增）。**
+    - **适用**：用户的每台非 AWS 机器上的 Claude Code CLI 与 Codex CLI。Codex CLI 同时是 Codex app 经 SSH 连服务器时的后端（`codex app-server proxy`），更新 CLI 即更新该后端。Claude 桌面 app 在服务器上的后端（`~/.claude/remote/ccd-cli/`、`~/.claude/remote/srv/`）由 app 自己下载，不在本条范围内，脚本不碰。AWS 不做。
+    - **做法**：用正本 [`scripts/update_agent_clis.sh`](scripts/update_agent_clis.sh) 依次跑 `claude update` 与 `codex update`。
+      - **SLED 服务器（sled-aspen、sled-vail）**：用户 crontab 每天美东 04:37 跑一次（两台时区都是 EST），条目为 `37 4 * * * bash /data/hongzefu/AgentMetaRules-hongzefu/scripts/update_agent_clis.sh >/dev/null 2>&1`（两台的正本 clone 路径相同）。安装或检查一律先 `crontab -l`；追加时保留已有条目（`(crontab -l 2>/dev/null; echo '<条目>') | crontab -`），不覆盖；已有同一条目就不重复加。
+      - **MacBook**：Claude 与 ChatGPT（Codex）两个 app 保持自动更新开着。Mac 上另装了 CLI 的，由下次 Mac 会话用 launchd 装同样的每日任务。
+      - **新机器接入时照装**（非 AWS）。
+      - **手动更新也按同样方式**：跑同一个脚本，不另写命令。
+    - **不杀、不重启**：脚本与 agent 都不终止、不重启任何会话或进程。旧会话继续用旧版，新会话用新版；Codex app 的后台服务等 app 重连才换版本。
+    - **日志**：写到 `~/.local/state/agent-update/<YYYY-MM-DD>.log`，记录主机名、开始与结束时间、每个工具更新前后的版本和各自退出码。末行固定为 `AGENT_UPDATE=PASS|FAIL host=<主机> claude=<旧>-><新>|missing|fail(<码>) codex=<同上>`。一个工具失败不影响另一个继续更新，末行判 FAIL；命令不存在记 `missing`，不算 FAIL（两者都 missing 也判 PASS，照实记录）。失败只记日志，不通知；下次会话需要时查日志。
+    - **汇报**：手动或经 agent 更新后，在当轮汇报里写出各工具更新前后的版本（即日志末行）。
+    - **版本不强求一致**：各机器的安装方式可能不同（npm、独立安装、app 自带），同一天得到的版本可能暂时不一致，属正常，不为此改装或强行对齐。实测 2026-12-11：aspen 是 npm 安装，得到 2.1.341（npm latest）；vail 得到 2.1.345。
+
+    来源：2026-12-11 sled-aspen 会话。用户原话：「然后更新现在的agentmetatrules 每天定期检查更新 claude和codex app和cli的后端都要更新」；对方案（更新对象、机器、不杀会话、日志格式、四条守卫）的答复：「按方案做」。第 41 条分级：`update_agent_clis.sh` 为核心机制（每天无人值守运行，调用方是 aspen、vail 的 crontab），守卫清单四条——G1 一个工具更新返回非 0 仍继续另一个、末行 FAIL 并写 `fail(<码>)`；G2 命令不存在记 `missing` 不算 FAIL；G3 不含任何终止或重启进程的命令；G4 不用 `set -e`、末行总会写出，开头把 `$HOME/.local/bin`、`/usr/local/bin` 补进 PATH（cron 的 PATH 很少，否则全部 missing）。锁、重试、通知、哈希、单元测试不加。
+
 ## 附录 A：占位符表
 
 | 占位符 | 含义 | 出现在 |
