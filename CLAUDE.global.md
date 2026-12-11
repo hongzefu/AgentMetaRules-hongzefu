@@ -214,8 +214,8 @@
 ### 每天自动更新 Claude Code 与 Codex 的 CLI（`AGENTS.md` 第 42 条摘录，2026-12-11）
 
 - **适用**：每台非 AWS 机器上的 Claude Code CLI（`claude update`）与 Codex CLI（`codex update`）；Codex CLI 同时是 Codex app 连服务器时的后端（`codex app-server proxy`）。Claude 桌面 app 在服务器上的后端（`~/.claude/remote/ccd-cli/`、`~/.claude/remote/srv/`）由 app 自己下载，不碰。AWS 不做。
-- **做法**：一律跑正本 `scripts/update_agent_clis.sh`（手动更新也用它）。sled-aspen、sled-vail 用户 crontab 每天美东 04:37：`37 4 * * * bash /data/hongzefu/AgentMetaRules-hongzefu/scripts/update_agent_clis.sh >/dev/null 2>&1`；安装或检查先 `crontab -l`，追加时保留已有条目、不覆盖、不重复加。MacBook 保持 Claude 与 ChatGPT（Codex）两个 app 自动更新开着，另装了 CLI 的由下次 Mac 会话用 launchd 装同样的每日任务。新机器接入时照装。
-- **不杀、不重启**任何会话或进程：旧会话继续用旧版，新会话用新版；Codex app 后台服务等 app 重连才换版本。
+- **做法**：一律跑正本 `scripts/update_agent_clis.sh`（手动更新两个工具时也用它；第 39 条首次调用 Codex 前只跑 `codex update` 的流程照旧，属例外）。sled-aspen、sled-vail 用户 crontab 每天美东 04:37：`37 4 * * * bash /data/hongzefu/AgentMetaRules-hongzefu/scripts/update_agent_clis.sh >/dev/null 2>&1`；安装或检查先 `crontab -l`：成功读出或报错正是 `no crontab for <用户>` 才在原内容后追加（不重复加），其他读取失败停下、保留原表并报告（可照抄的命令见第 42 条）。MacBook 保持 Claude 与 ChatGPT（Codex）两个 app 自动更新开着，另装了 CLI 的由下次 Mac 会话用 launchd 装同样的每日任务。新机器接入时照装。
+- **不杀、不重启**任何会话或进程：旧会话继续用旧版，新会话用新版。`AGENT_UPDATE` 只记 CLI 更新结果；常驻 Codex app 后端何时换版本不作承诺，以单独观测的 `appServerVersion` 为准（实录：CLI 0.159.3 时运行中仍 0.157.0，见正本 `docs/codex-ssh-update.md`）。
 - **日志**：`~/.local/state/agent-update/<YYYY-MM-DD>.log`，末行 `AGENT_UPDATE=PASS|FAIL host=<主机> claude=<旧>-><新>|missing|fail(<码>) codex=<同上>`；一个失败不影响另一个；命令不存在记 `missing` 不算 FAIL；失败只记日志、不通知。
 - **汇报与版本**：更新后在当轮汇报里写版本（日志末行）。各机器安装方式不同，版本可能暂时不一致（实测 2026-12-11：aspen npm 安装得 2.1.341，vail 得 2.1.345），属正常，不强求一致。
 <!-- AGENTMETARULES:END common-global -->

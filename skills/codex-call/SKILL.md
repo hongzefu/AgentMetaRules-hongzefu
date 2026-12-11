@@ -41,7 +41,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 ## 会话首次调用前：先主机检查，再更新 CLI 并报告版本
 
 1. 先跑 `cc models`：它先做主机检查（AWS、配置读不到、强制键拼错都会 REFUSED），通过后才读模型目录。不是 `CODEX_MODELS=PASS` 就停下，不做下一步。
-2. 独立安装的机器（如 SLED 服务器）：第 1 步通过后，先确认没有本会话在跑的 Codex 任务，再 `codex update`，然后再跑一次 `cc models` 报告更新后的版本与型号；常驻后端的注意事项见正本 `docs/codex-ssh-update.md`。
+2. 独立安装的机器（如 SLED 服务器）：第 1 步通过后，先确认没有本会话在跑的 Codex 任务，再 `codex update`（照旧只更新 Codex，属 `AGENTS.md` 第 42 条的例外，不改走 `scripts/update_agent_clis.sh`），然后再跑一次 `cc models` 报告更新后的版本与型号；常驻后端的注意事项见正本 `docs/codex-ssh-update.md`。
 3. MacBook：CLI 随 ChatGPT 应用更新，第 1 步的输出即为报告。
 
 ```bash
