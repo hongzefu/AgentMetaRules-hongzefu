@@ -1,0 +1,21 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "AGENTS.md",
+      "anchor": "第 42 条「SLED 服务器」，第 739–740 行",
+      "quote": "grep -qxF \"$E\" /tmp/cron.old || { cat /tmp/cron.old; echo \"$E\"; } | crontab -; crontab -l; fi",
+      "reason": "在 aspen 或 vail 按示例安装时，若旧表可读但 `crontab -` 写入失败，后面的 `crontab -l` 仍会列出旧表并返回 0，导致整段命令显示成功，但每日任务未安装。初次读取失败的分支也以成功的 `echo` 结束，丢失了原退出码。",
+      "severity": "major",
+      "suggestion": "用显式分支保留读取和写入的失败状态。写入成功后，核对读回的表确实包含完整的 04:37 条目，再返回成功。"
+    },
+    {
+      "file": "AGENTS.md",
+      "anchor": "第 42 条「做法」「不杀、不重启」，第 734、746 行",
+      "quote": "[`scripts/update_agent_clis.sh`](scripts/update_agent_clis.sh)；[`docs/codex-ssh-update.md`](docs/codex-ssh-update.md)",
+      "reason": "按第 25 条回流时，`sync_rules.py` 将通用块原样写入接入仓库的根目录 `AGENTS.md`。在那里查阅手动更新入口或后端版本实录时，这两个相对链接会指向接入仓库自身的 `scripts/` 和 `docs/`，无法定位正本文件。",
+      "severity": "minor",
+      "suggestion": "沿用第 25、39 条的写法，把两个链接改为指向正本仓库的绝对链接。"
+    }
+  ]
+}

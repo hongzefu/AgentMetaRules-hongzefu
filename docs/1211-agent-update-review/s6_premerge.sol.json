@@ -1,0 +1,37 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "AGENTS.md",
+      "anchor": "第 42 条「适用」「不杀、不重启」｜第 733、739 行",
+      "quote": "更新 CLI 即更新该后端；Codex app 的后台服务等 app 重连才换版本。",
+      "reason": "vail 的桌面应用连接常驻后端时，每日任务只执行 `codex update`，脚本只读取磁盘上的 CLI 版本。仓库已有同一路径的实录，`docs/codex-ssh-update.md`「sled-vail 实例」记录 CLI 已更新至 `0.159.3`，运行中的 `appServerVersion` 仍为 `0.157.0`。随后切换到新版的触发动作也未确认。按第 42 条验收，会把 CLI 更新成功和应用重连当成常驻后端已切换的证据。",
+      "severity": "major",
+      "suggestion": "在第 42 条和全局摘录中明确 `AGENT_UPDATE` 只记录 CLI 更新结果。常驻后端何时切换以 `appServerVersion` 的独立观测为准，并删除重连必然切换的承诺。保留已批准的不重启约束。"
+    },
+    {
+      "file": "AGENTS.md",
+      "anchor": "第 42 条「SLED 服务器」｜第 735 行",
+      "quote": "(crontab -l 2>/dev/null; echo '<条目>') | crontab -",
+      "reason": "在 aspen 或 vail 按文档安装时，这条命令会吞掉列表读取错误，随后由 `echo` 继续生成仅含新条目的输入。如果写入成功，原有定时任务会被整表替换。本轮在 aspen 只读检查时实际收到 `crontabs/hongzefu/: fopen: Permission denied`，写入未验证。",
+      "severity": "major",
+      "suggestion": "将安装说明改为先成功读取并保留现有条目，再追加并安装。只有明确确认此前没有用户 crontab 时才从空表开始，其他读取失败应保留原表并报告。"
+    },
+    {
+      "file": "AGENTS.md",
+      "anchor": "第 39 条「型号与强度」与第 42 条「手动更新」｜第 656、738 行",
+      "quote": "先确认没有本会话在跑的 Codex 任务再 `codex update`；跑同一个脚本，不另写命令。",
+      "reason": "Claude Code 在 SLED 服务器按 `skills/codex-call/SKILL.md`「会话首次调用前」第 2 步操作时，第 39 条要求直接执行 `codex update`，第 42 条与全局摘录要求手动更新走同一脚本。照第 39 条执行会绕过第 42 条的日志与判定行，遵循第 42 条则会把原先只更新 Codex 的首次调用步骤扩大到 Claude Code。",
+      "severity": "major",
+      "suggestion": "明确第 39 条首次调用前仅更新 Codex 的流程是否属于第 42 条例外，并在正本、全局摘录和 `codex-call` 技能说明中统一该口径。"
+    },
+    {
+      "file": "AGENTS.md",
+      "anchor": "第 25 条「全局配置也是回流目标」｜第 379 行",
+      "quote": "第 38、39、40、41 条……的自包含摘录",
+      "reason": "维护者按第 25 条的清单判断一项规则修订是否需要同步全局摘录时，看不到第 42 条，但 `CLAUDE.global.md` 已实际摘录该条。后续只改第 42 条正本就可能把旧更新口径继续回流到全局配置。",
+      "severity": "minor",
+      "suggestion": "在第 25 条的摘录清单和对应主题中补上第 42 条。"
+    }
+  ]
+}
