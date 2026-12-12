@@ -10,6 +10,10 @@
     PUSH_STATE=CLEAN|AHEAD n=|EXEMPT reason=sub_worktree|no_upstream|hold
     RULES_SYNC=OK|BEHIND n=|NO_SUBMODULE|NOT_ONBOARDED
 
+  环境变量 ``AMR_HOOK_JSON=1`` 时改为输出一份 Claude Code SessionStart 钩子 JSON：判定行原样放进
+  ``hookSpecificOutput.additionalContext``；RULES_SYNC 为 NO_SUBMODULE／NOT_ONBOARDED（且仓库根不是正本本身）时
+  另带 ``systemMessage`` 给用户看的未接入警告。没有该变量时输出与原来逐字节相同。
+
 - ``fix``：agent 在开工第一步执行。先查 HOLD 标记文件与 detached，再依次：① 落后时 ``git merge --ff-only @{u}``；
   ② 领先且有 upstream 时裸 ``git push``；③ 有标记块但没有子模块时 ``git submodule add -b main <url> .agentmetarules``；
   ④ ``git submodule update --init --remote .agentmetarules``；⑤ 用子模块里的 ``sync_rules.py self-apply``；
@@ -63,7 +67,12 @@ TIMEOUT_FETCH = 20  # 网络操作（fetch / push / 子模块 clone 与 update�
 TIMEOUT_GIT = 10  # 其余 git 调用
 TIMEOUT_APPLY = 120  # self-apply（uv 启动 + 读写三份文件）
 
-CO_AUTHOR = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+#: 设为 "1" 时 start 输出 Claude Code SessionStart 钩子 JSON（systemMessage 给用户、additionalContext 给模型）。
+HOOK_JSON_ENV = "AMR_HOOK_JSON"
+#: 视为「未接入」、需要提醒用户的 RULES_SYNC 值。
+UNONBOARDED = ("NO_SUBMODULE", "NOT_ONBOARDED")
+
+CO_AUTHOR ="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 
 class GuardStop(Exception):
@@ -188,12 +197,14 @@ class State:
             return f"RULES_SYNC=BEHIND n={n}" + (f" {self.rules_note}" if self.rules_note else "")
         return f"RULES_SYNC={self.rules}" + (f" {self.rules_note}" if self.rules_note else "")
 
-    def print_lines(self) -> None:
-        emit(self.repo_line())
+    def lines(self) -> List[str]:
         if self.top is None:
-            return
-        emit(self.push_line())
-        emit(self.rules_line())
+            return [self.repo_line()]
+        return [self.repo_line(), self.push_line(), self.rules_line()]
+
+    def print_lines(self) -> None:
+        for ln in self.lines():
+            emit(ln)
 
 
 def _has_markers(top: str) -> bool:
@@ -287,8 +298,56 @@ def _collect_rules(st: State, do_fetch: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _hook_json_mode() -> bool:
+    """AMR_HOOK_JSON=1 时 start 输出 Claude Code SessionStart 钩子 JSON；否则维持纯文本三行。"""
+    return os.environ.get(HOOK_JSON_ENV) == "1"
+
+
+def _canon_root() -> str:
+    """本脚本所在的正本根（scripts/ 的上一级）：未接入仓库的钩子走正本 clone 里的本脚本。"""
+    return os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def _is_canon(top: str) -> bool:
+    """仓库根就是正本本身（有 CLAUDE.global.md 与 scripts/sync_rules.py）。"""
+    return (os.path.isfile(os.path.join(top, "CLAUDE.global.md"))
+            and os.path.isfile(os.path.join(top, "scripts", "sync_rules.py")))
+
+
+def onboard_warning(st: State) -> Optional[str]:
+    """未接入的 git 仓库（RULES_SYNC=NO_SUBMODULE|NOT_ONBOARDED）返回给用户看的警告；其他情况返回 None。"""
+    if st.top is None or st.rules not in UNONBOARDED or _is_canon(st.top):
+        return None
+    readme = os.path.join(_canon_root(), "README.md")
+    return (f"⚠ 本仓库 {st.top} 未接入 AgentMetaRules（RULES_SYNC={st.rules}）。"
+            f"按正本 README「接入新项目（三步）」接入：{readme}。")
+
+
+def hook_json(context: str, warning: Optional[str]) -> str:
+    out: Dict[str, object] = {}
+    if warning:
+        out["systemMessage"] = warning
+    out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": context}
+    return json.dumps(out, ensure_ascii=False)
+
+
+def _guard_error_line(exc: BaseException) -> str:
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"GUARD_ERROR=timeout cmd={' '.join(map(str, exc.cmd))[:120]}"
+    return f"GUARD_ERROR={type(exc).__name__}: {str(exc)[:160]}"
+
+
 def cmd_start(args) -> None:
-    collect(os.getcwd(), do_fetch=True).print_lines()
+    if not _hook_json_mode():
+        collect(os.getcwd(), do_fetch=True).print_lines()
+        return
+    # JSON 模式：任何异常也要输出合法 JSON，GUARD_ERROR 行放进 additionalContext
+    try:
+        st = collect(os.getcwd(), do_fetch=True)
+        text = hook_json("\n".join(st.lines()), onboard_warning(st))
+    except Exception as exc:  # noqa: BLE001 —— R6：任何异常都不得阻断会话
+        text = hook_json(_guard_error_line(exc), None)
+    emit(text)
 
 
 # ---------------------------------------------------------------------------
