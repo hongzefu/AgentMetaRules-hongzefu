@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-12T03:21:01Z",
-    "america_new_york": "2026-12-11T22:21:01-0500"
+    "utc": "2026-12-12T03:43:46Z",
+    "america_new_york": "2026-12-11T22:43:46-0500"
   },
   "repo": {
     "branch": "main",
-    "base_head": "d8bc16d775c3a7002654ead5cc43bdd05ea27772"
+    "base_head": "a28518d2b4388c987817b0074e2f896241073aef"
   },
   "freeze": {
     "active": false,
@@ -19,9 +19,9 @@
         "file": "1211-agent-rules-compact-plan.html",
         "sha": "4d116297bcd9d94051c6c2c783e6afe134c7e8d0"
       },
-      "state": "running",
-      "state_changed_at": "2026-12-11T22:21:01-0500",
-      "state_reason": "隔离制作细则与入口，按验收结果推进。",
+      "state": "done",
+      "state_changed_at": "2026-12-11T22:43:46-0500",
+      "state_reason": "两阶段已发布，三项前置验证通过，无运行和长尾句柄。",
       "owner": {
         "session": "01a26829-3c63-76d2-be83-9af8f01613e4",
         "host": "Hongzes-MacBook-Pro.local"
@@ -30,21 +30,21 @@
       "pre_handoff": [
         {
           "what": "条文覆盖、体积、同步与恢复",
-          "evidence": "待实施",
-          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/",
-          "status": "pending"
+          "evidence": "BUDGET=PASS common=14632 claude=2984 global=1337 codex_sample=53079 claude_sample=62121",
+          "status": "pass",
+          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/README.md"
         },
         {
           "what": "两端入口、按需读取与行为验证",
-          "evidence": "待实施",
-          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/",
-          "status": "pending"
+          "evidence": "DECISIONS=PASS codex=17/17 claude=20/20",
+          "status": "pass",
+          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/README.md"
         },
         {
-          "what": "获准范围内的实机试点、发布及新会话复核",
-          "evidence": "待授权",
-          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/",
-          "status": "pending"
+          "what": "实机试点、还原、发布和新会话复核",
+          "evidence": "LIVE=PASS mac_codex=1 aspen_claude=1 paper_codex=1",
+          "status": "pass",
+          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/README.md"
         }
       ],
       "long_tail": [],
@@ -67,16 +67,22 @@
           "date": "2026-12-11",
           "quote": "授权上述试点、恢复和两阶段发布",
           "scope": "隔离通过后推 P。Mac Codex 软链与 Aspen Claude 通用块及正本路径行试点后恢复，通过才推 Q 并正式切换这两处，同步论文仓库通用块。保留钩子、并发、权限。"
+        },
+        {
+          "kind": "verify",
+          "date": "2026-12-11",
+          "quote": "授权上述 Claude CLI 基线和实机验证",
+          "scope": "本轮规则样本验证，不含凭据、论文正文或私人对话"
+        },
+        {
+          "kind": "verify",
+          "date": "2026-12-11",
+          "quote": "授权上述规则内容用于两端 CLI 验证",
+          "scope": "本轮规则样本验证，不含凭据、论文正文或私人对话"
         }
       ],
       "pending_decisions": [],
-      "next_steps": [
-        {
-          "what": "隔离制作、验证、按序试点和发布",
-          "command": "git show 4d116297bcd9d94051c6c2c783e6afe134c7e8d0:1211-agent-rules-compact-plan.html",
-          "verdict_line": "LIVE=PASS"
-        }
-      ]
+      "next_steps": []
     }
   }
 }
