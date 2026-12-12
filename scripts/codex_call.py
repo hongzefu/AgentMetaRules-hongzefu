@@ -1372,7 +1372,7 @@ def _dict_diff(a: Dict[str, str], b: Dict[str, str]) -> List[str]:
 
 
 def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any],
-                  email: Optional[str] = None) -> Dict[str, Any]:
+                  email: Optional[str] = None, origin: Optional[str] = None) -> Dict[str, Any]:
     """结束后核验：(a) 主检出没变、其他本地引用没有本次提交者的新提交且没被本次删除或回退、远端跟踪引用没变；
     (b) 本分支从起点快进；(c) 新提交 subject 以 sub/ 开头；(d) 列出没提交的残留文件。
     其他引用按提交者归因（2026-12-11 协调方裁定）：同仓库并行的其他 build／写入代理的提交不算本次越界。"""
@@ -1419,20 +1419,25 @@ def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, 
         reasons.append("outside")
     outside += remote
     start, tip = before.get("build_tip"), after.get("build_tip")
+    origin = origin or start  # G4 分支历史一律从首次 build 的起点算到当前（续改轮也是）
     commits: List[Dict[str, str]] = []
-    if not start or not tip or after.get("worktree_branch") != ctx["branch"]:
+
+    def log_range(a: str, b: str) -> List[Dict[str, str]]:
+        out: List[Dict[str, str]] = []
+        _, log = git_out(wt, "log", "--format=%H%x00%ce%x00%s", f"{a}..{b}")
+        for ln in log.splitlines():
+            sha, _, rest = ln.partition("\x00")
+            ce, _, subj = rest.partition("\x00")
+            out.append({"sha": sha, "committer_email": ce, "subject": subj})
+        return out
+    if not start or not tip or not origin or after.get("worktree_branch") != ctx["branch"]:
         reasons.append("history")
-    elif start != tip:
-        if git_out(wt, "merge-base", "--is-ancestor", start, tip)[0] != 0:
-            reasons.append("history")
-        else:
-            _, log = git_out(wt, "log", "--format=%H%x00%ce%x00%s", f"{start}..{tip}")
-            for ln in log.splitlines():
-                sha, _, rest = ln.partition("\x00")
-                ce, _, subj = rest.partition("\x00")
-                commits.append({"sha": sha, "committer_email": ce, "subject": subj})
-            if any(not c["subject"].startswith("sub/") for c in commits):
-                reasons.append("subject")
+    elif any(git_out(wt, "merge-base", "--is-ancestor", x, tip)[0] != 0 for x in {start, origin}):
+        reasons.append("history")
+    else:
+        commits = log_range(start, tip)  # commits= 计本轮新增
+        if any(not c["subject"].startswith("sub/") for c in log_range(origin, tip)):
+            reasons.append("subject")
     # 本分支上提交者不是本次调用的提交：在 leftovers 之外另列，不判 FAIL
     foreign = [c for c in commits if email and c["committer_email"] != email]
     leftovers = porcelain_paths(after.get("worktree_status") or "")
@@ -1441,7 +1446,7 @@ def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, 
             f"reason={','.join(reasons) or 'none'}")
     return {"verdict": verdict, "reasons": reasons, "line": line, "commits": commits, "outside": outside,
             "ref_detail": ref_detail, "foreign_commits": foreign, "leftovers": leftovers,
-            "start": start, "tip": tip, "committer_email": email, "checked_at": time.time()}
+            "start": start, "origin": origin, "tip": tip, "committer_email": email, "checked_at": time.time()}
 
 
 def push_block_env(hooks_dir: Path, base: Optional[Dict[str, str]] = None,
@@ -1493,7 +1498,8 @@ def build_scope_for_turn(cpath: Path, idx: int, ended: bool = False) -> Optional
         scope = {"verdict": "FAIL", "reasons": ["no_snapshot"],
                  "line": "BUILD_SCOPE=FAIL commits=0 outside=0 leftovers=0 reason=no_snapshot"}
     else:
-        scope = build_compare(ctx, before, build_snapshot(ctx), rec.get("committer_email"))
+        origin = ctx.get("origin") or ((turns[0].get("build_before") or {}).get("build_tip"))
+        scope = build_compare(ctx, before, build_snapshot(ctx), rec.get("committer_email"), origin)
     update_call(cpath, lambda c: c["turns"][idx].update(build_scope=scope))
     return scope
 
@@ -1608,6 +1614,7 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
         ctx = dict(ctx, hooks_dir=str(write_hooks(out)))
         call["build"] = ctx
         call["turns"][0]["build_before"] = build_snapshot(ctx)
+        call["build"]["origin"] = call["turns"][0]["build_before"].get("build_tip")  # 首次 build 的起点
         call["turns"][0]["committer_email"] = build_email(call_id)
     write_json(out / "call.json", call)
     return call_id, out, call
@@ -1752,6 +1759,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         c["exit_code"] = rc
         c["turns"][0].update(model=used, exit_code=rc)
     update_call(cpath, upd)
+    if is_build:
+        build_scope_for_turn(cpath, 0, ended=True)  # 进程一结束就拍结束快照并存下，不等后面的核验与等待
     ret = _run_tail(args, cpath, call, out, root, call_id, rc, pending)
     # build：进程一结束就拍结束快照比对（不论退出码与绑定结果），BUILD_SCOPE 行跟在 CODEX_CALL 行之后
     scope_ok = emit_build_scope(cpath, 0)
@@ -1785,6 +1794,10 @@ def cmd_record_exit(args: argparse.Namespace) -> int:
     """run.sh／tui.sh 内部用：把退出码写进 call.json；成功才返回 0。"""
     cpath = Path(args.call)
     code = int(args.code)
+    # build（--detach）：进程一结束先拍结束快照、把 BUILD_SCOPE 存进 call.json，再写退出码（完成信号）；
+    # 之后 collect／verify 只读存下的判定，不受主会话随后 git fetch、合并等操作影响
+    if read_json(cpath).get("role") == "build":
+        build_scope_for_turn(cpath, 0, ended=True)
 
     def upd(c: Dict[str, Any]) -> None:
         c["exit_code"] = code
@@ -2063,6 +2076,8 @@ def cmd_resume(args: argparse.Namespace) -> int:
             ferr.write(str(e).encode())
             rc = 127
     update_call(cpath, lambda c: c["turns"][n].update(exit_code=rc, status="done"))
+    if is_build:
+        build_scope_for_turn(cpath, n, ended=True)  # 进程一结束就拍结束快照并存下
     ret = _resume_tail(cpath, n, rid, role, thread, root, rc, first_cwd, schema, args.subagent_wait)
     scope_ok = emit_build_scope(cpath, n)
     return ret if scope_ok else 1

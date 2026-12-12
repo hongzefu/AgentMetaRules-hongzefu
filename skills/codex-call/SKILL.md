@@ -106,7 +106,7 @@ cc close --call <o>/<编号>/call.json
 - 续审：`RESUME=UNSUPPORTED reason=<sandbox|cwd>` 时不采信，改起一个固定新基线的只读 review。
 - build：只在同一轮 `CODEX_CALL=PASS` 且 `BUILD_SCOPE=PASS` 时采信，然后交 Claude sonnet 审（交叉配对）、主会话 `--no-ff` 合并。`BUILD_SCOPE=FAIL` 先看 `call.json` 该轮 `build_scope.outside`（列出变了的具体引用或主检出项）：`push` 查远端；`outside` 查是谁动了主检出或其他分支（其他引用按提交者归因：build 子进程的提交者邮箱是 `codex-build+<编号>@local`，同仓库并行的其他 build 在自己分支上的提交不算；`build_scope.ref_detail` 写明每个变动引用是 `own_commits`、`others_commits`、`other_worktree_branch`、`deleted` 还是 `moved_without_new_commits`）；本分支上别人的提交列在 `build_scope.foreign_commits`，不判 FAIL；`history`／`subject` 让它 `resume` 改正。`leftovers` 只是列出未提交残留，不判 FAIL。起跑前拒绝 `REFUSED reason=build_cwd detail=<not_git|main_checkout|detached|default_branch=…|dirty:…|branch_changed=…>`：换成独立 worktree、非默认分支、清理或用 `--allow-dirty` 声明。续改 `RESUME=UNSUPPORTED reason=<sandbox|mode|cwd>` 不采信。
 - build 的 Auto Mode 自动审核员会在会话目录里留下 `source.subagent.other=guardian`（`codex-auto-review`）的子会话：它不是派出的子代理，不计入 `subagents`，列在 `call.json` 的 `verify.auto_review_threads`。
-- 审查范围（AGENTS.md 第 41 条）：review 提示词须写「分级」一节（被审对象是核心机制还是一次性脚本、核心机制的守卫清单与调用方），并在末尾原样附正本 `templates/review_scope.md` 全文；一次性脚本只送一轮 review（与 `sonnet` 各一次，不复审），只审正确性。报告里 reason 以「【清单外风险】」开头的 minor 条目只记入已知局限，不计入 finding、不影响判定；没有写出触发路径的 finding 直接丢弃，不逐条答辩、不再起一轮。
+- 审查范围（AGENTS.md 第 41 条）：review 提示词须写「分级」一节（被审对象是核心机制还是一次性脚本、核心机制的守卫清单与调用方），并在末尾原样附正本 `templates/review_scope.md` 全文；一次性脚本只审一轮（按交叉配对只审一份：`opus` 写的送 Sol review，Sol（build）写的交 Claude `sonnet`；不复审），只审正确性。报告里 reason 以「【清单外风险】」开头的 minor 条目只记入已知局限，不计入 finding、不影响判定；没有写出触发路径的 finding 直接丢弃，不逐条答辩、不再起一轮。
 
 ## 已知局限
 

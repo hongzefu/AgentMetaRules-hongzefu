@@ -1846,6 +1846,32 @@ class TestBuild(Base):
         rc, out = self.cli("verify", "--call", str(cpath), "--turn", "1", "--subagent-wait", "0")
         self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none", rc, 0)
 
+    def test_resume_keeps_first_round_bad_subject(self):
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh("fix: 第一轮没有前缀")
+        rc, out = self.build()
+        self.assert_line(out, r"BUILD_SCOPE=FAIL commits=1 outside=0 leftovers=0 reason=subject", rc, 1)
+        cpath = self.only_call_json()
+        os.environ["FAKE_CODEX_RESUME_SHELL"] = self.commit_sh("sub/t: 第二轮正常")
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt), "--subagent-wait", "0")
+        # 越界检查按本轮快照，分支历史验收从首次 build 的起点算：第一轮的坏提交仍判 subject
+        self.assert_line(out, r"BUILD_SCOPE=FAIL commits=1 outside=0 leftovers=0 reason=subject", rc, 1)
+        call = cc.read_json(cpath)
+        self.assertEqual(call["turns"][1]["build_scope"]["origin"], call["build"]["origin"])
+        self.assertNotEqual(call["turns"][1]["build_scope"]["start"], call["build"]["origin"])
+
+    def test_detach_scope_stored_at_exit(self):
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh() + " && git update-ref refs/remotes/origin/sub/t HEAD"
+        rc, out = self.cli("run", "--role", "build", "--prompt", str(self.prompt), "--cwd", str(self.wt),
+                           "--out", str(self.out), "--detach")
+        cpath = self.only_call_json()
+        self.run_script(cpath.parent / "run.sh")
+        scope = cc.read_json(cpath)["turns"][0].get("build_scope")
+        self.assertIsNotNone(scope, "后台进程退出时就应存下判定")
+        self.assertEqual(scope["line"], "BUILD_SCOPE=FAIL commits=1 outside=1 leftovers=0 reason=push")
+        self.git(self.main, "update-ref", "-d", "refs/remotes/origin/sub/t")  # 模拟主会话随后 fetch --prune
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "5", "--subagent-wait", "0")
+        self.assert_line(out, r"BUILD_SCOPE=FAIL commits=1 outside=1 leftovers=0 reason=push", rc, 1)
+
     def test_resume_build_mode_or_cwd_changed(self):
         self.build()
         cpath = self.only_call_json()
