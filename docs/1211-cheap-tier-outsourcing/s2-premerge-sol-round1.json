@@ -1,0 +1,21 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "rules/41.md",
+      "anchor": "第 4 行「适用」、第 19 行「只审一轮，不复审，不走第 40 条」",
+      "quote": "Claude Code 与 Codex 两个宿主都适用……本条与第 26、37、39、40 条冲突时以本条为准。……第 26 条边界内的一次性探索脚本这一轮也不审",
+      "reason": "第 26 条把 Haiku 委派和免审限定在 Claude 宿主。第 41 条声明适用两个宿主且优先于第 26 条，又在 Codex 单审规则之后直接写免审。Codex 主代理处理已知输入上的一次性只读统计脚本时，按这一段判断脚本符合用途和操作边界后，会跳过原来必须做的一轮正确性审查。",
+      "severity": "major",
+      "suggestion": "在第 41 条各处免审例外及 AGENTS.md 第 41 条摘要中明确写出「仅 Claude 宿主」，覆盖 Haiku 编写和 Claude 主代理接手自写两种情形。"
+    },
+    {
+      "file": "rules/claude/agents.md",
+      "anchor": "第 21 行「子代理在 worktree 内的纪律」、第 23 行「合并前审查（第一次）」",
+      "quote": "body 简式三项：目标、改动文件、验证命令与判定行",
+      "reason": "提交 cda3f2ef1966e7897af13d3ac3c04a373bc8dfb7 的前缀、目标和改动文件均符合要求。正文中的「lint --canon-rev <TIP> → LINT_SUMMARY」只列出命令和输出字段名。主会话按第 23 行核查提交正文时，无法从正文判定固定提交的 lint 是通过还是失败。",
+      "severity": "minor",
+      "suggestion": "补录固定提交的实际 LINT_SUMMARY 判定行及其他所列验证的实测结果。"
+    }
+  ]
+}

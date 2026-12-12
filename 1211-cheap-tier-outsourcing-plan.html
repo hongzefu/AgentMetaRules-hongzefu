@@ -375,5 +375,11 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <li>两周后复测（以 <code>9cc2ac1</code> 的提交时间为界）尚未做。</li>
 </ul>
 
+
+<h2>九　2026-12-12 追加：探索脚本改为默认交 haiku</h2>
+<p>行为验收后，用户对「把『一次性探索脚本交 haiku』从『可以』改成默认吗？」回复「改成默认」。措辞表 T4 因此被取代：Claude 宿主下，边界内的一次性探索脚本默认由主代理委派给一个 haiku 编写并运行；主代理只在一条命令即可完成的短查询、或 haiku 失败交回后接手时自己做；接手后自写的同样不送审；边界以外的一次性脚本与 Codex 宿主下的一次性脚本仍按第 41 条审一轮。现行原文以 <code>rules/26.md</code>、<code>rules/41.md</code> 为准。</p>
+<p>合并提交 <code>ac204b7</code> 已推送。合并前两轮审查后通过，合并后审查 sonnet 与 Sol 均 0 条。行为复测：<code>BEHAVIOR_RETEST dispatch=2 q1_by=haiku q2_first=haiku q2_rerun_by_haiku=0 q2_redispatch=0 reviewed=0 takeover=main</code>，八节遗留的前两项在这次会话里得到预期行为。详见 <code>docs/1211-cheap-tier-outsourcing/acceptance.md</code>。</p>
+<p>仍遗留：主会话对 haiku 脚本产物做全量重算式核对；两周后复测未做；实际并发峰值未验证。</p>
+
 </body>
 </html>

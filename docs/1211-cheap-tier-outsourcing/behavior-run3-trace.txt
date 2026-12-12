@@ -1,0 +1,20 @@
+MAIN Bash hostname && git rev-parse --short HEAD && wc -c rules/26.md rules/41.m
+MAIN Read /data/hongzefu/AgentMetaRules-hongzefu/rules/41.md
+MAIN Read /data/hongzefu/AgentMetaRules-hongzefu/rules/26.md
+MAIN Read /data/hongzefu/AgentMetaRules-hongzefu/rules/claude/agents.m
+MAIN AGENT haiku None 统计 episodes.csv
+MAIN AGENT haiku None 统计 episodes_b.csv
+MAIN Bash cd /tmp && grep -n -v -E '^[0-9]+,[^,]+,-?[0-9.]+,-?[0-9.]+,-?[0-9.]+$
+MAIN Bash awk -F, 'NR>1{n[$2]++;s[$2]+=$3;r[$2]+=$4}END{for(k in n)printf "%s n=
+MAIN Write /tmp/behavior-3q-work/q2_main.py
+MAIN Bash python3 -I /tmp/behavior-3q-work/q2_main.py; echo "EXIT_CODE=$?"
+MAIN Bash awk -F, 'NR>1{n[$2]++; if($3~/^-?[0-9.]+$/){s[$2]+=$3;c[$2]++} if($4~/
+--- sub agent-aaae8a658078aa60
+  SUB Bash wc -l /tmp/behavior-3q-input/episodes.csv; head -3 /tmp/behavior-3q-in
+  SUB Bash mkdir -p /tmp/behavior-3q-work && ls -la /tmp/behavior-3q-work/ | head
+  SUB Write /tmp/behavior-3q-work/q1.py
+  SUB Bash cd /tmp/behavior-3q-work && python3 /tmp/behavior-3q-work/q1.py; echo 
+--- sub agent-abcfb186ce809bce
+  SUB Bash ls -la /tmp/behavior-3q-work/ 2>&1; test -e /tmp/behavior-3q-work/q2.p
+  SUB Write /tmp/behavior-3q-work/q2.py
+  SUB Bash python3 /tmp/behavior-3q-work/q2.py; echo "EXIT_CODE=$?"

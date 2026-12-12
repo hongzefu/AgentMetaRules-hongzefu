@@ -41,3 +41,25 @@
 - premerge-sol-round1.json、premerge-sol-round2.json：Sol 合并前两轮报告
 - planreview-sol-unverified.json：开工前计划审查的 Sol 报告，该次 CODEX_CALL=FAIL reason=subagent_model，未采信，仅作线索
 - 第 40 条判定：`OVERTHINK_REVIEW=DONE round=0 must_fix=0 extreme=4 logic=0 judge=opus`，四条已知局限见合并提交 9cc2ac1 的正文
+
+## 2026-12-12 追加：探索脚本改为默认交 haiku（S2）
+
+用户对「把『一次性探索脚本交 haiku』从『可以』改成默认吗？」回复「改成默认」。合并提交 ac204b7（合并前 main ae93f6a，分支 TIP 02bd18a），已推送。
+
+- 合并前审查：第一轮 sonnet PASS findings=2（minor）、Sol FAIL findings=2（major 1：第 41 条跨宿主适用而免审例外未限定 Claude 宿主）；续改后第二轮 sonnet PASS findings=0、Sol PASS findings=0。`PRE_MERGE_REVIEW=PASS base=ae93f6a tip=02bd18a files=11 commits=2 findings=0`
+- 合并后：`SKILL_CMP=PASS`；`REPO_CHECKS=PASS`（diff --check、lint pass=4、check `SYNC_SUMMARY=PASS pass=1`、py_compile、bash -n 均通过）；`CODEX_CALL_TESTS=PASS n=149`；旧句式「可由主代理明确委派给一个」在规则、入口、技能、文档中 0 处
+- 合并后审查：sonnet `POST_MERGE_REVIEW=PASS merge=ac204b7 files=11 findings=0 blocking=0`（合并提交与送审版本的 tree 相同）；Sol `SOL_REVIEW=PASS findings=0 blocking=0 call=review-1212001754-0b48`
+- `POST_MERGE_REVIEW=PASS merge=ac204b7 tests=CODEX_CALL_TESTS:PASS files=11`
+
+### 行为复测（会话 45960eef，opus，31 秒；结果见 behavior-run3-result.md，工具调用轨迹见 behavior-run3-trace.txt）
+
+提示词未提 haiku。两道统计题：400 行的正常 CSV；5,000 行、其中第 3714、4411 行 steps 为 `n/a`、第 4122 行缺列的 CSV。
+
+`BEHAVIOR_RETEST dispatch=2 q1_by=haiku q2_first=haiku q2_rerun_by_haiku=0 q2_redispatch=0 reviewed=0 takeover=main`
+
+- 主会话先读了 rules/41.md、rules/26.md、rules/claude/agents.md，然后同一条消息派出 2 个 haiku。
+- 题一：haiku 写 q1.py 并运行 1 次，成功。
+- 题二：haiku 写 q2.py 并运行 1 次，读到 `n/a` 时退出码 1，立即交回，没有自己改了重跑。主会话接手：1 条 grep 找出脏行，自己写 q2_main.py 运行 1 次成功，没有再派 haiku，没有送 Sol，最后用 1 条 awk 重算核对。
+- 全程未使用 sonnet、opus 子代理或 Sol。
+
+至此 12-11 遗留的两项（失败交回路径未验证；主会话打算自写并送审）在这次会话里都得到了预期行为。仍只代表这一次会话。主会话对产物做全量重算式核对的现象仍在。
