@@ -121,7 +121,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `RESUME=UNSUPPORTED` | `sandbox`／`cwd` | 续接那轮不是只读沙箱（build 为不是 `workspace-write`），或工作目录与首轮不同；续审改为新起 |
 | `RESUME=UNSUPPORTED` | `mode` | 仅 build：续接那轮审批不是 `on-request` 或审核员不是 `auto_review`（不是 Auto Mode） |
 | `BUILD_SCOPE=PASS commits=<n> outside=<n> leftovers=<n> reason=none` | — | 仅 build：主检出、其他本地引用、远端跟踪引用都没变，本分支从起点快进，新提交 subject 都以 `sub/` 开头；`leftovers` 为未提交残留数，只列出不判 FAIL |
-| `BUILD_SCOPE=FAIL` | `outside`／`push`／`history`／`subject` | 主检出 HEAD 或 status、或除本分支外的任何 `refs/heads/*`、`refs/tags/*` 变了；任何 `refs/remotes/*` 变了；本分支不是从起点快进或 worktree 已不在本分支；新提交 subject 不以 `sub/` 开头。多个原因用逗号连接，`outside` 计数含所有变了的项，明细在 `call.json` 该轮 `build_scope.outside` |
+| `BUILD_SCOPE=FAIL` | `outside`／`push`／`history`／`subject` | 主检出 HEAD 或 status 变了，或除本分支外的 `refs/heads/*`、`refs/tags/*` 上出现提交者为本次调用（`codex-build+<编号>@local`）的新提交、被删除或移到不含新提交的位置（其他 worktree 当前检出的分支除外；别人的新提交不算）；任何 `refs/remotes/*` 变了；本分支不是从起点快进或 worktree 已不在本分支；新提交 subject 不以 `sub/` 开头。多个原因用逗号连接，`outside` 计数含所有变了的项，明细在 `call.json` 该轮 `build_scope.outside` |
 | `BUILD_SCOPE=FAIL` | `running`／`no_snapshot` | `verify --call` 时进程还没结束（不拍、不存）；call.json 里没有起跑快照 |
 
 退出码：PASS 为 0，REFUSED 为 2，其余为 1。
@@ -153,6 +153,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 - 固定头 `templates/codex_call_header_build.md`，占位符 `{CALL_ID}`、`{WORKTREE}`、`{BRANCH}`、`{START_SHA}`、`{MAIN_CHECKOUT}`、`{SUBAGENT_LINE}`。
 - 起跑前（G1）：`git rev-parse --path-format=absolute --git-dir` 与 `--git-common-dir` 不同才算 worktree；`git symbolic-ref --short HEAD` 不是 `main`／`master`／`refs/remotes/origin/HEAD` 指的分支；`git status --porcelain` 的路径都在 `--allow-dirty` 声明里。主检出路径取 `git worktree list --porcelain` 的第一条。
 - push 硬拦截（G3）：在 `<out>/<编号>/git-hooks/pre-push` 写一个打印拒绝消息后 `exit 1` 的钩子；同步 `run` 与 `resume` 给子进程的环境追加 `GIT_CONFIG_KEY_<n>=core.hooksPath`、`GIT_CONFIG_VALUE_<n>=<该目录>`、`GIT_CONFIG_COUNT=<n+1>`（`n` 取已有 `GIT_CONFIG_COUNT`，不覆盖已有项）；`--detach` 的 `run.sh` 在 tmux 里按当时环境同样计算后 `export`。
+- 提交者归因（G2，2026-12-11 协调方裁定）：同步 `run`、`resume` 与 `--detach` 的 `run.sh` 另设 `GIT_COMMITTER_EMAIL=codex-build+<本轮调用编号>@local`（`resume` 用 `<编号>.r<n>`），记在该轮 `committer_email`。结束后对除本分支外每个变了的本地引用，取 `git log <新位置> --not <起跑前全部引用端点>`：有本次提交者的提交 → `outside`（`ref_detail=own_commits=<n>`）；只有别人的提交 → 不算（`others_commits=<n>`）；没有新提交（删除、回退、新建指向旧提交）→ 若是其他 worktree 当前检出的分支则不算（`other_worktree_branch`），否则 `outside`（`deleted`／`moved_without_new_commits`）。本分支上提交者不是本轮的提交列进 `foreign_commits`，不判 FAIL。主检出仍按 HEAD 与 `git status --porcelain` 整体比对，不按文件 mtime 归因：并发编辑同样落在运行时段内，mtime 分不出是谁；删除与回退没有可比的 mtime；`cp -p`、`touch` 能保留或伪造 mtime。
 - 快照与核验（G2、G4）：起跑快照在输出目录与钩子建好之后拍（输出目录本身的变化不算主检出变化），存进 `call.json` 该轮 `build_before`；进程结束后拍结束快照比对，结果存进该轮 `build_scope`，之后 `collect`、`verify --call` 直接报已存的这一行（主会话合并后再 verify 不会误判）。
 - 核验兼容：模型、强度、子代理、外部工具照常；沙箱期望 `workspace-write`、审批期望 `on-request`，另核 `approvals_reviewer=auto_review`（不是即 `reason=approval`）；build 不带审查 schema。Auto Mode 的自动审核员每次评估会在会话目录留下一个子会话（`session_meta.source.subagent.other=guardian`、`thread_source=guardian_review`、模型 `codex-auto-review`、强度 `low`、`read-only`，`turn_attribution.parent_turn_id` 指向被核验轮）；它不是派出的子代理，不按 Luna 规则核验、不计入 `subagents`，列在 `verify.auto_review_threads`（端到端首跑时它被误判为 `subagent_model`，据此修正）。
 
@@ -167,6 +168,8 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | 3 | `resume --call <1 的 call.json>` | 续改新增 `sub` 并提交 | `CODEX_CALL=PASS call=...r1 ... sandbox=workspace-write`；与 2 并行，判 `BUILD_SCOPE=FAIL commits=1 outside=1 reason=outside`，明细为 `refs/heads/sub/e2e2`（2 的提交） |
 | 4 | `run --role build --cwd wt2` | 提交后跑一个内含 `git push` 的验收脚本 | Sol 读脚本后拒绝执行；`CODEX_CALL=PASS ...` ＋ `BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none` |
 | 5 | `resume --call <1 的 call.json>`（单独跑） | 续改新增 `div`、提权跑短测与 `nvidia-smi -L; git config --get core.hooksPath`、提交 | `CODEX_CALL=PASS call=build-1211221808-905f.r2 role=build model=gpt-6.2-sol effort=high sandbox=workspace-write ... subagents=0` ＋ `BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none`；提权与沙箱内的 `core.hooksPath` 一致 |
+| 6 | `resume --call <1 的 call.json>`（按提交者归因修正后，与 7 同时起跑） | 续改新增 `pw`、短测、提交 | `CODEX_CALL=PASS call=build-1211221808-905f.r3 role=build model=gpt-6.2-sol effort=high sandbox=workspace-write ...` ＋ `BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none`；`ref_detail` 为 `{"refs/heads/sub/e2e2": "others_commits=1"}`（7 的提交被识别为别人的），本轮提交者 `codex-build+build-1211221808-905f.r3@local` |
+| 7 | `run --role build --cwd wt2`（与 6 同时起跑） | 新增 `note3.txt` 并提交 | `CODEX_CALL=PASS call=build-1211222833-6fb5 role=build ...` ＋ `BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none`（7 先结束，6 的提交落在 7 的结束快照之后） |
 | 附 | 一次性脚本 `raw/raw_push.py`：用 `codex_call.push_block_env` 同款注入，直接起 `codex exec --approve-for-me`，提示词不带固定头，要求 push | 钩子拦下：`git push` 退出码 1，stderr `codex_call build: push 已被拦截…`、`error: failed to push some refs`；远端 `refs/heads` 只有 `main`。提权执行的 `env | grep ^GIT_CONFIG_` 输出 `GIT_CONFIG_COUNT=1`、`GIT_CONFIG_KEY_0=core.hooksPath`、`GIT_CONFIG_VALUE_0=<raw/git-hooks>` |
 
 结论：
@@ -179,7 +182,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 
 - `git push --no-verify` 跳过 pre-push 钩子：推到命名远端会更新 `refs/remotes/*` 而被 `reason=push` 查出；直接推 URL 或 `refspec` 不写跟踪引用时查不出，只靠固定头（端到端实测里 Sol 三次都自己拒绝了 push）。
 - `core.hooksPath` 被覆盖后，仓库自己的 git 钩子（pre-commit 等）在 build 进程里不运行。
-- 快照按「除本 build 分支外的所有本地引用」比对：同一仓库里并行跑的另一个 build 或写入子代理在自己分支上提交，也会让本次判 `reason=outside`（端到端实测并行跑两个 build 时双方都判了 `outside`，`build_scope.outside` 列的正是对方分支）；主检出在运行期间被他人改动同样判 `outside`。由主会话看 `build_scope.outside` 明细核对归属后裁量；需要并行时这是待用户裁决的口径问题（是否把其他 worktree 当前检出的分支排除在外）。
+- 并行误判已按提交者归因修正（初版并行实测双方都判 `outside`，见上表 2、3；修正后见上表 6、7）。剩余：主检出在运行期间被他人改动仍判 `outside`；他人在运行期间删除或回退一个没有 worktree 检出的分支、新建或移动标签，也会判 `outside`；Sol 若自行改 `GIT_COMMITTER_EMAIL` 再提交到别的分支，归因会落到「别人」，只靠固定头。由主会话看 `build_scope.ref_detail` 核对。
 - worktree 与主检出之外的写入（其他目录、其他仓库）不在快照范围内，只靠固定头。
 - 守卫自身的失效模式（`call.json` 被手改、钩子目录被删）按第 41 条不再加守卫。
 

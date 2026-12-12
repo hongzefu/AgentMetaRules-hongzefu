@@ -1345,16 +1345,37 @@ def build_snapshot(ctx: Dict[str, Any]) -> Dict[str, Any]:
     rc, cur = git_out(wt, "symbolic-ref", "--quiet", "--short", "HEAD")
     snap["worktree_branch"] = cur if rc == 0 else None
     snap["worktree_status"] = git_out(wt, "status", "--porcelain")[1]
+    # 各 worktree 当前检出的分支（判「引用被删除或回退」时，其他 worktree 自己的分支不算本次越界）
+    wts: Dict[str, Optional[str]] = {}
+    rc, wl = git_out(wt, "worktree", "list", "--porcelain")
+    if rc == 0:
+        for blk in wl.split("\n\n"):
+            path, br = None, None
+            for ln in blk.splitlines():
+                if ln.startswith("worktree "):
+                    path = os.path.realpath(ln[len("worktree "):])
+                elif ln.startswith("branch "):
+                    br = ln[len("branch "):]
+            if path:
+                wts[path] = br
+    snap["worktrees"] = wts
     return snap
+
+
+def build_email(call_id: str) -> str:
+    """本次 build 轮次注入的提交者邮箱；事后按它把其他引用上的新提交归因到本次调用。"""
+    return f"codex-build+{call_id}@local"
 
 
 def _dict_diff(a: Dict[str, str], b: Dict[str, str]) -> List[str]:
     return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
 
 
-def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
-    """结束后核验：(a) 主检出、其他本地引用、远端跟踪引用都没变；(b) 本分支从起点快进；
-    (c) 新提交 subject 以 sub/ 开头；(d) 列出没提交的残留文件。"""
+def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any],
+                  email: Optional[str] = None) -> Dict[str, Any]:
+    """结束后核验：(a) 主检出没变、其他本地引用没有本次提交者的新提交且没被本次删除或回退、远端跟踪引用没变；
+    (b) 本分支从起点快进；(c) 新提交 subject 以 sub/ 开头；(d) 列出没提交的残留文件。
+    其他引用按提交者归因（2026-12-11 协调方裁定）：同仓库并行的其他 build／写入代理的提交不算本次越界。"""
     wt = ctx["worktree"]
     reasons: List[str] = []
     outside: List[str] = []
@@ -1362,9 +1383,36 @@ def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, 
         outside.append("main_head")
     if before.get("main_status") != after.get("main_status"):
         outside.append("main_status")
-    local = _dict_diff(before.get("local_refs") or {}, after.get("local_refs") or {})
+    bl, al = before.get("local_refs") or {}, after.get("local_refs") or {}
+    # 起跑前已知的全部提交端点：比它们新的提交才算「运行期间新增」
+    known = sorted({v for v in list(bl.values()) + list((before.get("remote_refs") or {}).values()) if v}
+                   | ({before["build_tip"]} if before.get("build_tip") else set()))
+    own_wt = os.path.realpath(wt)
+    other_branches = {br for snap in (before, after) for path, br in (snap.get("worktrees") or {}).items()
+                      if br and path != own_wt}
+    ref_detail: Dict[str, str] = {}
+    for name in _dict_diff(bl, al):
+        new_sha = al.get(name)
+        mine, others = 0, 0
+        if new_sha:
+            _, log = git_out(wt, "log", "--format=%H%x00%ce", new_sha, "--not", *known)
+            for ln in log.splitlines():
+                _, _, ce = ln.partition("\x00")
+                if email and ce == email:
+                    mine += 1
+                else:
+                    others += 1
+        if mine:
+            outside.append(name)
+            ref_detail[name] = f"own_commits={mine}"
+        elif new_sha and others:
+            ref_detail[name] = f"others_commits={others}"  # 别人的提交，不算本次越界
+        elif name in other_branches:
+            ref_detail[name] = "other_worktree_branch"  # 删除或回退的是其他 worktree 检出的分支
+        else:
+            outside.append(name)
+            ref_detail[name] = "deleted" if not new_sha else "moved_without_new_commits"
     remote = _dict_diff(before.get("remote_refs") or {}, after.get("remote_refs") or {})
-    outside += local
     if remote:
         reasons.append("push")
     if outside:
@@ -1378,23 +1426,31 @@ def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, 
         if git_out(wt, "merge-base", "--is-ancestor", start, tip)[0] != 0:
             reasons.append("history")
         else:
-            _, log = git_out(wt, "log", "--format=%H%x00%s", f"{start}..{tip}")
+            _, log = git_out(wt, "log", "--format=%H%x00%ce%x00%s", f"{start}..{tip}")
             for ln in log.splitlines():
-                sha, _, subj = ln.partition("\x00")
-                commits.append({"sha": sha, "subject": subj})
+                sha, _, rest = ln.partition("\x00")
+                ce, _, subj = rest.partition("\x00")
+                commits.append({"sha": sha, "committer_email": ce, "subject": subj})
             if any(not c["subject"].startswith("sub/") for c in commits):
                 reasons.append("subject")
+    # 本分支上提交者不是本次调用的提交：在 leftovers 之外另列，不判 FAIL
+    foreign = [c for c in commits if email and c["committer_email"] != email]
     leftovers = porcelain_paths(after.get("worktree_status") or "")
     verdict = "FAIL" if reasons else "PASS"
     line = (f"BUILD_SCOPE={verdict} commits={len(commits)} outside={len(outside)} leftovers={len(leftovers)} "
             f"reason={','.join(reasons) or 'none'}")
     return {"verdict": verdict, "reasons": reasons, "line": line, "commits": commits, "outside": outside,
-            "leftovers": leftovers, "start": start, "tip": tip, "checked_at": time.time()}
+            "ref_detail": ref_detail, "foreign_commits": foreign, "leftovers": leftovers,
+            "start": start, "tip": tip, "committer_email": email, "checked_at": time.time()}
 
 
-def push_block_env(hooks_dir: Path, base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """G3：子进程环境里追加一条 core.hooksPath=<只含 pre-push 钩子的目录>；已有的 GIT_CONFIG_COUNT 接着往后编号。"""
+def push_block_env(hooks_dir: Path, base: Optional[Dict[str, str]] = None,
+                   email: Optional[str] = None) -> Dict[str, str]:
+    """G3：子进程环境里追加一条 core.hooksPath=<只含 pre-push 钩子的目录>；已有的 GIT_CONFIG_COUNT 接着往后编号。
+    G2 归因：给了 email 时另设 GIT_COMMITTER_EMAIL（本轮提交的提交者，事后据此区分本次与他人的提交）。"""
     env = dict(os.environ if base is None else base)
+    if email:
+        env["GIT_COMMITTER_EMAIL"] = email
     try:
         n = int(env.get("GIT_CONFIG_COUNT") or 0)
     except ValueError:
@@ -1437,7 +1493,7 @@ def build_scope_for_turn(cpath: Path, idx: int, ended: bool = False) -> Optional
         scope = {"verdict": "FAIL", "reasons": ["no_snapshot"],
                  "line": "BUILD_SCOPE=FAIL commits=0 outside=0 leftovers=0 reason=no_snapshot"}
     else:
-        scope = build_compare(ctx, before, build_snapshot(ctx))
+        scope = build_compare(ctx, before, build_snapshot(ctx), rec.get("committer_email"))
     update_call(cpath, lambda c: c["turns"][idx].update(build_scope=scope))
     return scope
 
@@ -1552,6 +1608,7 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
         ctx = dict(ctx, hooks_dir=str(write_hooks(out)))
         call["build"] = ctx
         call["turns"][0]["build_before"] = build_snapshot(ctx)
+        call["turns"][0]["committer_email"] = build_email(call_id)
     write_json(out / "call.json", call)
     return call_id, out, call
 
@@ -1643,6 +1700,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 "export \"GIT_CONFIG_KEY_$n=core.hooksPath\"",
                 f"export \"GIT_CONFIG_VALUE_$n=\"{q(str(hooks))}",
                 "export GIT_CONFIG_COUNT=$((n + 1))",
+                f"export GIT_COMMITTER_EMAIL={q(build_email(call_id))}",
             ]
         script = "\n".join([
             "#!/bin/bash",
@@ -1679,7 +1737,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     pending = out / "report.pending.md"
     argv = exec_argv(used, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], pending,
                      auto=is_build)
-    env = push_block_env(Path(hooks)) if is_build else None
+    env = push_block_env(Path(hooks), email=build_email(call_id)) if is_build else None
     with open(out / "prompt.full.md", "rb") as fin, open(out / "events.jsonl", "wb") as fev, \
             open(out / "stderr.log", "wb") as ferr:
         try:
@@ -1980,6 +2038,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
                "reviewer": spec.get("reviewer"), "cwd": first_cwd, "exit_code": None, "status": "running"}
         if before is not None:
             rec["build_before"] = before
+            rec["committer_email"] = build_email(rid)
         c["turns"].append(rec)
         return n, rid
     n, rid = update_call(cpath, alloc)  # 加锁分配轮次，并发 resume 得到不同的 .r<n>
@@ -1990,7 +2049,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
         # exec resume 不收 --approve-for-me 与 -C，须放在 exec 层（codex-cli 0.177.1 实测）
         argv = [codex_bin(), "exec", "--approve-for-me", "-C", call["workdir"], "resume", thread, "-m", model,
                 "-c", f'model_reasoning_effort="{effort}"', "--skip-git-repo-check", "--json", "-o", str(report), "-"]
-        env = push_block_env(Path(ctx["hooks_dir"])) if ctx and ctx.get("hooks_dir") else None
+        env = push_block_env(Path(ctx["hooks_dir"]), email=build_email(rid)) if ctx and ctx.get("hooks_dir") else None
     else:
         argv = [codex_bin(), "exec", "resume", thread, "-m", model, "-c", f'model_reasoning_effort="{effort}"',
                 "-c", 'approval_policy="never"', "-c", 'sandbox_mode="read-only"', "--skip-git-repo-check", "--json",

@@ -1709,6 +1709,8 @@ class TestBuild(Base):
         self.assertIn("GIT_CONFIG_KEY_1=core.hooksPath", dump)
         self.assertIn(f"GIT_CONFIG_VALUE_1={hooks}", dump)
         self.assertIn("push_rc=1", dump, "pre-push 钩子应拦下 push")
+        call_id = cc.read_json(cpath)["call_id"]
+        self.assertEqual(self.git(self.wt, "log", "-1", "--format=%ce"), f"codex-build+{call_id}@local")
         self.assertEqual(self.git(self.remote, "for-each-ref", "refs/heads"), self.git(
             self.remote, "for-each-ref", "refs/heads/main"), "远端不应出现 sub/t")
         call = cc.read_json(cpath)
@@ -1763,6 +1765,51 @@ class TestBuild(Base):
 
     def test_bad_subject(self):
         self.scope(self.commit_sh("fix: 没有前缀"), r"BUILD_SCOPE=FAIL commits=1 outside=0 leftovers=0 reason=subject")
+
+    # ---- G2 按提交者归因（2026-12-11 协调方裁定：并行的其他 build 不算本次越界）
+    def other_wt(self):
+        wt2 = self.tmp / "wt2"
+        self.git(self.main, "worktree", "add", "-q", "-b", "sub/o", str(wt2))
+        self.git(self.main, "branch", "side")
+        return wt2
+
+    def test_other_branches_committed_by_others_pass(self):
+        wt2 = self.other_wt()
+        os.environ["FAKE_CODEX_SHELL"] = (
+            self.commit_sh() + f" && GIT_COMMITTER_EMAIL=other@x git -C {wt2} commit -q --allow-empty -m 'sub/o: 别人'"
+            " && c=$(GIT_COMMITTER_EMAIL=other@x git commit-tree HEAD^{tree} -p side -m m)"
+            " && git update-ref refs/heads/side $c")
+        rc, out = self.build()
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none", rc, 0)
+        d = cc.read_json(self.only_call_json())["turns"][0]["build_scope"]["ref_detail"]
+        self.assertEqual(d, {"refs/heads/side": "others_commits=1", "refs/heads/sub/o": "others_commits=1"})
+
+    def test_other_branch_committed_by_this_call_fails(self):
+        wt2 = self.other_wt()
+        self.scope(f"git -C {wt2} commit -q --allow-empty -m 'sub/o: 本次越界'",
+                   r"BUILD_SCOPE=FAIL commits=0 outside=1 leftovers=0 reason=outside")
+
+    def test_deleted_or_rewound_refs(self):
+        wt2 = self.other_wt()
+        self.git(wt2, "commit", "-q", "--allow-empty", "-m", "sub/o: 先有一个")
+        # 回退其他 worktree 检出的分支不算；删除没人检出的分支算
+        os.environ["FAKE_CODEX_SHELL"] = "git update-ref refs/heads/sub/o refs/heads/sub/o~1"
+        rc, out = self.build()
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=0 outside=0 leftovers=0 reason=none", rc, 0)
+        shutil.rmtree(self.out)
+        os.environ["FAKE_CODEX_SHELL"] = "git branch -q -D side"
+        rc, out = self.build()
+        self.assert_line(out, r"BUILD_SCOPE=FAIL commits=0 outside=1 leftovers=0 reason=outside", rc, 1)
+        self.assertEqual(cc.read_json(self.only_call_json())["turns"][0]["build_scope"]["ref_detail"],
+                         {"refs/heads/side": "deleted"})
+
+    def test_foreign_commit_on_build_branch_listed(self):
+        os.environ["FAKE_CODEX_SHELL"] = (self.commit_sh() + " && echo y >> f.txt && git add f.txt && "
+                                          "GIT_COMMITTER_EMAIL=other@x git commit -qm 'sub/t: 别人的'")
+        rc, out = self.build()
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=2 outside=0 leftovers=0 reason=none", rc, 0)
+        sc = cc.read_json(self.only_call_json())["turns"][0]["build_scope"]
+        self.assertEqual([c["subject"] for c in sc["foreign_commits"]], ["sub/t: 别人的"])
 
     def test_leftovers_listed_not_failed(self):
         os.environ["FAKE_CODEX_SHELL"] = self.commit_sh() + " && echo t > tmp.txt"
@@ -1836,6 +1883,7 @@ class TestBuild(Base):
         self.assertIn("GIT_CONFIG_KEY_1=core.hooksPath", dump)
         self.assertIn(f"GIT_CONFIG_VALUE_1={cpath.parent / 'git-hooks'}", dump)
         self.assertIn("--approve-for-me", self.exec_calls()[0])
+        self.assertIn("GIT_COMMITTER_EMAIL=", (cpath.parent / "run.sh").read_text())
         rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "5", "--subagent-wait", "0")
         self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=build .*", rc, 0)
         self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none")
