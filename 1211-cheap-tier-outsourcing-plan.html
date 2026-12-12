@@ -349,5 +349,31 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <li>完工后在本文件末尾追加「实施中调整」与实测结果，不改写上文。</li>
 </ul>
 
+
+<h2>八　实施结果与实施中调整（2026-12-12 追加）</h2>
+<p>合并提交 <code>9cc2ac1</code> 已推送。判定行与验收原始记录见 <code>docs/1211-cheap-tier-outsourcing/acceptance.md</code>。</p>
+<table>
+<tr><th>项</th><th>结果</th></tr>
+<tr><td>合并前审查</td><td>第一轮 sonnet 通过、Sol 7 条，续改六处；第二轮 sonnet 通过、Sol 4 条；第 40 条由独立 opus 判定 4 条均为极端、无必须修，记入已知局限</td></tr>
+<tr><td>合并后</td><td><code>POST_MERGE_REVIEW=PASS</code>（sonnet 与 Sol 均 0 条）；<code>REPO_CHECKS=PASS</code>；<code>CODEX_CALL_TESTS=PASS n=149</code>；<code>TEXT_CONSISTENCY=PASS leftovers=0</code></td></tr>
+<tr><td>配置</td><td><code>BASH_CAP_LIVE=PASS</code>；<code>CONCURRENCY_SET sub=256 wf=256</code>（只读回）</td></tr>
+<tr><td>行为验收</td><td><code>BEHAVIOR_3Q dispatch=1 q2_by=haiku q3_first=main q3_rerun_by_haiku=0 q3_redispatch=0 reviewed=0 takeover=none</code>，与预期不完全相符</td></tr>
+</table>
+<p><strong>实施中调整</strong></p>
+<ul>
+<li>开工前审查后出第 3 版：可写集合由 20 个更正为 19 个，其余为文字统一。</li>
+<li>实施期间 main 被另一会话推进到 <code>1a4bb0b</code>（新增第 43 条），与本次改动无文本冲突，合并后审查确认两者相容。</li>
+<li>续改时在 <code>rules/26.md</code> 的 T4「匹配」后加了确定性脚本与 haiku 的分工括注，该处不再与措辞表逐字相同。</li>
+<li>回流一步实际无事可做：本次没有改到全局入口块。</li>
+<li>行为验收第三题出题有误（输入不存在，主会话一条命令即可发现，不该派），补测一场后仍未触发「haiku 失败交回」路径。</li>
+</ul>
+<p><strong>遗留</strong></p>
+<ul>
+<li>「haiku 失败后交回、主会话接手、不重派」未被实际触发过，未验证。</li>
+<li>一次性探索脚本交 haiku 在条文里是「可」而非默认；补测中主会话打算自己写并送 Sol 审。是否改成默认，待用户定。</li>
+<li>主会话对 haiku 脚本产物做全量重算式核对，削弱了节省效果。</li>
+<li>两周后复测（以 <code>9cc2ac1</code> 的提交时间为界）尚未做。</li>
+</ul>
+
 </body>
 </html>

@@ -1,0 +1,61 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "rules/39.md",
+      "anchor": "第 19 行「何时调用」第 ⑤ 项，REVIEW_TIP 12e51553b9da7d29a41ffa38ee0f2da8a5b4582a",
+      "quote": "独立的跨文件检索、批量材料、复杂日志、需要核实的否定结论，自动用 explore",
+      "reason": "计划 05 节行为题①要求 Claude 把三个目录的 worktree 检索分片交给 Haiku。rules/26.md 第 12 行也要求同批派 Haiku，但这里及 skills/codex-call/SKILL.md 第 34 行又要求同一跨文件检索自动调用 Luna。按两条执行会重复派发，只按本条执行则会跳过行为验收要求的 Haiku 批次。",
+      "severity": "major",
+      "suggestion": "在第 39 条和技能中写清 explore 与第 26 条默认派发的衔接，同一检索分片只派一次，并保留行为题①的 Haiku 默认路径。"
+    },
+    {
+      "file": "rules/26.md",
+      "anchor": "第 16 行「探索、检索、定位、日志与信息读取」",
+      "quote": "覆盖不全时按目录、关键词或日志分片再派小模型",
+      "reason": "只读探索交回「未覆盖部分」后，这句和 rules/claude/agents.md 第 5 行仍要求补派。计划 03.1 节与 rules/33.md 第 4 行要求可选材料到用时舍弃、必需材料由主会话只补关键缺口。对同一份部分完成的回报照旧句执行，会为已经不影响结论的材料追加派发并等待，违反 K2。",
+      "severity": "major",
+      "suggestion": "把两处无条件补派改成按用途处理缺口，并与第 33 条的到用时处理一致。"
+    },
+    {
+      "file": "rules/26.md",
+      "anchor": "第 18 行「一次性探索脚本交 haiku」",
+      "quote": "用途限于检索、统计、匹配、临时诊断、对拍、制表",
+      "reason": "计划 03.3 节的「复杂匹配」规定了实际分工。精确对应、集合差、去重、归一化和排序由确定性脚本完成，只有余下歧义交 Haiku 判断，并保留未匹配集合。发布后的条文只列「匹配」，主会话照此委派时可以让 Haiku 直接判断整批条目的对应关系，交回的结果可能遗漏未匹配条目。",
+      "severity": "major",
+      "suggestion": "在 T4 的匹配用途后补上 03.3 节已批准的分工和未匹配集合要求。"
+    },
+    {
+      "file": "rules/claude/workflow.md",
+      "anchor": "第 8 行「并发上限」及第 14 行「本机全局配置的检查与对齐」",
+      "quote": "每个接入本正本的仓库（含正本本身）提交一份项目级 `.claude/settings.json`；写进全局后，本机所有目录、包括未接入正本的目录都生效",
+      "reason": "计划 03.8 节和风险表明确记录，其他已接入项目仍可保留项目级 Workflow 50，直到各项目自行更新。代理在这类仓库普通开工时，可能把新规则当作本轮必须提交项目配置的授权，或只改机器级配置就把该仓库报告为已生效 256。前者超出计划范围，后者与计划明示的该仓库实际状态不符。",
+      "severity": "major",
+      "suggestion": "写清本轮对齐的是机器级配置和正本仓库配置。其他已接入项目按自身更新节奏处理，并按实际会话证据报告生效值。"
+    },
+    {
+      "file": "rules/claude/startup.md",
+      "anchor": "第 36 行「开工检查与对齐」的 `jq -r` 命令",
+      "quote": "应依次为 `256`、`256`、`head`、`2000`",
+      "reason": "普通开工按文档运行该命令时，`jq -r` 会把 JSON 字符串 `\"256\"` 和数字 `256` 都打印成 `256`，也会把字符串 `\"2000\"` 和数字 `2000` 都打印成 `2000`。机器配置若把这些值写成了相反的类型，代理会按示例读回并误报已对齐，跳过 T9 要求的修正。",
+      "severity": "major",
+      "suggestion": "让文档中的检查命令直接比较四个 JSON 值及其类型，读回时沿用同一检查。"
+    },
+    {
+      "file": "rules/claude/startup.md",
+      "anchor": "第 36 行「开工检查与对齐」末句",
+      "quote": "配置只对之后新开的会话生效。",
+      "reason": "普通开工修正 `worktree.baseRef` 后，同一会话进入写入代理派发。这里要求把设置视为下次会话才生效，而 rules/claude/agents.md 第 19 行明确说该键「设后对当前会话即时生效」。代理照启动细则会误把同轮派发视为受阻，并将工作推迟到新会话。",
+      "severity": "major",
+      "suggestion": "按键写明生效时点，将 `worktree.baseRef` 与派发细则的既有口径对齐。"
+    },
+    {
+      "file": "Git 提交说明",
+      "anchor": "12e51553b9da7d29a41ffa38ee0f2da8a5b4582a，正文第 5 行「验证命令与判定行」",
+      "quote": "验证命令与判定行：git diff --check（无输出）；sync_rules.py lint --canon-rev <TIP>；py_compile scripts/*.py；bash -n templates/*.sh templates/*.sbatch",
+      "reason": "提交前缀、目标和文件清单齐全。验证段列了部分命令和 grep 计数，但没有计划 06 节阶段 1 要求的实际 `REPO_CHECKS` 判定，也未交代 README 第 118、120 行对应检查的结果。主会话按 rules/claude/agents.md 第 21 行验收提交正文时，无法从这段记录判定 S1 的六项自查是否全部执行并通过。",
+      "severity": "major",
+      "suggestion": "按阶段 1 的实际输出补齐六项检查状态和 `REPO_CHECKS` 判定，明确标出未执行或仅供参考的项目。"
+    }
+  ]
+}

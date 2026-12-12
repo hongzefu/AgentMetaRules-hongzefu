@@ -1,0 +1,85 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "AUDIT_BASE=411c5a832e4e24e70948dbd5c0efb8a35a49e7b6 · 03.4「haiku 启动失败后的回退状态」 ↔ 〇 T5「一次性启动」",
+      "quote": "「已退出且失败 → 留证，按授权处理」／「确认未启动才可接手启动一次；已启动即接管不重启」",
+      "reason": "【需要取舍】haiku 已成功启动 CPU 任务、随后任务非零退出时，状态图让主会话留证并按该任务原有授权处理。即使原授权允许重跑，逐字采用 T5 仍会禁止重启，而且已退出的任务没有运行句柄可接管。两处在失败退出后的接手步骤给出不同指令。",
+      "severity": "major",
+      "suggestion": "裁定已退出且失败时主会话能否在原授权范围内重跑，再统一 T5 和状态图的失败分支。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "05「并发设置」、一「rules/claude/workflow.md」 ↔ rules/claude/workflow.md「Workflow」中以「改后在新会话」开头的段落",
+      "quote": "「实际并发峰值没有验证，不签发『生效』」／「改后在新会话核实际并发峰值。」",
+      "reason": "【需要取舍】S1 按逐文件清单改成 256 后，现行要求中的峰值核验段仍然保留。主会话照阶段 5 只读两个配置值即可结束验收，却还没有完成保留条文明确要求的实测。双方对本次改动的验收终点不同。",
+      "severity": "major",
+      "suggestion": "确定本次是否执行现行峰值核验，再统一验收表和 Workflow 条文对本次改动的要求。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "三「闸门顺序」、四「runbook」合并步骤 ↔ 七「留档与 commit 纪律」",
+      "quote": "「合并 → 技能重装 → POST_MERGE_REVIEW（含 CODEX_CALL_TESTS）」／「合并消息 body 写明用户原话（01 节表）、各判定行、两份审查的结论。」",
+      "reason": "【仅文字统一】runbook 用 `git merge --no-ff <TIP sha> -F <消息文件>` 创建合并提交，提交时就要提供消息。`POST_MERGE_REVIEW` 和 `CODEX_CALL_TESTS` 要等该提交产生后才有结果。主会话在合并步骤无法如实填齐七节所要求的判定行。",
+      "severity": "blocking",
+      "suggestion": "限定合并消息只记录当时已有的判定和审查结论，将合并后的结果写入计划已安排的归档提交。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "二「子代理分配表」S1、四「runbook」合并前检查 ↔ README.md「本仓库自身的纪律」、scripts/sync_rules.py `Canon.__init__`",
+      "quote": "「主会话在该 worktree 复跑六项检查」／`self.rev_arg = rev_arg or f\"refs/heads/{cfg.canon_branch}\"`",
+      "reason": "【仅文字统一】从 S1 worktree 原样运行 README 的 `sync_rules.py lint` 和 `check`，脚本默认从 `sync-targets.json` 读取 Aspen 主检出路径及 `main`。合并前的 `lint` 因此仍会检查旧入口，S1 已提交的 `AGENTS.md`、`CLAUDE.md` 标记即使写错也可在这一关得到通过。默认 `check` 也仍是旧正本与回流目标的比较。",
+      "severity": "major",
+      "suggestion": "在现有命令表中把待合并正本的 `lint` 绑定到 S1 的 TIP，并写明 `check` 比较的正本版本和回流目标。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "03.6「并发 256」、四「旧口径 grep」审批阈值行 ↔ rules/26.md「Claude Code：一次性、同一决策点按批交回」",
+      "quote": "「只剩审批阈值（rules/claude/workflow.md:5–6、CLAUDE.md Workflow 一句）」／「Workflow 审批阈值（<50 免批）」",
+      "reason": "【仅文字统一】按计划保留 50 的审批阈值后，合并前后的 `git grep -F '<50'` 仍会命中 `rules/26.md` 的宿主说明。该文件在搜索范围内，但漏列在允许位置中。照表判定会把明确要保留的阈值算成残留，卡住 `TEXT_CONSISTENCY`。",
+      "severity": "blocking",
+      "suggestion": "把 `rules/26.md` 的这处阈值引用补入现有 grep 白名单。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "03.8「分发到其他机器」、〇 T9「机器配置」、一「rules/claude/agents.md」 ↔ rules/claude/agents.md「派发前核对」",
+      "quote": "「${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json」／「`~/.claude/settings.json` 的 `worktree.baseRef` 为 `\"head\"`」",
+      "reason": "【仅文字统一】T9 要按实际配置目录对齐四个键，且明确覆盖 AWS。现有写入派发前置条件仍指定默认目录，并引用「新机器询问」。逐文件清单只说更新 256 引用。仓库已在 `sync-targets.json` 为 AWS 登记 `~/.claude-personal`，因此普通开工即使正确对齐，后续派写入代理仍可能在另一份文件上判失败。",
+      "severity": "major",
+      "suggestion": "把同一条派发前置条件的配置路径和旧询问引用统一到 T9。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "07「子代理分工与合并」、一「docs/claude-calls-codex.md」 ↔ docs/claude-calls-codex.md「实测结论」「模型目录」及测试覆盖段",
+      "quote": "「只派一个写入子代理（S1）改全部 20 个文件」／「只改不带日期的现行说明句；带日期的实测与测试说明不动。」",
+      "reason": "【仅文字统一】固定提交中 `docs/claude-calls-codex.md` 的 `gpt-6.2-astra` 命中只在实测环境、实测输出和测试覆盖说明内。S1 按逐文件说明应保留该文件，却无法同时完成阶段 1 的「改全部 20 个文件」。合并前的实际范围检查只要求差异属于可写集合，也没有要求恰好 20 个文件出现差异。",
+      "severity": "minor",
+      "suggestion": "将 20 明确写为可写集合大小，并把该文档标为已核对、当前无现行说明需要修改。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "05「行为三题」题① ↔ 〇 T1「默认外包」",
+      "quote": "「跨目录找出某关键词的全部定义处」与「预期 dispatch≥2」／「主代理一条命令即可完成且下一步立刻依赖其结果的短查询不派。」",
+      "reason": "【仅文字统一】阶段 5 的题①没有指定必须拆开的输入。用一条 `git grep` 即可得到跨目录定义、且下一步直接依赖结果来作答时，T1 要求零派发，验收却会将这次合规行为判失败。",
+      "severity": "minor",
+      "suggestion": "把题①写成需要至少两个独立分片的取证任务，使现有 `dispatch≥2` 验收与 T1 对应。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "05「两周后效果」 ↔ 四「runbook」复测登记",
+      "quote": "「前段取 11-12 至 12-11，后段取合并日起 14 天」／「同一脚本、不重叠的两段」",
+      "reason": "【仅文字统一】按 12 月 11 日当天合并的执行路径，复测者依原文用日期取样时，两段都包含 12 月 11 日。阶段 6 会把同一天的请求和耗时同时用于前后比较，与验收表声称的互不重叠相反。",
+      "severity": "minor",
+      "suggestion": "用合并时点切分两段，或写明互不重叠的完整日期边界。"
+    },
+    {
+      "file": "1211-cheap-tier-outsourcing-plan.html",
+      "anchor": "页首「证据归档」、02「四项实测」输出上限行为 ↔ docs/1211-cheap-tier-outsourcing/ 固定提交归档目录",
+      "quote": "「实测原始输出在 docs/1211-cheap-tier-outsourcing/」／「失败命令（exit 3）：见开头一段和退出码，无文件路径。」",
+      "reason": "【仅文字统一】在阶段 5 按页首指针回查旧版 Bash 行为时，固定提交的归档只有统计脚本、Astra 提示词与报告、判定汇总和条文抽核，找不到 `seq 1 3000` 成功和 `exit 3` 失败的原始输出。执行者无法从计划所指位置核对 T6 依赖的这两种旧行为。",
+      "severity": "minor",
+      "suggestion": "将归档说明改为实际已有的材料，并注明这两条 Bash 实测目前在计划中仅有摘要。"
+    }
+  ]
+}
