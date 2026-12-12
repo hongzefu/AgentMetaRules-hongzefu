@@ -1,12 +1,12 @@
 # CLAUDE.md
 
-本文件是 Claude Code 的入口：下一行 `@AGENTS.md` 导入本仓库通用规则与项目规则；标记块内是正本 `CLAUDE.md` 通用块（Claude Code 独有机制）的逐字副本，由子模块 `.agentmetarules/` 里的 `sync_rules.py self-apply` 填入（`AGENTS.md` 第 25、29 条）、不得手改；项目专属补充写在标记块之后。两份文件冲突时一律以 `AGENTS.md` 为准。
+本文件是 Claude Code 的入口。下面的导入加载本仓库的 AGENTS.md。模板的全零 src 表示尚未填入正本，blob 是占位文字的哈希。标记块由 .agentmetarules/ 内的同步器从正本填入，项目专属补充在块外。各动作先从 .agentmetarules/rules/claude/ 读取同版本细则，冲突时以项目 AGENTS.md 的明示覆盖为准。
 
 @AGENTS.md
 
-<!-- AGENTMETARULES:BEGIN common-claude src=<正本 sha> blob=<块 blob> -->
+<!-- AGENTMETARULES:BEGIN common-claude src=0000000000000000000000000000000000000000 blob=065158022a84f8bbc9ca94bbd7d6b40d511a59e9 -->
 （由 sync_rules.py self-apply 填入，勿手改）
-<!-- AGENTMETARULES:END common-claude -->
+<!-- AGENTMETARULES:END common-claude src=0000000000000000000000000000000000000000 blob=065158022a84f8bbc9ca94bbd7d6b40d511a59e9 -->
 
 ## 项目专属补充
 
