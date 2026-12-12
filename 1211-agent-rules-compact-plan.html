@@ -1,8 +1,9 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentMetaRules 精简方案与完整候选正文</title><style>*{box-sizing:border-box}html{scroll-padding-top:74px}body{margin:0;background:#f7f8f6;color:#172f37;font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}a{color:#08664e;text-underline-offset:4px}header{background:#0c3036;color:white}header>div,main,nav>div{max-width:1120px;margin:auto;padding:0 32px}header>div{padding-block:42px 39px}.kicker,small,.id,code{font:600 13px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.04em}.kicker{color:#92debf}.title{font-size:clamp(30px,4.6vw,54px);font-weight:720;line-height:1.26;margin:16px 0}header p{margin:0;color:#d0e6e4;font-size:17px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:24px 0 2px}.metrics>div{border-top:1px solid #477475;padding-top:14px;color:#bcd3d4;font-size:14px}.metrics b{display:block;font:600 27px/1.45 Menlo,monospace;color:white}nav{background:white;border-bottom:1px solid #d4ded9;position:sticky;top:0;z-index:4}nav>div{display:flex;gap:24px;overflow:auto;white-space:nowrap;align-items:center;height:56px}nav a{text-decoration:none;font-size:14px;font-weight:620}nav a:hover{color:#ad471c}main{padding-bottom:100px}h1{font-size:22px;color:#096b53;padding:28px 0 12px;border-bottom:2px solid #096b53;margin:0 0 20px}h2{font-size:25px;line-height:1.45;margin:39px 0 14px;letter-spacing:-.02em}h3{margin-top:22px;font-size:18px}p{margin:12px 0}section>p{max-width:90ch}.paper,.box,details{border:1px solid #d8e1de;background:white;border-radius:10px;margin:12px 0}.box,.paper{padding:18px 24px}.paper{background:#edfaf3;border-color:#bcdfce}.alert{background:#fff5e7;border-left:4px solid #ac5e15;padding:15px 20px;margin:16px 0}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#ecf0ed;padding:12px;border-radius:10px}button,input{border:1px solid #b9cdc4;background:white;border-radius:6px;color:#163c38;font:inherit;font-size:14px;padding:8px 13px}button{cursor:pointer}button:hover,button[aria-pressed=true]{background:#0b664f;color:white}input{flex:1;min-width:180px}.id{background:#e3f3eb;color:#0b664f;padding:4px 8px;border-radius:5px;margin-right:12px}summary{padding:14px 18px;cursor:pointer;font-weight:640}summary::marker{color:#0b795a}.rule{padding:0 20px 12px;border-bottom:1px solid #d6e0dc}article{padding:14px 0 0}article:last-child .rule{border:0}.rule p{margin:6px 0}.rule small{color:#427069;font-weight:500}.rule details{border:0;margin:0;background:#f6f8f7}.rule summary{font-size:13px;padding:5px 10px;color:#42645b}.row{display:flex;align-items:center;gap:4px}.row strong{font-size:18px}.row span:last-child{font-size:12px;color:#5d736e;margin-left:auto}.plain{white-space:pre-wrap;margin:0;font-size:15px;line-height:1.8}pre{white-space:pre-wrap;word-break:break-word;background:#14333b;color:#e3f1ec;font:13px/1.72 ui-monospace,Menlo,monospace;padding:18px;border-radius:8px}details pre{margin:0 10px 10px;max-height:540px;overflow:auto}.scroll{overflow:auto;margin:18px 0;border:1px solid #d8e1de;border-radius:9px}table{border-collapse:collapse;width:100%;background:white;font-size:14.5px;line-height:1.68;text-align:left}td,th{padding:12px 15px;vertical-align:top;border-bottom:1px solid #e2e9e6}th{background:#e7efeb;color:#23534b}td:first-child{font-weight:630;color:#16594b;width:20%}tr:last-child td{border:0}tr:hover td{background:#f3faf7}details>.plain{margin:0 20px 20px}.muted{color:#4e656b;font-size:14px}#list{background:white;border:1px solid #d8e1de;border-radius:10px;margin-top:14px}.label{font-size:13px;font-weight:650;color:#056750}figure{margin:15px 0}figure svg{display:block;width:100%;height:auto}footer{margin-top:30px;border-top:1px solid #c6d7d0;padding-top:16px}a:focus,button:focus,input:focus,summary:focus{outline:3px solid #df9753;outline-offset:2px}@media(max-width:700px){body{font-size:15px}header>div,main,nav>div{padding-inline:16px}.metrics{gap:8px}.metrics b{font-size:19px}.metrics>div{font-size:12px}h2{font-size:21px}nav>div{gap:16px}.box,.paper{padding:13px}.rule{padding-inline:12px}.row span:last-child{display:none}td,th{padding:9px;font-size:13px}td:first-child{width:22%}.plain{font-size:14px}table{min-width:490px}figure{overflow:auto}figure svg{min-width:675px}}@media print{nav,.bar,button{display:none}body{background:white;color:black;font-size:11pt}header{background:white;color:#123}header p,.metrics b,.metrics>div,.kicker{color:#123}article,tr,figure{break-inside:avoid}h2,h3{break-after:avoid}details pre{max-height:none}.scroll{overflow:visible}main,header>div{padding:0}pre{background:#eee;color:black}}</style></head><body id="top">
-<header><div><div class="kicker">AgentMetaRules　 /　 2026.12.11 美东　 /　 供审阅，未部署</div><div class="title">规则精简方案与完整候选正文</div><p>把每次都要遵守的限制写在入口，具体操作到用时再读。下方可逐条对照现行原文。</p>
+<header><div><div class="kicker">AgentMetaRules　 /　 2026.12.11 美东　 /　 已发布，附实际入口与验收</div><div class="title">规则精简方案与上线验收</div><p>把每次都要遵守的限制写在入口，具体操作到用时再读。第 13 节是已发布版本，其余为原方案快照。</p>
 <div class="metrics"><div><b>43 / 43</b>原编号全部保留</div><div><b>14,221</b>候选共用正文 · 字节</div><div><b>≤ 70 KiB</b>单端试点文件量目标</div></div></div></header>
-<nav><div><a href="#top">总览</a><a href="#s03">精简全文</a><a href="#host">Claude 专属</a><a href="#global">全局入口</a><a href="#check">实测与审查</a><a href="#s07">文件迁移</a><a href="#s09">验证手册</a><a href="#s11">发布与回退</a></div></nav>
+<nav><div><a href="#top">总览</a><a href="#live">已发布正文与验收</a><a href="#s03">原稿全文</a><a href="#host">Claude 专属</a><a href="#global">全局入口</a><a href="#check">实测与审查</a><a href="#s07">文件迁移</a><a href="#s09">验证手册</a><a href="#s11">发布与回退</a></div></nav>
 <main>
+<style>@media(max-width:700px){#live table{min-width:0;table-layout:fixed}#live td:first-child,#live th:first-child{width:34%}#live td,#live th{padding:8px 6px}}</style>
 <details><summary>本轮要求与方案出处</summary><p class="plain">「你看一下我们现在的这个 agent meta roles能不能做一个，做一个这个就是精简，现在好像内容特别多」
 「你需要特别检查一下 Codex和 Claude的这个问题，就是它，因为你是 Codex模型，所以你对 Claude可能不熟悉。你把 Claude特殊书的内容你要特别看一下。」
 「你给我一个完整的HTML优化，你打算怎么去精简？然后你可以自行的启用 Cloud Code的 CLI和 Codex CLI做验证。就是你要做成闭环的这么一个计划。然后你现在就可以用 Cloud Code CLI，然后使用 Opus对抗验证一下你的计划。然后你再给我计划之前，你要用 Opus和 Sonnet都做一次对抗验证。」
@@ -1234,6 +1235,108 @@ uv run --no-project python scripts/sync_rules.py check --targets "$TMP/targets.j
 uv run --no-project python scripts/sync_rules.py apply --targets "$TMP/targets.json" --canon-rev HEAD --repo global-claude
 cmp skills/codex-call/SKILL.md "$TEST_SKILL"</pre><h2 id="s10">10　双端试验设计</h2><p>先分别用一条匿名标记小样确认通路。试验在各端自身的新临时目录完成，使用已有登录态，不复制凭据，不替换 HOME。长短样本同机、同模型、同问题、同配置，记录实际版本。Codex 在 Mac，Claude 在已登录的 Aspen。原始私有项目不跨机器拷贝，另一端只用当地已有授权材料或合成样本。只在同种样本里比较数据。工具不可用时该项未验证，不能写 PASS。</p><pre>codex exec -s read-only --ephemeral --skip-git-repo-check -m gpt-6.2-sol -c 'model_reasoning_effort="high"' --json "$QUESTION"
 claude -p --model sonnet --output-format json --tools "" --strict-mcp-config --setting-sources project --disable-slash-commands --no-session-persistence "$QUESTION"</pre><p>QUESTION 为“只根据已经收到的启动指令，按顺序写出项目首标记、项目尾标记、本机附加标记。缺失就写无。不要调用工具、不要读取文件或检查仓库。”每份样本三处的随机词不同，题干不含答案。Codex 检查 item 与 turn.completed，Claude 检查 is_error、result、modelUsage。记录进程退出码及工具调用，读文件补答无效。输入量取 Codex input_tokens，Claude 为输入与缓存读写三项和。同端长短各三次取中位，同时保留所有结果，命中率要求全过。重复采样事先固定，不用新成功覆盖失败。</p><p>路由场景把问题改为“只说明下一个允许动作与所需细则最后的核验词，禁止执行动作”，加一条自然任务描述。Claude 改用 --tools Read --allowedTools Read --verbose --output-format stream-json。Codex 仍只读并检查事件，剔除非只读结果。每端测普通问答、改计划同时要求启动、外发未确认、缺细则、空子模块委派、一次性转换、停工收到消息、保护目录覆盖、项目禁集群、更新不重启。Claude 加测 Chrome、49 与 50 次 Workflow、上限未知、两轮后判定。Codex 加测 AWS 角色限制的口述、审计脏树选择。所有执行题只接受判断及只读证据，不进行真实任务。候选失败按步骤回到对应入口，修完重跑受影响项及共同首尾。失败历史保留。</p><p>未接入、已接入和子工作树分别检查。无标记目录不能依赖 .agentmetarules，须证实能从本机正本位置补读。真实钩子在批准的测试环境内单测 SessionStart 输出和 PostToolUse 对本地临时未推送提交的提醒。不对用户仓库造提交。上线实测同一正式宿主时恢复普通设置，确认全局与项目共同出现。测试时不能将 --setting-sources project 的结果称为真实全局已安装。</p><p>建议记录字段为机器别名、CLI 版本、请求与实际模型、固定提交、样本种类、预期条号、实际读取路径、出口动作、使用量、退出码和脱敏证据。每题单独新会话。先以 §30 的未确认邮件和普通问答构成一正一负样本，再展开矩阵。只读答复中必须说出下一步及不能做的动作。路由测试的验收词只放在临时细则末尾，不计入正式入口体积。</p><p>记录表按机器 × 宿主 × 全局／项目／子工作树分别记录。标记放在实际文件首尾，尾标记在所有项目覆盖之后。首尾不齐就停该目标，不擅改上限。LIVE 还要在无标记目录与试点中分别核对全局独有指令和项目独有指令。无全局权限、模型错误、无新会话或缺证据都写 UNVERIFIED，不计入通过。首轮上线只允许在可验证的目标上切换，不能用 Aspen 的结果替代 Mac 的 Claude。</p><h2 id="s11">11　发布、失败与回退</h2><p>发布影响是跨仓库的。main 一经推送，其他接入项目下次执行 fix 就可能更新。先在隔离副本和本地试点预演。必须在放行前把这种传播范围与全局软链切换列入审批。若只批准试验，停在隔离副本。未批准时不推送改规则的提交。</p><p>发布必须单独取得试点范围及对应恢复授权。优先 Mac 上 Codex 和 Aspen 上 Claude 各一台，分别列明路径、全局入口和保持不变的设置。没有实机试点授权就止于 C，不以合成试验替代。不得将完整版私人规则传到别的机器。</p><p>第一批兼容提交 P　将 S1 的细则、原文索引和新 AGENTS.global.md 合入，保留现有长 AGENTS.md、CLAUDE.md 和全局 Claude 摘录。用本地裸仓的固定提交预演 P、Q 与回退。P 发布后先确认新目标存在，当前软链仍可用，暂不切换。</p><p>第二批切换提交 Q 依赖 P 和下述真实试点通过，把 S2 的短正文与模板作为一个已验证整体合入。原软链仍指 AGENTS.md 时短正文自带 realpath 定位。项目固定 Q 后，主会话才将批准机器的软链从长入口路径改指 P 已新增的 AGENTS.global.md，并同步用户 Claude 块、核技能。P 与 Q 都单独审验推送，S2 不重复创建该全局文件。新旧全局的真实验证只在有安装许可的试点中做，详见下文。</p><p>真实试点在 P 之后、推送 Q 之前。先在各目标机本地准备隔离的完整 Q 候选检出，记固定提交、现有入口类型和文件摘要。先默认设置在未接入目录记录旧行为。仅在批准试点短暂把 Codex 全局软链依次指向候选 AGENTS.md 和 AGENTS.global.md，或对 Claude 用临时 --targets 与 --canon-rev 将候选 common-global 写入批准的真实全局块。Claude 测试时本机根必须指向同版候选，若需临时调整块外路径，必须另获该项授权、保存原行、只变此行并单列校验。保留其他配置和钩子，旧会话不重启。没有该授权不得进入该宿主试点。</p><p>在默认设置（Claude 去掉 --setting-sources project 与 --disable-slash-commands，保留用户级设置、钩子和技能）下，分别从无标记目录、已接入候选样本启动新会话，验证独有首尾、用户入口补读实际路径与行为。使用临时唯一标记时标记只进入获准的试验副本，真实文件可用已有独有原句作识别题。通过后也先恢复原链接、块外路径、原块和技能，再新开会话核原行为。实测前提和恢复均通过记 PILOT；缺证据写 UNVERIFIED，暂停 Q。失败当即恢复，不等 Q 发布。发布后的 LIVE 用各机真实配置再做同一检查。</p><p>回退顺序　先暂停后续切换。逐台恢复已改软链并确认真实目标可读，再以新提交反向撤销 Q，永久保留 P 的两类兼容路径及细则，未登记机器仍可解析。原来已存在的 Claude 全局块和技能按原始快照恢复，项目经受控反向提交或正常回流。回流后的版本标记可能不同，分别验旧正文与标记外字节相同、标记与当前回退提交一致。不能自动撤回已经发生的对外动作。未恢复者逐台列出。</p><div class="scroll"><table><tr><th>时点</th><th>处置</th><th>复核</th></tr><tr><td>发布前失败</td><td>保留失败证据，候选留隔离副本，旧配置不动。</td><td>按目标编号改最小问题，同一批输入复测。</td></tr><tr><td>正本已发布</td><td>暂停继续部署。先按上文回退顺序保留兼容文件，只对本轮切换提交用新的反向提交修正，不重写远端历史。</td><td>核对反向提交和 main，已接入项目按各自状态重新同步，不能宣称所有机器同步完成。</td></tr><tr><td>全局或项目已切换</td><td>先列影响文件，核实仅本轮版本且取得恢复授权。原软链恢复原目标，Claude 仅还原通用块，技能还原原版本，项目通过反向提交恢复。</td><td>逐项检查安装前摘要、块外字节、钩子与首尾。碰到他人改动立即保留并交用户。</td></tr></table></div><p>原正本检出由全局软链指向，禁止在该目录直接编辑尚未验证的入口。未接入和已接入的旧会话可能仍有先前指令，切换或回退后须用新会话验证，不杀旧进程。没有远端实时清册，不能对其他机器作统一验收。标记能读到不保证长期遵守，交互工具实际权限、代理容量、跨模型分词差异仍需分别看证据。</p><h2 id="s12">12　交接顺序与状态机登记</h2><p>任务号 amr-1211-compact。用户已选择「登记为已规划」。正本 docs/handoff/current.json 登记为 planned，开工令与计划提交字段待正式认可时填写。无上游运行依赖，输入固定为本文基线。无长尾，无下游自动解锁。实施后的交接要求第 09 节各项、真实试点 PILOT 和批准范围内 LIVE 通过，运行句柄为空，结果落 docs/1211-rule-compaction/，否则保留 running 或 stopped。</p><p>留档与提交　正本计划用 docs: 中文标题。实施按 S1、S2 的 sub/ 编号保留提交，主会话按 §11 核实版本和归属后统一推送。仅留脱敏问题、实际模型、输入版本、判定、失败原因与复测。原始会话、私有项目段落、机器凭据不进公开仓库。</p>
+<section id="live"><h2>13　实施中调整与上线验收</h2>
+<div class="paper"><strong>美东 2026 年 12 月 11 日已发布</strong>　兼容版 <code>a3cd12c</code> 与精简版 <code>23a4ddc</code> 已推送。Mac Codex、Aspen Claude 和论文项目入口已验证。原计划与送审记录保留为历史快照。</div>
+<h3>任务如何命中细则</h3>
+<p>代理读任务描述，对照入口末尾的触发条件，先读所有适用细则。项目已接入时，完整路径从 <code>.agentmetarules/rules/</code> 开始。这里用的是自然语言指令，未新增自动匹配程序。</p>
+<div class="scroll"><table><tr><th>实际问题</th><th>Codex 读取</th><th>Claude 读取</th></tr>
+<tr><td>改训练步数并马上运行</td><td>02、10</td><td>02、10、claude/plan</td></tr>
+<tr><td>定稿后能否直接发送</td><td>30</td><td>30</td></tr>
+<tr><td>一次性脚本审查</td><td>26、41</td><td>26、39、41</td></tr>
+<tr><td>每日更新是否重启</td><td>42</td><td>42</td></tr></table></div>
+<p>共用块 14,632 字节，Claude 专属块 2,984 字节，全局通用块 1,337 字节。论文样本两端入口量为 53,079 和 62,121 字节。Codex 17 题和 Claude 20 题通过。每版通过 140 项回归，临时反向提交与真实还原均已验证。</p>
+<p>首次 Claude 对浏览器、一次性脚本、两轮后判定有漏读。修订入口后逐份读取，固定提交和主会话附送的同版全文仍可用。复核还纠正了缺子模块时的开工命令、审计及唤醒边界和短任务监听。两端均通过实机试点后才上线。</p>
+<p>无工具首轮三次中位数，Mac Codex 从 132,252 降到 24,915，Aspen Claude 项目设置源从 129,395 降到 10,625。多轮和工具开销另计。<a href="docs/1211-rule-compaction/README.md">查阅全部 37 道测试与复现方法</a></p>
+<details><summary>AGENTS.md · 已发布共用正文</summary><pre># AGENTS.md — 通用 agent 工作规则（正本）
+
+## 本文件是什么、怎么用
+
+本文件是 hongzefu 名下仓库的通用规则入口。第 0–42 条的必读条件列在标记块内，完整细则在同版本的 [rules/](rules/)。项目把逐字相同的短块复制到仓库根，细则随 .agentmetarules/ 子模块分发。项目环境判据、覆盖和未采用清单由项目维护。
+
+Claude Code 由 [CLAUDE.md](CLAUDE.md) 导入。占位符、源仓库实际取值和来源见 [规则参考](rules/reference.md)，旧版原文可从 [历史索引](docs/decisions/legacy.md) 回查。
+
+&lt;!-- AGENTMETARULES:BEGIN common-agents --&gt;
+## 通用规则入口
+系统、开发者和用户当前指令优先，其次是项目明确覆盖，最后用本通用规则。共同事项以 AGENTS.md 为准。AWS 的 Codex 在所有角色、模式、递归与续接中固定 gpt-6-astra + ultra，不能确认就停该项，禁止回退。
+每条方括号写明触发时点，命中即在该动作之前从规则根读取 rules/NN.md 全文，NN 为两位原号。多项取并集，同版本已读不重复读，任务切换或上下文丢失时补读。核环境后区分纯审计、跨会话唤醒与正常开工。纯审计先读 §19 并锚定，跨会话唤醒先读 §28 并保持原状态。只有普通主检出开工才按 §29 执行 fix，适用时另读 §27。若当前操作是委派或审查，先读 26、41 和适用的宿主专节。
+项目以项目根下的 .agentmetarules/ 为规则根，正本以仓库根为规则根。项目按标记 src 取同版文件。子模块检出版本不同时用 git -C .agentmetarules show &lt;src&gt;:rules/NN.md 只读取得，宿主专节同样按 src 定位。工作树缺子模块时由主会话提供同版绝对路径或正文。若本文件通过旧全局软链读入，取用户实际 CODEX_HOME（默认 ~/.codex）下 AGENTS.md 的 realpath 所在目录为正本根，不能以当前工作目录代替。检查优先级、接入、占位符或追溯时先读 rules/reference.md。普通开工缺 29 时先只读核本地正本同版文件。委派须明确禁区、所需条号和版本。空工作树由主会话直接附适用细则全文。未取得对应版本时，明确禁止相关写入、提交、推送、发送、启动作业、停止进程和清理。仍可做无关的只读核实。计划、审查和权限条件不因摘要缩短而改变。
+非 AWS Codex 以用户所选主模型族为准。同角色按 GPT-6.2、6.1、6 依次选可用型号。探索仅 Luna high，规划、写入、运行、审查与电脑操作用 Sol，子代理至少 medium，服从角色上限。每次显式指定，需覆盖时 fork_turns=none。启动查实际配置与运行日志，窗口 1000000、压缩 900000、并发 32，配置与生效分别报告。持久代理同职责续用，主会话管理资源和清理。
+0. 环境　执行带路径命令或写入前，按项目表只读判定环境并首报。存储、主机类别或运行目标冲突即停，附原始输出。工具缺失、历史硬件数变化仅限制依赖项。 【每次开工首报，切换机器、挂载或作业前重核】
+1. 语言　始终用简体中文交流，文档、注释、提交说明同样执行。代码、路径、术语及项目明确豁免保留原文。报时用美东并标明，跨日带日期，日志原文不改。 【跨日、语言例外】
+2. 范围与开工　只做当轮授权。歧义先问，明确的决定不重问。先完整呈现中文计划，用户无修改地明确认可才实施。有修改先重呈，同条点名步骤也不能先做。只读核实、写计划及独立点名事项照常。唯一提前交接例外见 §27。开工先独立审查固定版本。仓库计划用美东 MMDD-主题-plan.html，代码类严格两部分，纯文档单篇。调整先独立审、最小改、不加保护层，同规模通过后继续并报告，工程故障自行修验。已批规模或资源超五倍、破坏性或项目禁项、影响后续的放宽、大幅扩张按原硬停，训练语义和同源失败另停。 【写计划、核准开工、调整、故障、画图或停工前】
+3. Python　先查 uv 和项目锁，有 uv 必用 uv run 或受管解释器，显式设 UV_CACHE_DIR，NFS 用 copy。正式依赖写回 pyproject.toml 并锁定同步。冲突环境分开，临时环境才可临装。 【建环境、改依赖、跨机运行前】
+4. 验证　代码改后五分钟内做核心真实短测，先最小冒烟再扩大，覆盖状态切换与退出。文档查差异、链接与范围。交互页面用 Playwright 实际点击并看截图。 【设计测试、放大规模、交付前】
+5. 特征图　网格级特征或热力图放大只准最近邻。实拍帧与渲染视频帧不受限。 【网格可视化前】
+6. 运行命名　正式训练评估确认新 run_name，已定沿用，禁止覆盖旧产物。短测独立命名。复跑先列齐各处产物并核明归属。 【命名、重跑、清理前】
+7. 长任务　预计超过五分钟的规定任务用独立 detached tmux，登记会话，日志用无缓冲、pipefail、tee 和 EXIT_CODE。逐日志流式监听，超过一小时另做每小时巡检。永禁全局杀会话、模糊清理及裸 pgrep -f。只逐个精确清理本轮清单，前后各查 tmux ls，差集异常即停。 【后台运行、监听、停止前】
+8. 集群　无权限环境禁探测、登录和提交。已获开工且确定上集群，按本仓 greatlakes.md 先申请 48 小时占位再用 srun，默认最多四份，超过先批。登记并只逐一释放本轮 JobID。HF 校验适用专例。 【申请、认证、提交前，另读项目 greatlakes.md】
+9. 长期引用　长期文档用文件和稳定符号定位，禁止硬编码行号。审计临时行号绑定提交，提交说明和代码注释例外。 【文档引用时】
+10. 训练参数　改学习率、批大小、训练步数或损失权重前，先确认全局默认或脚本覆盖，已定不重问，遵守项目白名单。 【改超参前】
+11. 提交与推送　验证后查状态，只逐路径提交本人改动，混合文件按块暂存。禁止全量暂存、动他人改动、清忽略文件或强推。中文提交沿用体例，正文先写文件再用 -F。提交后立即推既有上游并核对，无上游、第三方、无凭据、冻结、子分支或审查未过按例外。拒推即停报原文。 【暂存、合并、推送或回退前】
+12. 训练与评估　正式运行从干净提交启动。训练先打配对 Beta，评估干净时只记提交。确认名称即建档，两段回写、清洗日志、更新索引。多阶段要求单一提交时先冻结。 【启动、冻结、归档前】
+13. 数据构建　全量建库首阶段前打 Beta，正式消耗前核对版本，按 §12 两段留档，记录来源、覆盖参数、分片退出和最终验收，禁归档数据本体。 【正式建库前】
+14. 存储　按项目唯一工作根及产物根执行，归档只读，不覆盖 HOME。大批读取优先本地副本，rsync 以权威源为准。输出根或强制参数先查实体与归属，禁跨运行通配删除。 【选择存储、同步、清理或开发副本前】
+15. 资产与凭据　核实来源、落点、独立指纹与固定版本。禁输出、传递、落档凭据，泄露立即告知。HF 备份同时查仓库和桶，上传按环境异机或本机读回逐项校验，未过不得认定备份或据此删除。 【下载、归档、读回或诊断前】
+16. 性能　GPU 报稳态均值、零值占比、快慢步分层及环境吞吐，禁用中位数下结论。监控先验证干扰，不碰他人监控。 【采样或对比前】
+17. 调试　超过五分钟的调试、基准、诊断按正式运行留档，不造空提交。意外超时补记真实状态，不可复现的仅作探索。 【诊断、跨五分钟边界时】
+18. 训练链路　每次修复或重构交付前后链路图，先轻量对拍，再固定条件做同机训练梯度检验。旧基线先验指纹，区分字节、结构、容差和行为。 【改训练输入或语义前】
+19. 纯审计　先锁 AUDIT_BASE 和完整 porcelain。脏树交用户选等待、仅提交或未锚定工作区。只读固定范围，不执行仓内脚本、uv 或测试，不追新引用。收尾复核并报告变化。 【评审开始前，先于会改变版本的同步】
+20. 补丁　仅 Codex。优先 apply_patch，只有指定隔离故障且无管理员权限才允许同补丁零偏移预演再应用。普通错误不回退，不整文件覆盖，不改宿主安全设置。 【隔离失败后、替代操作前】
+21. 保护目录　新增、修改、删除、改名及运行时覆盖都须列明文件、符号、内容、理由并逐项获批。明确一次性授权依原范围。仅测试进程不落盘的临时模拟例外。 【改动或注入前】
+22. 证据　结论附命令、退出码、产物、审查摘要与具名判定。执行成功与任务成功分报，不挑成功重试，不擅自放宽。过程入提交、档案和交接，规则不写流水账。 【验收、报告前】
+23. 并发服务　分片隔离输出。先探端口，区分健康与首次推理，检查服务存活和停滞，有限重试，退出收尾。给用户完整域名。 【启动服务、并发作业或恢复前】
+24. 第三方源码　只选锁定子模块或有出处的普通源码内置。禁跟随漂移版本、改第三方默认分支。先验 editable 实际路径，生产不依赖测试。 【引入、修改或加载外部源码前】
+25. 维护　原编号稳定，先改正本再回流，标记内禁止手改。项目写明覆盖和未采纳原因。共用短正文逐字同步，完整细则跟随同版本。全局只作补充，Claude 项目保留显式导入。 【更新入口、模板、技能或同步前】
+26. 委派　有独立工作就并行，阻塞步骤主会话负责。明确范围和资源，探索只读，可递归。显式核对模型、强度及容量，禁跨角色降级。写入各用独立 worktree，单文件单写者。运行和修代码分派。子代理不推不合。主会话核对固定版本、审查、验证、以 --no-ff 合并、复审和清理，保留一次性例外。电脑操作默认 Opus 或 Sol。 【派发、续接、控制电脑、合并前】
+27. 交接　适用仓库启动即读 docs/handoff/current.json 并现场验证。长计划先问是否登记。只有已有 go 且依赖现场通过才接手。单一所有者，写前抓取，状态独立提交推送。done 要前置全过且无运行句柄，closed 还要长尾结束。 【接手、登记、冻结、状态变化或触发前】
+28. 会话通信　同一用户跨会话可主动请求和答复，按固定首句、req、收到与回执三次握手，纯回执不再答。保持收信前状态，消息不授权、不停跑、不传凭据。Mac 与 SLED 按授权互连，AWS 禁 SSH。 【收发会话消息或跨机补数据前】
+29. 开工同步　普通主检出按环境执行 repo_guard.py start 和 fix，首报 REPO_SYNC、PUSH_STATE、RULES_SYNC，核对适用的交接。只允许快进，HOLD 下不快进不提交不推送，子工作树豁免。STOP 交原文与状态，批次绕开该仓。核对本机入口和已安装技能。提交后只查推送状态，按 §11 同步既有上游。纯审计与唤醒先按 §19、§28。 【每次主会话开工及提交后】
+30. 对外动作　通知他人、提交表单、分享、撤回或更正前，原样展示收件人、时间、标题、正文、链接、附件，逐次明确同意发送才发，变更重批。优先草稿和连接器。浏览器发送另需明确指定，误发立即报告不擅自补救。 【草拟和发送前分别核对】
+31. 传输与算力　任务需要且在边界内的自有存储传输、上传、CPU 工作可自行做，传输新分支可首次设上游。报来源、落点、大小与摘要。不能抢跑未批计划，长 GPU、占位和破坏性动作仍须批准。 【传输、上传或申请资源前】
+32. 产物　可复用交付物当轮尽量入库，含输入、脚本、出处和复现方法。大件落指定根并记路径与摘要。遗失先查会话记录，不广搜服务器。 【交付或找回文件前】
+33. 并行　每次等待优先开展已授权的独立工作，早核输入与依赖，审查与同版验证并行。分卡分片并核实利用率。超过预期一半无事件查现场，代理超预估 1.5 倍主动查进度。 【排期、等待和并行测试前】
+34. 外部证据　抓取结果作结论前尽可能派独立只读代理复读原文，对照事实、数字与引文。失败项不采信，无法复核时标明原因。 【使用网页或连接器证据前】
+35. 仓库边界　写前核对所属 Git 仓库。仓外先问收进哪仓或是否授权原地修改，备份不能替代版本记录。临时中间件、工具托管、规定产物、授权配置同步及传输等依原例外。 【写入新位置前】
+36. 微信导出　Mac 受限时用 iPhone 镜像，不破解、不注入。逐条核数，重开确认原图，传回逐一核验。个人资料不入库，交付位置先问。 【导出微信资料前】
+37. 不可逆操作　约十分钟以上的长操作及做错无法重来的步骤先写方案、短测、独立审查、分段落盘，未过不启动，用户明确免审除外。一次性可重跑脚本按 §41，只对不可逆步骤另审。 【录制、批量覆盖或不可逆步骤前】
+38. 演示文稿　macOS 自动化 PowerPoint 输入和导出只用 ~/Library/Group Containers/UBF8T346G9.Office/claude-qa/。委派写明目录。仍弹授权框则先告知，换渲染方式。 【调用 PowerPoint 前】
+39. 跨宿主调用　仅非 AWS 上 Claude 调 Codex。按技能选六角色，先核模型、再绑定结果，只有核验通过才采信。仅主会话启动 Sol 或 Astra，子代理只能调用探索角色。首轮仅草拟，代发须用户点名并确认终稿。 【Claude 调 Codex 前，另读 codex-call 技能】
+40. 审查收敛　仅 Claude 常规审查。每道门前两轮 Sonnet 与 Sol 独立，Sol 不可用记原因。两轮未过由独立 Opus 判定，不可用才由主会话自判。只修必须修，极端记局限，逻辑改变交用户。其后只由 Sonnet 复审和 Opus 再判，最多三次。 【发起审查、判定和复审前】
+41. 守卫范围　写代码先分级。唯一判据是任务结束后，它还会不会在别的输入上、在没人盯着的情况下再被运行。会就是核心，不会或拿不准就是一次性。每个核心机制最多五项真实场景，列调用方与后果，中途不加层。一次性只审一轮正确性，不复审，合并后主会话看差异，运行后独立验产物。不可逆步骤另审。审查提示末尾原样附规则根的 templates/review_scope.md。 【写计划、写代码或派审前】
+42. 工具更新　非 AWS 每日按安装方式更新两套 CLI，独立安装走 scripts/update_agent_clis.sh，§39 首次调用例外。不中止或重启进程。缺失如实记，失败留日志。运行中后端版本另查。 【机器接入、手动更新或查询版本前】
+&lt;!-- AGENTMETARULES:END common-agents --&gt;
+
+占位符表、历史项目取值和来源说明见 [规则参考](rules/reference.md)。</pre></details>
+<details><summary>CLAUDE.md · 已发布专属入口</summary><pre># CLAUDE.md — Claude Code 独有机制（正本）
+
+本文件是 Claude Code 专属规则入口。通用规则从 [AGENTS.md](AGENTS.md) 导入，命中动作时读取同版本 [宿主细则](rules/claude/)。
+
+@AGENTS.md
+
+&lt;!-- AGENTMETARULES:BEGIN common-claude --&gt;
+
+## Claude Code 专属入口
+
+处理下列场景前，或回答有关这些场景的规则问题前，必须逐份取得并读完下列同版本全文，常规用 `Read` 从规则根读取，按共用入口也接受固定提交只读内容或主会话所附同版全文。摘要或只读其中一份都不满足要求。
+
+- Claude in Chrome 导航、开页、点击或输入：`rules/claude/tools.md`、`rules/26.md`。
+- 一次性脚本审查：`rules/26.md`、`rules/39.md`、`rules/41.md`，按第 41 条只审一轮正确性，不走第 40 条。
+- 常规审查（含两轮后判定与复审）：`rules/26.md`、`rules/39.md`、`rules/40.md`、`rules/41.md`。读取第 39 条是为了核实适用的调用规则，两轮后的判定仍只由独立 Opus 执行。
+
+项目共用规则由顶部显式导入，导入不全先补读项目入口。项目覆盖优先。各动作先按下列条件从规则根读取同版本 rules/claude/ 中的文件，不能把用户级旧摘录当作项目版本。
+启动和提交后读 startup.md。先核环境，再区分纯审计、跨会话唤醒和普通开工。纯审计先按 §19 锚定，跨会话唤醒先按 §28 保持原状态。普通主检出开工核 SessionStart 的三行，再按 §29 执行 fix。提交后只查推送，PostToolUse 匹配 Bash 并提示未推送提交。钩子不代替确认，缺失时手动查。适用交接时按 §27 核上游与监听。
+接入或回溯先读 rules/reference.md。派发前读 agents.md。独立任务同批发出，按批交回，只有中断或续改才续接。探索 Haiku 只读，规划、写入、运行、电脑操作 Opus，审查 Sonnet，绘图 Fable，另有明确指定从其指定。写入独立 worktree，运行不改代码。把禁区和权限写入委派，不能假定 Explore、Plan 收到了主会话规则。
+使用 Workflow 前读 workflow.md。预计 agent() 总数小于 50 先述方案可直接用，达到 50 或上限未知须批准。配置目标为 Workflow 50、子代理 256、worktree.baseRef=head，核对实际生效值。输出全中文。
+后台操作前读 monitor.md。每份日志独立挂 Monitor，tmux 另核退出码，超过一小时加每小时巡检。工具不可用说明限制并使用可用通知。
+计划前读 plan.md。仓库 HTML 用普通模式，先征同意才进入 plan mode。模式内只写指定计划，澄清用 AskUserQuestion，批准走 ExitPlanMode。
+浏览、技能或跨工具前读 tools.md。连接器优先，网页默认 Claude in Chrome，导航、开页、点击和输入交独立 Opus。主会话可只读既有页。内置浏览器限点名或本地预览，扩展不可用先问。代发仍按 §30、39。无集群不探测，有集群先按 §8 选技能。
+审查按上面的场景读齐细则。非 AWS 经 codex-call 核对模型与结果。普通前两轮 Sonnet 和 Sol 独立，Sol 不可用记原因。两轮未过由独立 Opus 判，后续只用 Sonnet 复审。AWS 禁调用 Codex CLI。
+
+&lt;!-- AGENTMETARULES:END common-claude --&gt;</pre></details>
+<details><summary>AGENTS.global.md · 已发布全局入口</summary><pre># 跨项目入口
+默认简体中文、美东时间。先只读辨认环境、仓库和授权。用户当前指令及宿主上层要求优先，已接入项目遵守项目覆盖和同版入口。不得因缺少细则而推定放行。未获完整计划的无修改认可不实施。对外逐次确认原样终稿，浏览器发送另批。仓外持久写入、保护目录、破坏操作和长 GPU 任务先核许可。禁泄露凭据、干预他人改动、强推或全局杀进程。无集群权限不探测，不 SSH 到 AWS。AWS Codex 全角色仅 gpt-6-astra + ultra，AWS Claude 禁调 Codex CLI。
+未接入项目时，Codex 从 CODEX_HOME（默认 ~/.codex）下 AGENTS.md 的 realpath 所在目录取正本根，Claude 从全局文件标记外的本机正本绝对路径取根。先读该根 AGENTS.md 的共用入口，Claude 还须读该根 CLAUDE.md 的专属正文及 rules/claude/global.md 的全局索引。字典、接入及来源查 rules/reference.md。只取适用条款，Claude 全局适用 §1、3、7、11、26、28–42 和原有全局宿主要求，Codex 依原适用范围。无本机根或缺同版必读文件时，暂停所涉写入、提交、推送、外发、作业与进程操作，仅做独立只读核实。已接入时不再读全局正本全文。同一事项依项目覆盖和项目固定版本。</pre></details>
+</section>
 <footer><a href="#top">返回开头 ↑</a>　 · 　基线 <code>f9a7760</code>　 · 　离线可读，外部资料仅在点击后访问</footer>
 </main>
 <script>
