@@ -96,7 +96,7 @@ cc close --call <o>/<编号>/call.json
 
 主会话每次起 Codex，当轮就在用户的 Terminal 面板开实时视图并展开面板：桌面应用用 `mcp__terminal__run_in_terminal`，再用 `mcp__ccd_view__show_pane` 展开终端面板；没有这类工具时把命令给用户自己运行。
 
-- **非交互**（`run`、`run --detach`、build、`resume`）：同步 `run` 与 `resume` 放后台执行，才能在运行中开视图。每次调用（含并发的多个）用各自独立的 `--out` 目录，起跑后其下唯一的 `<调用编号>/` 就是本次调用目录。续改轮跟随 `events.r<n>.jsonl`：`n` 是**起 `resume` 之前** `call.json` 里 `turns` 的条数（第一次续改是 `r1`；起跑后脚本已把新一轮追加进去，再数会多一）。`-F` 允许文件稍后才出现。路径带引号：
+- **非交互**（`run`、`run --detach`、build、`resume`）：同步 `run` 与 `resume` 放后台执行，才能在运行中开视图。新起的 `run`／`run --detach`（含并发的多个）各用独立的 `--out` 目录，起跑后其下唯一的 `<调用编号>/` 就是本次调用目录。`resume` 不收 `--out`，事件文件写在 `--call` 所指 `call.json` 的同一目录，跟随其中的 `events.r<n>.jsonl`：`n` 是**起 `resume` 之前** `call.json` 里 `turns` 的条数（第一次续改是 `r1`；起跑后脚本已把新一轮追加进去，再数会多一）。`-F` 允许文件稍后才出现。路径带引号：
 
   ```bash
   tail -n +1 -F "<调用目录绝对路径>/events.jsonl" | jq -R -r --unbuffered -f "<规则根绝对路径>/templates/codex_live_view.jq"

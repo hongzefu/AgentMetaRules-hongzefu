@@ -1,5 +1,5 @@
 # Codex 非交互调用的实时视图过滤器（rules/39.md「给用户看」）。用法：
-#   tail -n +1 -F <调用目录>/events.jsonl | jq -R -r --unbuffered -f templates/codex_live_view.jq
+#   tail -n +1 -F "<调用目录>/events.jsonl" | jq -R -r --unbuffered -f "<规则根>/templates/codex_live_view.jq"
 # 续改轮把 events.jsonl 换成 events.r<n>.jsonl。只做显示，不参与核验与采信。
 def clean: gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f]"; "");
 def c(n; s): "\u001b[" + n + "m" + (s | clean) + "\u001b[0m";
