@@ -253,4 +253,15 @@ POST_MERGE_REVIEW：SOL_REVIEW=FAIL findings=2 blocking=1 call=review-1212172112
                   OVERTHINK_REVIEW=DONE round=1 must_fix=0 extreme=0 logic=0 judge=opus
                   base=899e487 tip=fe5f2c1 merge=f34e8a3 diff(tip,merge)=empty files=7(+1027/-3)</pre>
 <p>已知局限（round=0 判为极端，不修）：① 钩子环境 PATH 无 <code>python3</code> 时只放行、不出 GUARD_ERROR；② 正本 <code>rules/</code> 或 <code>skills/</code> 目录整体不可枚举、或仓库 HEAD 解析为非树对象时可能误判旧并拦 Edit（可恢复：开新会话或用 Bash）；③ 本地 <code>open</code>/<code>read</code> 阻塞时 3 秒预算管不住，由宿主 10 秒超时与 <code>|| true</code> 兜底放行；④ transcript 首条时间戳前超过 1 MB 时一直 <code>NO_BASELINE</code> 放行（本机 180 个 transcript 最多 2149 字节）；⑤ <code>@</code> 引用文件存在但不可读时每轮 GUARD_ERROR 放行、不判旧。</p>
+<h2 id="result">九、实施结果（2026-12-12 17:30 美东）</h2>
+<table><tr><th>判定行</th><th>证据</th></tr>
+<tr><td><code>SUBAGENT_ID=same transcript=parent</code></td><td>W1-0：子代理 Write 时 PreToolUse 输入的 session_id、transcript_path 与父会话相同，另有 agent_id</td></tr>
+<tr><td><code>REPO_GUARD_TESTS=PASS n=32</code>、<code>CODEX_CALL_TESTS=PASS n=149</code>、<code>LINT_SUMMARY=PASS</code>、<code>PYCOMPILE=PASS</code></td><td>合并提交 <code>f34e8a3</code>（commitV1.78）上重跑</td></tr>
+<tr><td>安装读回</td><td>aspen、vail 各：SessionStart 2、PostToolUse 1、UserPromptSubmit 1、PreToolUse 1（matcher <code>Edit|Write|NotebookEdit</code>，timeout 10，命令与「八」逐字一致）；正本均快进到 <code>5ba1e70</code>，<code>python3</code> 3.10.12 / 3.12.3，<code>SUBCMD_OK</code>；改前备份 <code>~/.claude/settings.json.bak-12121726</code></td></tr>
+<tr><td><code>STALE_PREEXISTING=y</code></td><td>装前起的会话（无基线）在装后 Edit 被拒，理由列出 <code>~/.claude/CLAUDE.md</code>、<code>~/.claude/settings.json</code> 已更新；文件未改</td></tr>
+<tr><td><code>STALE_LIVE=FULL deny=y ctx=y user_msg=y mode=auto</code></td><td>新会话基线 <code>source=startup basis=current</code>（59 项）；改其 <code>CLAUDE.md</code> 后：调试日志 "Hook UserPromptSubmit (command hook) provided additionalContext (182 chars)"；屏幕 "UserPromptSubmit says: ⚠ 规则已于 … 更新"；Edit f.txt 被拒、文件仍为 x</td></tr>
+<tr><td><code>STALE_EXEMPT=PASS handoff=y worktree=unit</code></td><td>同一判旧会话 Edit <code>~/.claude/handoff/stale-test.md</code> 放行；正本 worktree 例外由单元测试 T8 覆盖</td></tr>
+<tr><td><code>STALE_FRESH=PASS</code></td><td>规则改后新开会话：基线记的是改后 <code>CLAUDE.md</code> 摘要，同一 Edit 放行，f.txt 变 y</td></tr>
+</table>
+<p>上线前后：plan-16 的 9 个会话按 A5 先收到只告知的说明、装好后收到「安装完成」；它们在收到消息时经时间回推补写了基线（判旧）。三个测试会话以 <code>/exit</code> 正常退出，测试目录与交接测试文件已删。MacBook 未装（下次开工照 <code>rules/claude/startup.md</code> 改）。</p>
 </main></body></html>
