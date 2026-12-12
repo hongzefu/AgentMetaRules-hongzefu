@@ -42,6 +42,7 @@
 | [`docs/sources.md`](docs/sources.md) | 溯源：每条规则来自哪个仓库的哪一节；日期沿革表 |
 | [`docs/merge-decisions.md`](docs/merge-decisions.md) | 四仓库版本冲突与机制取舍（A–R）与口径统一清单 |
 | [`docs/excluded.md`](docs/excluded.md) | 明确不收的项目专属内容（按仓库列） |
+| [`docs/commit-index.md`](docs/commit-index.md) | 本仓库提交编号体例（2026-12-12 起 `commitV<大>.<小>:`）与旧提交编号索引：206 个旧提交中，35 个合并提交和 33 个符合筛选口径的非合并提交补编为 `commitV1.1`–`commitV1.68`，附复现脚本 |
 | [`docs/maniskill-multiprocess.md`](docs/maniskill-multiprocess.md) | ManiSkill / robomme 多进程与多 worker 生成的实测经验：`mplib` 墙钟预算导致的不可复现、跨架构不变量、夹爪元素与末段错位陷阱、官方比较器边界、吞吐、容差校验结论（2026-09-22） |
 | [`docs/machine-aws-p4de.md`](docs/machine-aws-p4de.md) | AWS `p4de.24xlarge` 单机（各项目环境 B）的硬件、存储、网络连通性实测，以及 GitHub 必须用 `~/.ssh/id_ed25519_hongzefu`（默认 key 属他人）的落地方式（2026-10-13）；2026-10-22 新增 AWS Codex 全部 Astra + ultra、禁止回退的专属政策与配置核验 |
 | [`docs/codex-app-ssh-multiagent.md`](docs/codex-app-ssh-multiagent.md) | Codex SSH App 新任务 16 个子代理实测及第 17 个容量拒绝记录；V2 多代理工具集与空闲代理自动卸载（2026-09-26） |
@@ -121,4 +122,4 @@
 - `uv run --no-project python -m py_compile scripts/*.py`；
 - `bash -n templates/*.sh templates/*.sbatch`。
 
-commit subject 用 `docs:` / `fix:` 前缀，body 按第 11 条六项写。作者身份 `hongzefu <hongzefu@users.noreply.github.com>`（仅本仓库 `git config --local`）。
+本仓库的 `<COMMIT_SUBJECT_STYLE>`（2026-12-12 起，用户原话：「都按 commitV 编号 补索引开单独的对话来做」）：主线直接提交与 `--no-ff` 合并提交写 `commitV<大>.<小>: <中文描述>`，接 `git log` 最近一次编号往下续，大版本号只在系统性重大更新时递增；子代理在 `sub/` 分支上的提交（含分支内部合并）写 `sub/<编号>: `、不占编号；主线上的非合并纯文档、交接状态、修补、撤销写 `docs:` / `handoff:` / `fix:` / `revert:`，不占编号；主会话合入主线的合并提交即使只合入文档也一律占号，只有占号提交才让小版本号 +1。旧提交不改名，编号见 [提交编号索引](docs/commit-index.md)。提交正文按第 11 条执行（含其 `sub/` 与微小改动的正文例外）。作者身份 `hongzefu <hongzefu@users.noreply.github.com>`（仅本仓库 `git config --local`）。
