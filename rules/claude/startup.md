@@ -25,12 +25,12 @@
   }
   ```
 
-- **SessionStart 未接入报警（2026-12-12 新增）**：`start` 命令前必须带 `AMR_HOOK_JSON=1 `（上面配置已含；旧配置只需在 `uv run` 前加这一段）。带上后脚本输出钩子 JSON：三行判定行原样放进 `hookSpecificOutput.additionalContext` 给模型；`RULES_SYNC` 为 `NO_SUBMODULE`／`NOT_ONBOARDED`（仓库根不是正本本身）时另带 `systemMessage`，宿主直接向用户显示「⚠ 本仓库 <仓库根> 未接入 AgentMetaRules……」及正本 `README.md` 接入入口，每次开会话都显示；异常时仍输出合法 JSON，`GUARD_ERROR=` 行在 `additionalContext` 里。字段名依据官方 hooks 文档（https://code.claude.com/docs/en/hooks）。不带该变量时输出与原纯文本三行逐字节相同，手工调用和旧配置不受影响。Codex 侧没有该钩子，靠[第 29 条](../29.md)「未接入要提醒用户」由主代理在首条回复提醒。
+- **SessionStart 未接入报警（2026-12-12 新增）**：`start` 命令前必须带 `AMR_HOOK_JSON=1 `（上面配置已含；旧配置只需在 `uv run` 前加这一段）。带上后脚本输出钩子 JSON：三行判定行原样放进 `hookSpecificOutput.additionalContext` 给模型；`RULES_SYNC` 为 `NO_SUBMODULE`／`NOT_ONBOARDED`（仓库根不是正本本身）时另带 `systemMessage`，宿主直接向用户显示「⚠ 本仓库 <仓库根> 未接入 AgentMetaRules……」及正本 `README.md` 接入入口，每次开会话都显示；JSON 模式设 45 秒总截止时间（钩子 timeout 60 秒），每次 git 调用用剩余预算作超时，预算不够时跳过剩余 fetch（记为 `FETCH_FAIL`／`fetch=fail`），本地检查超时输出 `GUARD_ERROR=`；异常与超时时仍输出合法 JSON，`GUARD_ERROR=` 行在 `additionalContext` 里。字段名依据官方 hooks 文档（https://code.claude.com/docs/en/hooks）。不带该变量时输出与原纯文本三行逐字节相同，手工调用和旧配置不受影响。Codex 侧没有该钩子，靠[第 29 条](../29.md)「未接入要提醒用户」由主代理在首条回复提醒。
 - **SessionStart**：跑 `repo_guard.py start`，stdout 进入会话上下文；agent 第一条回复把 `REPO_SYNC`／`PUSH_STATE`／`RULES_SYNC` 三行原样照抄（见上节「会话交接」），仅普通主检出开工在读取同版第 29 条及判明授权后执行 `fix`，再按该条另核两个全局入口与技能。纯审计按第 19 条先锚定，钩子的既有产出不改变审计锚点。跨会话唤醒只按第 28 条答复。
 - **PostToolUse**（匹配 Bash）：跑 `repo_guard.py post-commit`，从 stdin 读 hook 输入，只在命令匹配 `git … commit` 且有未推送 commit 时注入 `PUSH_STATE=AHEAD n=<n> branch=<b>` 提醒，agent 见到即按第 11 条裸 `git push`；子代理 worktree 分支（`worktree-agent-*`）与存在 `AGENTMETARULES_HOLD` 时不提醒。不匹配就立即退出，不做 fetch。
 - **hook 不写仓库**：两个 hook 都只读（`start` 唯一的网络操作是 `git fetch`）；快进、补推、子模块更新、`self-apply`、提交推送全部放在 agent 可见、可停的 `fix` 步骤里做，避免会话一启动就在用户没看到的情况下改历史。脚本任何异常只输出一行 `GUARD_ERROR=`、退出码恒为 0，不阻断会话；不在 git 仓库里的目录只输出 `REPO_SYNC=NOT_GIT`。
 - **Codex 无 hook**：Codex 按[第 29 条](../29.md)在普通主检出开工时手动跑 `start` 与 `fix`，每次 commit 后手动跑 `git status -sb`。
-- **生效核实**：hook 只对之后新开的会话生效；新开一个无头会话 `claude -p "原样输出你上下文里的 REPO_SYNC 行"`，回复里出现 `REPO_SYNC=` 即 `SessionStart` 生效；在 scratch 临时仓库造一个不推送的 commit，确认出现 `PUSH_STATE=AHEAD` 提醒即 `PostToolUse` 生效（判定行 `HOOK_LIVE=PASS host=<机器>`）。`SessionStart` 输出是否稳定注入、`CLAUDE_PROJECT_DIR` 是否总有值按官方文档设计，以此闸门实测为准。
+- **生效核实**：hook 只对之后新开的会话生效；`SessionStart` 以在一个**未接入**的 git 仓库里新开**交互**会话、界面出现 `SessionStart:startup says: ⚠ 本仓库 … 未接入 AgentMetaRules…` 为准（不用 `claude -p` 或纯文本 `REPO_SYNC=` 判定）。已接入仓库的钩子优先跑项目 `.agentmetarules` 里的副本，副本早于本改动时忽略 `AMR_HOOK_JSON`、照旧输出纯文本三行，属预期，子模块更新后自然改为 JSON；在 scratch 临时仓库造一个不推送的 commit，确认出现 `PUSH_STATE=AHEAD` 提醒即 `PostToolUse` 生效（判定行 `HOOK_LIVE=PASS host=<机器>`）。`SessionStart` 输出是否稳定注入、`CLAUDE_PROJECT_DIR` 是否总有值按官方文档设计，以此闸门实测为准。
 
 ## 机器级 settings（2026-12-11 新增）
 

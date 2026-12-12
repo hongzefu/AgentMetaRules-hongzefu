@@ -12,7 +12,9 @@
 
   环境变量 ``AMR_HOOK_JSON=1`` 时改为输出一份 Claude Code SessionStart 钩子 JSON：判定行原样放进
   ``hookSpecificOutput.additionalContext``；RULES_SYNC 为 NO_SUBMODULE／NOT_ONBOARDED（且仓库根不是正本本身）时
-  另带 ``systemMessage`` 给用户看的未接入警告。没有该变量时输出与原来逐字节相同。
+  另带 ``systemMessage`` 给用户看的未接入警告。JSON 模式设 45 秒总截止时间（钩子 timeout 60 秒）：每次 git
+  调用用剩余预算作超时，fetch 另给本地检查预留时间，预算不够就跳过（记为 FETCH_FAIL／fetch=fail），本地检查
+  超时输出 GUARD_ERROR；都仍是合法 JSON。没有该变量时输出与原来逐字节相同。
 
 - ``fix``：agent 在开工第一步执行。先查 HOLD 标记文件与 detached，再依次：① 落后时 ``git merge --ff-only @{u}``；
   ② 领先且有 upstream 时裸 ``git push``；③ 有标记块但没有子模块时 ``git submodule add -b main <url> .agentmetarules``；
@@ -38,9 +40,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Dict, List, Optional, Tuple
 
 #: 正本仓库 HTTPS 地址（公开仓库，fetch 不需要凭据）；测试可用环境变量 AGENTMETARULES_URL 覆盖。
@@ -69,6 +73,11 @@ TIMEOUT_APPLY = 120  # self-apply（uv 启动 + 读写三份文件）
 
 #: 设为 "1" 时 start 输出 Claude Code SessionStart 钩子 JSON（systemMessage 给用户、additionalContext 给模型）。
 HOOK_JSON_ENV = "AMR_HOOK_JSON"
+#: JSON 钩子模式下 start 的总截止时间（秒；钩子 timeout 是 60 秒，留出 uv 启动与输出余量）。测试可用 AMR_HOOK_BUDGET 覆盖。
+HOOK_BUDGET = 45.0
+HOOK_BUDGET_ENV = "AMR_HOOK_BUDGET"
+#: 当前生效的截止时间（time.monotonic()）；None 表示不设总预算（纯文本模式与 fix、post-commit）。
+_DEADLINE: Optional[float] = None
 #: 视为「未接入」、需要提醒用户的 RULES_SYNC 值。
 UNONBOARDED = ("NO_SUBMODULE", "NOT_ONBOARDED")
 
@@ -108,8 +117,46 @@ def git(args: List[str], cwd: str, timeout: int = TIMEOUT_GIT, extra_config: Opt
     for kv in extra_config or []:
         cmd += ["-c", kv]
     cmd += args
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="backslashreplace",
-                          timeout=timeout, env=_env())
+    if _DEADLINE is None:
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="backslashreplace",
+                              timeout=timeout, env=_env())
+    return _run_budgeted(cmd, cwd, timeout)
+
+
+def _run_budgeted(cmd: List[str], cwd: str, timeout: float) -> subprocess.CompletedProcess:
+    """总截止时间内执行（JSON 钩子模式）：超时取剩余预算；网络操作再预留一段给本地检查。
+
+    预算不足时不启动、直接抛 TimeoutExpired；超时杀整个进程组，免得 git 的子进程占着管道让读取挂住。"""
+    remaining = _DEADLINE - time.monotonic()
+    if timeout >= TIMEOUT_FETCH:
+        remaining -= _local_reserve()
+    eff = min(float(timeout), remaining)
+    if eff <= 0:
+        raise subprocess.TimeoutExpired(cmd, 0)
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            errors="backslashreplace", env=_env(), start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=eff)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.communicate()
+        raise subprocess.TimeoutExpired(cmd, eff)
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _budget_total() -> float:
+    try:
+        return float(os.environ.get(HOOK_BUDGET_ENV) or HOOK_BUDGET)
+    except ValueError:
+        return float(HOOK_BUDGET)
+
+
+def _local_reserve() -> float:
+    """网络操作不得吃掉的、留给其后本地检查的时间：min(5 秒, 总预算的四分之一)。"""
+    return min(5.0, _budget_total() / 4)
 
 
 def git_out(args: List[str], cwd: str, timeout: int = TIMEOUT_GIT) -> Optional[str]:
@@ -341,12 +388,17 @@ def cmd_start(args) -> None:
     if not _hook_json_mode():
         collect(os.getcwd(), do_fetch=True).print_lines()
         return
-    # JSON 模式：任何异常也要输出合法 JSON，GUARD_ERROR 行放进 additionalContext
+    # JSON 模式：设总截止时间（每次 git 调用用剩余预算作超时；fetch 超时记为 FETCH_FAIL／fetch=fail，
+    # 本地检查超时走 GUARD_ERROR）；任何异常也要输出合法 JSON，GUARD_ERROR 行放进 additionalContext
+    global _DEADLINE
+    _DEADLINE = time.monotonic() + _budget_total()
     try:
         st = collect(os.getcwd(), do_fetch=True)
         text = hook_json("\n".join(st.lines()), onboard_warning(st))
     except Exception as exc:  # noqa: BLE001 —— R6：任何异常都不得阻断会话
         text = hook_json(_guard_error_line(exc), None)
+    finally:
+        _DEADLINE = None
     emit(text)
 
 

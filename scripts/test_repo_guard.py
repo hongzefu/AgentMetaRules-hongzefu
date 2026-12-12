@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -32,7 +33,7 @@ CANON_ROOT = HERE.parent
 
 def _git(cwd, *args):
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@e", LC_ALL="C")
+               GIT_COMMITTER_EMAIL="t@e", LC_ALL="C", GIT_CONFIG_GLOBAL=os.devnull)
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=env)
 
 
@@ -45,11 +46,13 @@ def _init_repo(path: Path) -> Path:
     return path
 
 
-def _run_start(cwd: Path, json_mode: bool, script: Path = SCRIPT) -> str:
-    env = dict(os.environ)
+def _run_start(cwd: Path, json_mode: bool, script: Path = SCRIPT, extra_env=None) -> str:
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull)  # 不继承本机全局 git 配置（签名等）
     env.pop(rg.HOOK_JSON_ENV, None)
+    env.pop(rg.HOOK_BUDGET_ENV, None)
     if json_mode:
         env[rg.HOOK_JSON_ENV] = "1"
+    env.update(extra_env or {})
     r = subprocess.run([sys.executable, str(script), "start"], cwd=cwd, capture_output=True, env=env, timeout=60)
     assert r.returncode == 0, r
     return r.stdout.decode("utf-8")
@@ -152,6 +155,51 @@ class StartHookJsonTests(unittest.TestCase):
             data = json.loads(buf.getvalue())
             self.assertNotIn("systemMessage", data)
             self.assertTrue(data["hookSpecificOutput"]["additionalContext"].startswith("GUARD_ERROR="))
+
+    # 总超时预算 -------------------------------------------------------------
+
+    def _slow_git_env(self, slow_all: bool) -> dict:
+        """PATH 前置假 git：fetch 一律 sleep 30（slow_all 时所有命令都先 sleep 30），其余转给真 git。"""
+        real = shutil.which("git")
+        bindir = self.tmp / "fakebin"
+        bindir.mkdir()
+        fake = bindir / "git"
+        fake.write_text("#!/bin/sh\n"
+                        + ("sleep 30\n" if slow_all else "")
+                        + 'for a in "$@"; do [ "$a" = fetch ] && { sleep 30; exit 1; }; done\n'
+                        + f'exec "{real}" "$@"\n', encoding="utf-8")
+        fake.chmod(0o755)
+        return {"PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}", rg.HOOK_BUDGET_ENV: "4"}
+
+    def _upstream_onboarded_repo(self) -> Path:
+        """有 upstream、且 .agentmetarules 已初始化的仓库：start 会做两次 fetch。"""
+        canon = _init_repo(self.tmp / "canon")
+        bare = self.tmp / "canon.git"
+        _git(self.tmp, "clone", "-q", "--bare", str(canon), str(bare))
+        repo = self.tmp / "work"
+        _git(self.tmp, "clone", "-q", str(bare), str(repo))
+        _git(repo, "clone", "-q", str(bare), rg.SUBMODULE_PATH)
+        return repo
+
+    def test_budget_fetches_exhausted_still_valid_json(self):
+        repo = self._upstream_onboarded_repo()
+        t0 = time.monotonic()
+        out = _run_start(repo, True, extra_env=self._slow_git_env(False))
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 4 + 3, out)
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("REPO_SYNC=FETCH_FAIL", ctx)
+        self.assertIn("fetch=fail", ctx)
+
+    def test_budget_local_checks_exhausted_guard_error_json(self):
+        repo = self._upstream_onboarded_repo()
+        t0 = time.monotonic()
+        out = _run_start(repo, True, extra_env=self._slow_git_env(True))
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 4 + 3, out)
+        data = json.loads(out)
+        self.assertNotIn("systemMessage", data)
+        self.assertTrue(data["hookSpecificOutput"]["additionalContext"].startswith("GUARD_ERROR=timeout"), out)
 
     def test_exception_plain_mode_unchanged(self):
         buf = io.StringIO()
