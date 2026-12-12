@@ -80,7 +80,7 @@ def main():
             continue
         state[f] = [key, 0 if f == newest else start_at(f, data), head]
 
-    current = None
+    current, dangling_cr = None, False   # dangling_cr：上一段输出以裸回车结尾（光标在行首）
     out.write("常驻视图已开：Codex 进展和实测日志都显示在这里，往下滚动追加。\n".encode()); out.flush()
     while True:
         for f in sorted(listing(), key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0):
@@ -112,11 +112,14 @@ def main():
                 if not chunk:
                     continue
             if f != current:
+                if dangling_cr:
+                    out.write(b"\n")      # 先换行，别让标题盖掉上一份日志的进度行
                 current = f
                 tag = "/".join(f.split(os.sep)[-2:]).encode()
                 out.write(DIM + b"\xe2\x94\x80\xe2\x94\x80 " + tag + RESET + b"\n")
             out.write(chunk)
             out.flush()
+            dangling_cr = chunk.endswith(b"\r")
         time.sleep(args.interval)
 
 
