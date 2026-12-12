@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-12T03:20:12Z",
-    "america_new_york": "2026-12-11T22:20:12-0500"
+    "utc": "2026-12-12T03:21:01Z",
+    "america_new_york": "2026-12-11T22:21:01-0500"
   },
   "repo": {
     "branch": "main",
-    "base_head": "4d116297bcd9d94051c6c2c783e6afe134c7e8d0"
+    "base_head": "d8bc16d775c3a7002654ead5cc43bdd05ea27772"
   },
   "freeze": {
     "active": false,
@@ -19,11 +19,11 @@
         "file": "1211-agent-rules-compact-plan.html",
         "sha": "4d116297bcd9d94051c6c2c783e6afe134c7e8d0"
       },
-      "state": "planned",
-      "state_changed_at": "2026-12-11T22:11:18-0500",
-      "state_reason": "已获开工与分阶段试点发布授权，进入开工前复核。",
+      "state": "running",
+      "state_changed_at": "2026-12-11T22:21:01-0500",
+      "state_reason": "隔离制作细则与入口，按验收结果推进。",
       "owner": {
-        "session": "",
+        "session": "01a26829-3c63-76d2-be83-9af8f01613e4",
         "host": "Hongzes-MacBook-Pro.local"
       },
       "depends_on": [],
@@ -72,9 +72,9 @@
       "pending_decisions": [],
       "next_steps": [
         {
-          "what": "核对开工独立审查",
+          "what": "隔离制作、验证、按序试点和发布",
           "command": "git show 4d116297bcd9d94051c6c2c783e6afe134c7e8d0:1211-agent-rules-compact-plan.html",
-          "verdict_line": "PLAN_CONSISTENCY_REVIEW=PASS"
+          "verdict_line": "LIVE=PASS"
         }
       ]
     }
