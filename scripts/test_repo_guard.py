@@ -74,14 +74,14 @@ class StartHookJsonTests(unittest.TestCase):
 
     def test_plain_mode_byte_identical_to_baseline(self):
         """无 AMR_HOOK_JSON 时与改动前版本（main 上的 repo_guard.py）逐字节相同。"""
-        base = subprocess.run(["git", "show", "HEAD:scripts/repo_guard.py"], cwd=HERE, capture_output=True)
+        base = subprocess.run(["git", "show", "HEAD:scripts/repo_guard.py"], cwd=CANON_ROOT, capture_output=True)
         if base.returncode != 0 or rg.HOOK_JSON_ENV.encode() in base.stdout:
             # HEAD 已含本改动（提交之后再跑）：退回 HEAD 之前首个不含 JSON 模式的版本
-            log = subprocess.run(["git", "log", "--format=%H", "--", "scripts/repo_guard.py"], cwd=HERE,
+            log = subprocess.run(["git", "log", "--format=%H", "--", "scripts/repo_guard.py"], cwd=CANON_ROOT,
                                  capture_output=True, text=True).stdout.split()
             base = None
             for sha in log:
-                b = subprocess.run(["git", "show", f"{sha}:scripts/repo_guard.py"], cwd=HERE, capture_output=True)
+                b = subprocess.run(["git", "show", f"{sha}:scripts/repo_guard.py"], cwd=CANON_ROOT, capture_output=True)
                 if b.returncode == 0 and rg.HOOK_JSON_ENV.encode() not in b.stdout:
                     base = b
                     break
