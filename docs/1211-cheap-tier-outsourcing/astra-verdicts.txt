@@ -1,0 +1,4 @@
+三轮 Astra 调用的判定行（美东 2026-12-11）
+CODEX_CALL=PASS call=think-1211230954-1de9 role=think model=gpt-6.3-astra effort=high sandbox=read-only thread=01a26871-74c9-75e3-ad19-1044e3691339 turn=01a26871-76c6-7c83-8bec-ca4b8eb7db56 subagents=1 depth=1 sub_bad=0 sub_review=none external_tools=list_agent_models,web__run sub_external_tools=web__run
+CODEX_CALL=PASS call=think-1211230406-51e9 role=think model=gpt-6.3-astra effort=high sandbox=read-only thread=01a2686c-21af-7140-a5e4-160ff054a9ce turn=01a2686c-23fa-70d2-ba75-a04587f0b0a4 subagents=1 depth=1 sub_bad=0 sub_review=none external_tools=list_agent_models sub_external_tools=none
+CODEX_CALL=PASS call=think-1211232539-6a0b role=think model=gpt-6.3-astra effort=high sandbox=read-only thread=01a2687f-dddd-75f0-a596-b9779a80221e turn=01a2687f-e029-7491-8f88-a6823136ae6e subagents=2 depth=1 sub_bad=0 sub_review=none external_tools=list_agent_models sub_external_tools=none

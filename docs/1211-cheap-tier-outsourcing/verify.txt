@@ -1,0 +1,48 @@
+## rules/07.md:10
+   - **日志三件套**：`PYTHONUNBUFFERED=1` 防管道块缓冲吞输出、`set -o pipefail` 防主命令崩了 `$?` 被 tee 的 0 顶替、日志用 `tee` 落文件供后续 tail 查看（**不要用 `> log 2>&1` 纯重定向**——纯重定向会让后台任务面板永远 "No output yet"，无法一眼判断死活）；�
+## rules/claude/workflow.md:7
+- **不设置任何额外并发限制**：`parallel()` / `pipeline()` 按需传入完整条目即可，不要为控制并发人为拆批、加节流或降低单批数量——Workflow 工具自身已有并发上限（按下条设为 50），脚本层面不必也不应该叠加限制。例外：会话启动时的环境变量仍�
+## rules/claude/workflow.md:14
+  **新机器上先问是否写进全局（2026-10-08 新增）**：项目级 `.claude/settings.json` 只在该仓库里生效。每次会话开工时（与 `AGENTS.md` 第 0 条运行环境判定同一步），只读检查本机 `~/.claude/settings.json` 的 `env` 是否已含这两个变量且依次为 `"50"`、`"256"`、`work
+## rules/41.md:20
+      - **脚本里允许的守卫只有三种**：输入不存在或形状不对就立即报错退出；输出写到新路径、不覆盖已有文件；结束时打印产物计数供核对。除此之外一律不加：不加锁、不做断点续跑与幂等、不写哈希清单与校验文件、不防并发、不防输入被篡
+## rules/33.md:12
+    - **I. 子代理时间盒**：委派时写预期时长；超过预期 1.5 倍时主会话主动查看其 worktree 改动（`git -C <worktree> log`／`diff --stat`）与相关进程，判断是否卡住，必要时 `SendMessage` 询问或改派，不被动等待。
+## rules/26.md:16
+        - **代码审查按写入方交叉配对（2026-12-11 新增）**：Claude 宿主下的代码审查（合并前审查、合并后审查、一次性脚本的正确性审查）每道审查门的前两轮只派一份，审查方与写入方交叉：`opus` 写的由经第 39 条调用的 Sol（review 角色）审，Sol（bui
+## rules/26.md:18
+        - 判定行由主会话核实实际收回的报告后签发（交叉配对一份；双审正常两份、Sol 起不来时一份）；同一来源内仍只派一个，不并行复制。Sol 只用于每道审查门的前两轮，第 40 条判定之后的复审只派 `sonnet`（2026-12-06）。一次性脚本按第 41 条只
+## rules/26.md:29
+    - **代码修改统一独立 worktree**：两宿主代码／文件修改代理均在独立 worktree 操作，不能以不相交写集为由共用主检出写代码。主代理按宿主能力建好或指定工作树、基线、专属分支；同一文件或共享产物只指定一个写者，其余只读。子代理每次写�
+## rules/26.md:31
+      - 独立审查代理按 Claude `sonnet`／非 AWS Codex Sol／AWS Codex `gpt-6-astra` + `ultra` 审固定 `BASE`／`TIP`（Claude 宿主下按上文交叉配对审一份：`opus` 写的由经第 39 条调用的 Sol 审，Sol（build）写的由 `sonnet` 审；`opus` 写的而 Sol 起不来时由 `sonnet` 审并记 `SOL_REV
+## rules/claude/agents.md:7
+- **数量按当前宿主容量**：规则不叠加人为数量限制；`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` 要求 256，配置与历史实测见下文 Workflow「并发上限：Workflow 50、子代理 256」。满额报 `Concurrent subagent limit reached` 时等已派批次返回，不忙重试；嵌套等真实工具约束�
+## rules/claude/agents.md:17
+- **派发前核对**（任一不满足不得派写入型子代理）：① `~/.claude/settings.json` 的 `worktree.baseRef` 为 `"head"`（全局与仓库项目级 `.claude/settings.json` 都设，见 Workflow 一节「并发上限：Workflow 50、子代理 256」的两处落地与新机器询问）——不设则 worktree 从 
+## README.md:83
+3. 全局 `settings.json` 按 [Workflow 细则](rules/claude/workflow.md)写入两个并发变量与 `worktree.baseRef: "head"`，按[启动与钩子细则](rules/claude/startup.md)只合并 `hooks` 段、挂 `SessionStart`／`PostToolUse` 两个 hook（命令里的 `<本机正本 clone>` 改成本机 clone 路径），写后读
+## README.md:84
+4. 安装全局 skill `codex-call`（`AGENTS.md` 第 39 条；第 35 条允许把正本 `skills/` 装到全局 skills 目录）：`G="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/codex-call"; install -d "$G" && install -m 0644 skills/codex-call/SKILL.md "$G/SKILL.md" && cmp skills/codex-call/SKILL.md "$G/SKILL.md"`，`cmp` 无输�
+## rules/35.md:6
+    - **不算违反的写入**：scratchpad／`/tmp` 里用后即弃的中间文件（第 32 条）；宿主与工具自己管理的文件（plan mode 计划文件、auto-memory、会话记录）；`<STORE_ROOT>` 下按第 14 条不进 git 的派生数据、权重、缓存与日志，以及被 gitignore 的编译产物；全局
+## AGENTS.md:11
+系统、开发者和用户当前指令优先，其次是项目明确覆盖，最后用本通用规则。共同事项以 AGENTS.md 为准。AWS 的 Codex 在所有角色、模式、递归与续接中固定 gpt-6-astra + ultra，不能确认就停该项，禁止回退。
+## rules/37.md:5
+    - **先写方案，再派审**：动手前写清每一步的命令、怎么开始、怎么结束、产物落在哪里、怎么确认已经落盘、失败了怎么办。然后每个来源各派**一个**只读对抗验证子代理（Claude 宿主：`sonnet` 加经第 39 条调用的 Sol 各一；非 AWS Codex Sol；AWS Codex 
+## rules/29.md:52
+- 普通开工另核对本机正本位置、现有全局入口与已安装技能。同版文件的根按[定位说明](reference.md)找，查看安装状态时区分本机根、当前项目 `src=` 与用户目录。同步脚本输出的 `SYNC_SUMMARY` 不覆盖软链或技能安装状态。
+## rules/29.md:55
+- 启用正本技能前对照本轮所用规则版本的正本同名文件，已安装版本用 `cmp` 核对，例如 `cmp "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/codex-call/SKILL.md" "<同版正本根>/skills/codex-call/SKILL.md"`。过期技能不得据以触发旧审查或运行流程。在允许读取同版正本技能�
+## docs/subagent-claude-vs-codex.md:80
+本节描述当前用户规则，权威入口是 [`AGENTS.md`](../AGENTS.md) 第 26 条；[`CLAUDE.md`](../CLAUDE.md) 只保留 Claude 的操作。旧材料里的「默认只读」「计划外主会话写代码」「表外不派」和运行不能提交 job 已不再是现行通用政策。宿主操作、真实容量、工具权�
+## docs/subagent-claude-vs-codex.md:95
+两宿主修改代理统一独立 worktree。流程是主代理指定工作树与边界 → 子代理改专属写集、验证并作 `sub/<编号>:` 提交 → 独立审查代理（Claude Sonnet／非 AWS Codex Sol／AWS Codex Astra + ultra）审固定 `BASE`／`TIP` → 失败交原代理续改以新提交重审 → 主代理 `-
+## CLAUDE.md:18
+启动和提交后读 startup.md。先核环境，再区分纯审计、跨会话唤醒和普通开工。纯审计先按 §19 锚定，跨会话唤醒先按 §28 保持原状态。普通主检出开工核 SessionStart 的三行，再按 §29 执行 fix。提交后只查推送，PostToolUse 匹配 Bash 并提示未推送提交。�
+## CLAUDE.md:20
+使用 Workflow 前读 workflow.md。预计 agent() 总数小于 50 先述方案可直接用，达到 50 或上限未知须批准。配置目标为 Workflow 50、子代理 256、worktree.baseRef=head，核对实际生效值。输出全中文。
+## astra lines in 26
+7 8 10 13 19 31 
+## 39:46
+在已接入项目使用 `.agentmetarules/scripts/codex_call.py`，否则使用本机正本的同版脚本。使用前按[第 29 条](29.md)核已安装技能与同版 `skills/codex-call/SKILL.md` 一致。没有同版文件时停下并报告。

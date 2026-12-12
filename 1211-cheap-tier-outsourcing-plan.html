@@ -7,55 +7,51 @@
 body{font:15px/1.7 -apple-system,"Noto Sans SC",sans-serif;max-width:1000px;margin:24px auto;padding:0 18px;color:#1d1c26}
 h1{font-size:24px;border-bottom:2px solid #5b4bc4;padding-bottom:6px;margin-top:44px}
 h2{font-size:18px;margin-top:30px}
+h3{font-size:16px;margin-top:22px}
 table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px}
 th,td{border:1px solid #d9d8e2;padding:6px 9px;text-align:left;vertical-align:top}
 th{background:#f1f0f7}
 code{background:#f1f0f7;padding:1px 4px;border-radius:3px;font-size:13px}
-blockquote{border-left:3px solid #5b4bc4;margin:8px 0;padding:2px 12px;color:#444}
 .box{background:#f7f6fb;border:1px solid #d9d8e2;border-radius:6px;padding:10px 14px;margin:12px 0}
-.warn{background:#fdf5e6;border-color:#e3c57a}
+svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 </style>
 </head>
 <body>
 
 <div class="box">
-<strong>1211 小模型外包放量计划</strong>（创建：美东 2026-12-11）<br>
-权威性：本文件是这次改动的唯一计划；与会话中的口头方案冲突时以本文件为准。<br>
-代码锚点：正本仓库 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>，<code>main</code> = <code>4abe184</code>，下文行号都绑定这个提交。<br>
-授权边界：<strong>只规划不实施</strong>。规则正本一字未改，等用户对本文件不改而直接认可后才开工（第 2 条开工令）。<br>
-已经做掉的两处配置（用户当轮直接下令，不属于本计划的待办）：Aspen 的 <code>~/.claude/settings.json</code> 里两项并发上限由 64 改为 256、新增 <code>bashOutputMaxChars: 2000</code>，均已读回确认。
+<strong>1211 小模型外包放量计划</strong>（创建：美东 2026-12-11；第 2 版，已并入用户四处裁决与 Astra 对抗验证的意见）<br>
+权威性：本文件是这次改动的唯一计划。用户已明确作出的决定始终优先于本文件；本文件与用户原话不符之处以用户原话为准。<br>
+代码锚点：正本仓库 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>，<code>main</code>。规则行号绑定 <code>65efa8b</code>（它与 <code>4abe184</code> 之间只新增了本计划文件）；每个行号同时给出小节名或关键词，行号失效时以关键词为准。<br>
+提交体例：主会话提交用 <code>docs:</code> 前缀；子代理提交用 <code>sub/S1: </code> 前缀；body 按第 11 条。<br>
+外部依赖锚点：Claude Code 2.1.341；Codex CLI 0.177.1；实时模型目录 <code>sol=gpt-6.2-sol astra=gpt-6.3-astra luna=gpt-6-luna</code>（<code>codex_call.py models</code>，12-11）；设置项 <code>bashOutputMaxChars</code> 需要 Claude Code 2.1.261 及以上。<br>
+授权边界：<strong>只规划不实施</strong>。规则正本的条文与配置一字未改，等用户对本文件不改而直接认可后才开工（第 2 条开工令）。<br>
+已经做掉、不属于本计划待办的事（用户当轮直接下令）：Aspen 的 <code>~/.claude/settings.json</code> 两项并发上限由 64 改为 256、新增 <code>bashOutputMaxChars: 2000</code>，均已读回；用量看板加了三机切换。<br>
+证据归档：统计脚本、三份 Astra 报告与提示词、实测原始输出在 <code>docs/1211-cheap-tier-outsourcing/</code>（与本版计划同一提交）。
 </div>
 
 <h1>第一部分（给人看）</h1>
 
 <h2 id="s01">01　要做什么与已定口径</h2>
-<p><strong>一句话</strong>：把「读」交给定长截断加 haiku，把「一次性探索脚本」和「一次性任务的启动」交给 haiku，联网改成 haiku 读原始来源，并发放到 256；主代码、规划、审查判定、合并推送仍留在大模型和主会话。目标是 haiku 请求量到现在的约 10 倍，同时主会话上下文下降、任务总耗时不增加。</p>
+<p><strong>一句话</strong>：读的方面，用 2,000 字符的输出上限加 haiku 读全文；写的方面，把一次性探索脚本交给 haiku；另把只跑 CPU 的一次性任务的启动交给 haiku，联网改成 haiku 读原始来源，Claude 的两项并发上限放到 256。主代码、规划、审查判定、合并推送仍留在大模型和主会话。目标是 haiku 请求量到现在的约 10 倍，同时主会话上下文下降、单轮耗时不增加。</p>
 
 <table>
 <tr><th>#</th><th>已定口径</th><th>用户原话（语音转写，最小整理）</th><th>详见</th></tr>
 <tr><td>K1</td><td>探索类、非写代码类工作默认交 haiku／Luna，尽量并发，减少主会话上下文</td><td>「让 haiku 和 Luna 这一档的模型非常激进地调用，可以 scale 到现在的十倍左右……尽可能多的并发，尽可能减少主任务代理的上下文空间」</td><td>03.1</td></tr>
-<tr><td>K2</td><td>不为复查多派一个小模型并等它</td><td>「不能为了复查平白无故多调用一个 haiku 然后在那边等着」</td><td>03.1、03.5</td></tr>
+<tr><td>K2</td><td>不为复查无必要地多派一个小模型并等它</td><td>「不能为了复查平白无故多调用一个 haiku 然后在那边等着，这种情况尽可能不要出现」</td><td>03.1</td></tr>
 <tr><td>K3</td><td>Bash 单条输出上限 2,000 字符</td><td>对「2,000 字符｜17%｜约 40%」一行回复「同意」</td><td>03.2</td></tr>
-<tr><td>K4</td><td>写的改法整体同意；读的部分另议后定为 K3</td><td>「写的这个改法我同意，读的这个我们再改一下」</td><td>03.3</td></tr>
+<tr><td>K4</td><td>写的改法同意</td><td>「写的这个改法我同意，读的这个我们再改一下」</td><td>03.3</td></tr>
 <tr><td>K5</td><td>一次性探索脚本交 haiku，不审核，只派一次，失败由主会话接手</td><td>「一次性探索脚本不需要审核，直接描述完让 Haiku 做。如果做下来发现有问题，就主代理再做，不允许再发一次，不允许重复的发」</td><td>03.3</td></tr>
 <tr><td>K6</td><td>haiku 不写主代码</td><td>「仅限于一次性的这种探索性的脚本，主要代码还是不能让他写的」</td><td>03.3</td></tr>
-<tr><td>K7</td><td>一次性任务的启动可交 haiku，失败回退主会话</td><td>「一次性的脚本、一次性的长任务，只做启动工作。当然，如果他做失败了，要回退给主任务来做」</td><td>03.4</td></tr>
-<tr><td>K8</td><td>尽量不用 WebSearch 的摘要下结论，联网交 haiku</td><td>「以后能不能尽可能禁用 Web Search 功能……能不能把它全部改成 Haiku」</td><td>03.5</td></tr>
-<tr><td>K9</td><td>并发上限全部 256，不分层</td><td>「那并发限制全部拉升到二百五十六」（取代此前「主会话 256、次一级 64」）</td><td>03.6</td></tr>
-<tr><td>K10</td><td>全局把 Astra 型号更新为 6.3</td><td>「把我们全局都更新成六点三 Astra」</td><td>03.7</td></tr>
-<tr><td>K11</td><td>改动进正本，让其他机器跟着更新</td><td>「你送进全局的规准，是不是别的机器读下来会自动来更新」</td><td>03.8</td></tr>
+<tr><td>K7</td><td>一次性任务的启动可交 haiku，只跑 CPU，失败回退主会话</td><td>「一次性的脚本、一次性的长任务，只做启动工作。当然，如果他做失败了，要回退给主任务来做」；「Haiku 只能跑 CPU」</td><td>03.4</td></tr>
+<tr><td>K8</td><td>尽量不用 WebSearch 的摘要下结论，联网交 haiku；不做配置级硬禁</td><td>「以后能不能尽可能禁用 Web Search 功能……能不能把它全部改成 Haiku」；对「不在配置里硬禁，只写成规则」回复「同意」</td><td>03.5</td></tr>
+<tr><td>K9</td><td>Claude Code 的子代理与 Workflow 两项并发上限都是 256，不分层</td><td>「那并发限制全部拉升到二百五十六」（取代此前「主会话 256、次一级 64」）</td><td>03.6</td></tr>
+<tr><td>K10</td><td>Astra 型号更新为 6.3；AWS 先不管</td><td>「把我们全局都更新成六点三 Astra」；对 AWS 一项回复「四先不用管」</td><td>03.7</td></tr>
+<tr><td>K11</td><td>机器配置不一致时直接对齐并汇报</td><td>「你送进全局的规准，是不是别的机器读下来会自动来更新」；对「不一致就对齐并汇报，不再先问」回复「同意」</td><td>03.8</td></tr>
 </table>
-
-<div class="box warn"><strong>需要用户裁决的四处</strong>（我给了推荐，用户没明说过；不裁决就按推荐写）
-<ol>
-<li><strong>haiku 启动的范围</strong>：推荐只开放「本机 CPU、可重跑、输入固定、输出隔离」的一次性任务；正式训练／评测／建库、GPU、Slurm 仍由 opus 运行型代理起。这是 Astra 的收窄建议，不是用户原话。</li>
-<li><strong>WebSearch 不做配置级硬禁</strong>：推荐只写成规则。配置里 deny 会连子代理一起禁掉，haiku 就没法找链接。</li>
-<li><strong>机器配置的分发方式</strong>：推荐把现有「开工时检查全局 settings，不一致先问用户」改成「不一致就对齐并汇报」，覆盖三个键。这会改掉 <code>rules/claude/workflow.md:14</code> 里「用户同意才写」的现行口径。</li>
-<li><strong>AWS 上的 Astra 型号</strong>：第 26 条 AWS 专属条款现写 <code>gpt-6-astra</code>。推荐一并改成 <code>gpt-6.3-astra</code>，但我无权探测 AWS，无法确认那边有没有 6.3；若没有，AWS Codex 会按「不可用即阻塞」全部停下。</li>
-</ol></div>
+<p>K9 的适用范围我按 Claude Code 的两项设置理解。Codex 原生子代理并发 32（<code>rules/26.md:46</code>）是另一条既有口径，本计划不动；用户若要一并改，开工前说一声。</p>
 
 <h2 id="s02">02　现状与证据</h2>
-<p><strong>haiku 在三台机器上都不到 1%</strong>（按 API 单价折算，只用于横向比较）：</p>
+<p><strong>haiku 在三台机器上都不到 1%</strong>（按 API 单价折算，只用于横向比较；单位是模型请求数）：</p>
 <table>
 <tr><th>机器</th><th>月份</th><th>全部模型</th><th>haiku 请求数</th><th>haiku 折算</th><th>占比</th></tr>
 <tr><td>MacBook</td><td>11 月</td><td>约 $4,760</td><td>15,302</td><td>约 $45</td><td>约 0.9%</td></tr>
@@ -64,250 +60,293 @@ blockquote{border-left:3px solid #5b4bc4;margin:8px 0;padding:2px 12px;color:#44
 <tr><td>Aspen</td><td>12 月至今</td><td>$1,546</td><td>294</td><td>$0.6</td><td>0.04%</td></tr>
 <tr><td>Vail</td><td>10 月</td><td>$1,960</td><td>3,005</td><td>$7.1</td><td>0.4%</td></tr>
 </table>
-<p>MacBook 的记录里混有部分 Aspen 会话的副本（11-12 两边 opus、sonnet 数字相同），三台不能直接相加。</p>
+<p>MacBook 的记录里混有部分 Aspen 会话的副本（11-12 两边 opus、sonnet 数字相同），三台不能直接相加。脚本：<code>docs/1211-cheap-tier-outsourcing/usage_by_model.py</code>。</p>
 
-<p><strong>主会话上下文去向</strong>（Aspen 近 30 天、43 个主会话，不含子代理链；统计脚本在会话临时目录，实施时归档进 <code>docs/1211-cheap-tier-outsourcing/</code>）：</p>
+<p><strong>主会话上下文去向</strong>（Aspen 近 30 天、43 个主会话，不含子代理链；按字符计；脚本 <code>ctxstats.py</code>）：</p>
 <table>
 <tr><th>方向</th><th>总量</th><th>主要构成</th></tr>
 <tr><td>读入</td><td>约 1,517 万字符</td><td>Bash 输出 76.0%（其中 cat 14.0%、sed 12.7%、grep 8.0%、ls 5.6%）；Read 6.4%；子代理交回 5.4%</td></tr>
 <tr><td>写出</td><td>约 1,222 万字符</td><td>Bash 短命令 17.7%；内联一次性脚本 17.4%；<code>src</code> 下 .py 14.5%；委派说明 9.9%；长命令 6.1%；SendMessage 5.9%；计划目录 .md 5.6%；启动任务 1.5%</td></tr>
 </table>
-<p>Bash 输出按长度：超过 2,000 字符的占条数 17%、占字符 71%。按固定上限回算，上限 2,000 可省约 40% 的总读入，4,000 约 26%，8,000 约 14%。</p>
-<p>同期主会话派出的子代理：opus 约 390 次、sonnet 约 270 次、haiku 约 80 次。</p>
+<p>Bash 输出按长度：超过 2,000 字符的占条数 17%、占字符 71%。按固定上限回算，上限 2,000 可省约 40% 的总读入。同期主会话的子代理<strong>派发次数</strong>：opus 约 390、sonnet 约 270、haiku 约 80（派发次数与上表的请求数是两个单位，一次派发有多次请求）。</p>
 
 <p><strong>四项实测</strong>：</p>
 <table>
 <tr><th>实测</th><th>做法</th><th>结果</th></tr>
-<tr><td>WebSearch 对比读原文</td><td>3 题，基准取自 GitHub API、PyPI JSON、arXiv API</td><td>主会话直接 WebSearch 对 1 题（两道版本题给的是过期版本）；haiku 读原始页面对 3 题，耗时 14／21／34 秒。3 个 haiku 都没用 WebSearch。样本小，只支持「优先读原始来源」，不支持「haiku 更准」</td></tr>
-<tr><td>输出上限行为</td><td><code>claude -p --settings '{"bashOutputMaxChars":2000}'</code> 跑 <code>seq 1 3000</code></td><td>成功命令：只见开头约 2,000 字符，另给完整输出的文件路径。失败命令（<code>exit 3</code>）：见开头一段和退出码，<strong>无文件路径，结尾未见</strong>。haiku 子代理内同样被截断并拿到文件路径。不设上限时 3,000 行全部内联</td></tr>
-<tr><td>过滤式读取的回读率</td><td>近 30 天 4,919 次带 grep／tail／head／sed -n 的读取</td><td>55% 在 4 步内再读同一文件（整份 cat 之后也有 52%）；4% 在 4 步内改成整份读。静默漏掉量不出来，所以读的方案不依赖关键词匹配</td></tr>
-<tr><td>历史限流</td><td><code>docs/decisions/legacy.md:473</code></td><td>11-24 MacBook 上 Workflow 并发 256 时，40 秒内 54 个代理因用量限制失败（53 个 haiku）。当时因此把 Workflow 降到 50</td></tr>
+<tr><td>WebSearch 对比读原文</td><td>3 题，基准取自 GitHub API、PyPI JSON、arXiv API</td><td>主会话直接 WebSearch 对 1 题（两道版本题给的是过期版本）；haiku 读原始页面对 3 题，耗时 14／21／34 秒，都没用 WebSearch。样本小，只支持「优先读原始来源」</td></tr>
+<tr><td>输出上限行为</td><td><code>claude -p --settings '{"bashOutputMaxChars":2000}'</code> 跑 <code>seq 1 3000</code></td><td>成功命令：只见开头约 2,000 字符，另给完整输出的文件路径。失败命令（<code>exit 3</code>）：见开头一段和退出码，无文件路径。haiku 子代理内同样被截断并拿到文件路径</td></tr>
+<tr><td>过滤式读取的回读率</td><td>近 30 天 4,919 次带 grep／tail／head／sed -n 的读取</td><td>4% 在 4 步内改成整份读。静默漏掉量不出来，所以读的方案不依赖关键词匹配</td></tr>
+<tr><td>历史限流</td><td><code>docs/decisions/legacy.md:473</code></td><td>11-24 MacBook 上 Workflow 并发 256 时，40 秒内 54 个代理因用量限制失败（53 个 haiku），当时因此降到 50</td></tr>
 </table>
 
 <h2 id="s03">03　机制</h2>
 
 <h3>03.1　探索默认外包（K1、K2）</h3>
-<p>现行 <code>rules/26.md:14</code> 已允许「主代理自主按需大量并发」，但只是许可，没有派发义务；同一行还要求「正向发现打开原文核实」「没找到须主代理核实或再派分片复核」，这是串行复核的来源。</p>
+<p>现行 <code>rules/26.md:14</code>（「探索、检索、定位、日志与信息读取」）已允许「主代理自主按需大量并发」，但没有派发义务；同一行要求「正向发现打开原文核实」「没找到须主代理核实或再派分片复核」。</p>
 <table>
 <tr><th>改成</th><th>内容</th></tr>
-<tr><td>默认派发</td><td>满足任一条件且工作可独立进行时，主会话必须同一条消息成批派 haiku：要读入大量与最终结论无关的内容；跨目录、跨版本、跨日志查找；要枚举全部候选、失败项、遗漏项；可与主会话手头工作重叠。主会话一条命令就能完成、且下一步立刻依赖的短查询不派</td></tr>
-<tr><td>按用途核实</td><td>只用于指路的发现直接用；影响实施、验收、给用户结论的事实，由实际使用方在用到那一行时核对；否定结论只在影响后续决定时补查。不再为复核单独派一个代理</td></tr>
+<tr><td>默认派发</td><td>满足任一条件且工作可独立进行时，主代理必须同一条消息成批派只读小模型：要读入大量与最终结论无关的内容；跨目录、跨版本、跨日志查找；要枚举全部候选、失败项、遗漏项；可与手头工作重叠。一条命令就能完成、且下一步立刻依赖的短查询不派。<strong>宿主映射沿用现行</strong>：Claude 派 haiku，非 AWS Codex 派 Luna，AWS Codex 按其专属条款</td></tr>
+<tr><td>按用途核实</td><td>只用于指路的发现直接用。影响实施、验收或给用户结论的事实（<strong>包括给用户的否定结论</strong>，如「没有遗漏」「不存在」），由实际使用方在用到时核对原文或补查。不做无必要的重复派发；现行条文已规定的必要核查（第 34 条的争议事实、第 41 条的产物核对）保留</td></tr>
 <tr><td>固定短交回</td><td>四项：核对范围与版本、异常或差异清单、每项最短原文证据与 <code>路径:行号</code>、未覆盖部分</td></tr>
 <tr><td>辅助任务不挡路</td><td>可选辅助材料到用时没回来就舍弃；必需的只读结果没回来，主会话只补关键缺口；正式审查、写入、启动绝不抢做</td></tr>
-<tr><td>嵌套派发不设为默认</td><td>写入型 opus、审查型 sonnet 仍可自行派 haiku（现行已允许），但上级要等下级回来才能结束，所以不强制</td></tr>
 </table>
-<p>还可外包的同类工作（现行已允许，直接加量）：测试输出提取失败项、长任务日志归纳时间线、审查 finding 定位原文、合并前后的文件范围与提交前缀整理、计划多处口径一致性整理、收尾清单、提交消息与留档的素材提取。haiku 只在回复里交材料，落盘、签发、放行仍归主会话。</p>
+<p>不再被任何闸门兜住的一类错误：haiku 搜索漏掉整个目录而已返回的每条证据都是真的。应对只有交回里的「未覆盖部分」和主会话对否定结论的补查，写进风险表。</p>
 
 <h3>03.2　读：定长截断加 haiku 读全文（K3）</h3>
-<p>靠关键词过滤会静默漏掉，所以改成按位置截断，由 Claude Code 的设置项 <code>bashOutputMaxChars</code> 强制执行，不靠模型自觉。</p>
 <table>
-<tr><th>情况</th><th>主会话看到</th><th>配套写法</th></tr>
+<tr><th>情况</th><th>主会话看到</th><th>做法</th></tr>
 <tr><td>输出不超过 2,000 字符</td><td>全文</td><td>无</td></tr>
-<tr><td>成功且超长</td><td>开头约 2,000 字符 + 完整输出的文件路径</td><td>需要结尾就读文件末段；需要理解全文就派 haiku 读该文件</td></tr>
-<tr><td>失败且超长</td><td>开头一段 + 退出码，<strong>不存文件</strong></td><td>凡输出可能很长的命令，自己先重定向：<code>cmd &gt; f.log 2&gt;&amp;1; echo EXIT=$?; tail -n 40 f.log</code>。这样成败都能看到结尾，全文一定在文件里</td></tr>
+<tr><td>成功且超长</td><td>开头约 2,000 字符 + 完整输出的文件路径</td><td>要结尾就读文件末段；要理解全文就派 haiku 读该文件</td></tr>
+<tr><td>失败且超长</td><td>开头一段 + 退出码，不存文件</td><td>预计输出长的普通命令，用第 7 条已有的管道写法并限定尾部字节：<code>set -o pipefail; cmd 2&gt;&amp;1 | tee f.log | tail -c 1500</code>。失败时整条命令仍是非零退出，尾部一定在上限内，全文在 <code>f.log</code>（只读审计时写到会话临时目录）</td></tr>
 </table>
-<p>代价：被截断又确实要中间内容时多一步。按回算，2,000 上限影响 17% 的命令。关键词过滤只留给长任务的 Monitor（已有退出码、静默检查、每小时巡检兜底）。</p>
+<p>三条边界：① 第 7 条管辖的运行命令继续用原有的日志三件套和 <code>EXIT_CODE=</code> 完成信号，本条不改它；② 规则要求当前责任人必须全文读取、逐项核对或原样交付的材料（必读规则、审查报告与 finding、<code>repo_guard.py fix</code> 的 STOP／HOLD 原文、<code>call.json</code>）用 <code>Read</code> 或分段读全，不用 haiku 摘要替代；③ 关键词过滤只留给长任务的 Monitor。</p>
 
 <h3>03.3　写：一次性探索脚本交 haiku（K4、K5、K6）</h3>
-<p>内联一次性脚本占主会话写出量的 17.4%，约 213 万字符，是启动任务的约 11.6 倍，是写这边最大的可外包块。</p>
+<p>内联一次性脚本占主会话写出量的 17.4%，约 213 万字符，是写这边最大的可外包块。</p>
 <table>
 <tr><th>项</th><th>规定</th></tr>
 <tr><td>能交什么</td><td>符合第 41 条「一次性」判据，且用途限于检索、统计、匹配、临时诊断、对拍、制表</td></tr>
+<tr><td>怎么做</td><td>主会话明确委派给一个 Claude haiku；脚本写在会话临时目录（scratchpad 或 <code>/tmp</code>），由同一个 haiku 编写并运行，不建 worktree</td></tr>
 <tr><td>边界</td><td>只读项目数据；输出到标准输出或指定的新路径，不覆盖已有文件；不改主代码、公共库、配置、依赖、hook、调度器、训练评估逻辑、正式验收判据；不用 GPU、不提交集群作业、无对外动作；短测不超过 5 分钟</td></tr>
-<tr><td>审核</td><td><strong>不审核</strong>（K5）。需要在第 41 条加例外</td></tr>
-<tr><td>失败回退</td><td>非零退出、超时、输入或环境不符、产物计数不符、结果解释不通、需要扩权或改口径时立即停下交回。交回原始命令、报错、已生成文件、未解决事项</td></tr>
-<tr><td>不重复派发</td><td>同一任务不第二次派给 haiku，也不换一个 haiku 重试；由主会话接手。接手后若确实要写主代码级别的东西，按现行规则交 opus 或 Sol，这不算重复派发</td></tr>
-<tr><td>复杂匹配</td><td>精确对应、集合差、去重、归一化、候选排序交确定性脚本；只把剩下有歧义的条目交 haiku 给候选与依据；保留未匹配集合，不强行配对</td></tr>
+<tr><td>审核</td><td>不审核（K5）。第 41 条里主会话对产物的核对（看产物计数是否对得上）保留，那不是审脚本</td></tr>
+<tr><td>失败</td><td>非零退出、超时、输入或环境不符、产物计数不符、结果解释不通、需要扩权或改口径时，haiku 立即停下交回原始命令、报错、已生成文件、未解决事项。<strong>haiku 自己不改了重跑</strong></td></tr>
+<tr><td>不重复派发</td><td>主会话接手做完；同一任务不再派给任何 haiku，也不送审。接手后若确实要写主代码级别的东西，按现行规则交 opus 或 Sol</td></tr>
+<tr><td>复杂匹配</td><td>精确对应、集合差、去重、归一化、候选排序交确定性脚本；只把剩下有歧义的条目交 haiku 给候选与依据；保留未匹配集合</td></tr>
 </table>
-<p>与现行条文的冲突：<code>rules/26.md:15</code>「写代码、修改文件：Claude opus 或 Sol」；<code>rules/41.md:4,15,19</code>「一切写代码、写脚本的任务」都审一轮且按写入方交叉配对。两处都要加 haiku 例外。</p>
-<p>委派说明同步压短：haiku 调用到 10 倍后，若仍按现在平均 1,540 字符写说明、1,048 字符收回报，主会话会新增约 186 万字符；普通探索压到说明约 220 字符、回报约 300 字符，新增约 37 万。SendMessage 只传增量。写入、运行、审查类委派的强制字段不压。</p>
+<p>这是委派边界，没有技术隔离：<code>rules/claude/agents.md:11</code> 自己写明「只读提示不是权限沙箱」。越界靠主检出的 <code>git status</code> 发现被追踪文件的变化，仓外或被忽略路径的写入发现不了，写进风险表。</p>
+<p>委派说明同步压短：haiku 派发到 10 倍后，若仍按现在平均 1,540 字符写说明、1,048 字符收回报，主会话会新增约 186 万字符；普通探索压到说明约 220 字符、回报约 300 字符，新增约 37 万。SendMessage 只传增量。写入、运行、审查类委派的强制字段不压。</p>
 
-<h3>03.4　启动：一次性任务的启动交 haiku（K7）</h3>
+<h3>03.4　启动：只跑 CPU 的一次性任务交 haiku（K7）</h3>
 <table>
 <tr><th>阶段</th><th>谁</th><th>内容</th></tr>
 <tr><td>启动前</td><td>主会话</td><td>给定版本、完整命令、工作目录、唯一 tmux 名、日志与输出路径、起跑判据</td></tr>
 <tr><td>启动</td><td>haiku</td><td>核对输入，原样执行一次；不改参数、不修代码、不重试</td></tr>
-<tr><td>起跑</td><td>haiku</td><td>核对会话存在、第一条有效进展或快速退出状态，交回原始证据与句柄</td></tr>
+<tr><td>起跑</td><td>haiku</td><td>交回 <code>tmux ls</code>、日志头几行、退出码等原始输出与句柄</td></tr>
 <tr><td>接管</td><td>主会话</td><td>登记句柄、挂 Monitor、管预算与清理、核最终结果</td></tr>
 </table>
-<p>失败回退分状态，<strong>不能默认再跑一遍</strong>：明确没执行启动命令的，主会话可接手启动；已启动且正常的，接管句柄不重启；回执丢失或状态不明的，主会话先按精确 tmux 名、进程、日志、产物查清；已退出且失败的，保留证据后按授权处理。依据 <code>rules/26.md:34–39</code>。</p>
-<p>范围按裁决 1 的推荐：本机 CPU、可重跑、输入固定、输出隔离。收益很小（启动命令只占写出量 1.5%），开放它主要是为了不占主会话的一轮往返。冲突点：<code>rules/claude/agents.md:31</code> 固定运行型代理 <code>model: "opus"</code>；第 32 行的提交新 job 权限不给 haiku。</p>
+<p>范围：只跑 CPU，且本机、可重跑、输入固定、输出隔离。正式训练、评测、建库与 GPU、Slurm 任务仍由 opus 运行型代理起。</p>
+<p>失败回退的状态由<strong>主会话自己掌握的原始证据</strong>判定，不采信 haiku 对状态的口头判断；证据不足一律算状态不明，先查清，不启动：</p>
+<svg viewBox="0 0 780 320" width="780" height="320" role="img" aria-label="haiku 启动失败后的回退状态">
+<rect x="20" y="130" width="120" height="50" rx="5" fill="#f1f0f7" stroke="#5b4bc4"/>
+<text x="80" y="160" text-anchor="middle">haiku 交回</text>
+<rect x="180" y="115" width="200" height="80" rx="5" fill="#f1f0f7" stroke="#5b4bc4"/>
+<text x="280" y="145" text-anchor="middle">主会话查原始证据</text>
+<text x="280" y="167" text-anchor="middle">tmux 名／进程／日志／产物</text>
+<path d="M140 155 H180" stroke="#5b4bc4" fill="none" marker-end="url(#a)"/>
+<path d="M380 155 H415" stroke="#5b4bc4" fill="none"/>
+<path d="M415 40 V280" stroke="#5b4bc4" fill="none"/>
+<path d="M415 40 H450" stroke="#5b4bc4" fill="none" marker-end="url(#a)"/>
+<path d="M415 100 H450" stroke="#5b4bc4" fill="none" marker-end="url(#a)"/>
+<path d="M415 160 H450" stroke="#5b4bc4" fill="none" marker-end="url(#a)"/>
+<path d="M415 220 H450" stroke="#5b4bc4" fill="none" marker-end="url(#a)"/>
+<path d="M415 280 H450" stroke="#5b4bc4" fill="none" marker-end="url(#a)"/>
+<rect x="450" y="18" width="310" height="44" rx="5" fill="#fff" stroke="#8f8d9e"/>
+<text x="462" y="45">确认未启动 → 主会话接手启动一次</text>
+<rect x="450" y="78" width="310" height="44" rx="5" fill="#fff" stroke="#8f8d9e"/>
+<text x="462" y="105">已启动且正常 → 接管句柄，不重启</text>
+<rect x="450" y="138" width="310" height="44" rx="5" fill="#fff" stroke="#8f8d9e"/>
+<text x="462" y="165">已退出且失败 → 留证，按授权处理</text>
+<rect x="450" y="198" width="310" height="44" rx="5" fill="#fff" stroke="#8f8d9e"/>
+<text x="462" y="225">已快速退出且成功 → 核产物，不重启</text>
+<rect x="450" y="258" width="310" height="44" rx="5" fill="#fff" stroke="#c27a12"/>
+<text x="462" y="285">证据不足 → 状态不明，继续查，不启动</text>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#5b4bc4"/></marker></defs>
+</svg>
+<p>收益很小（启动命令只占写出量 1.5%），开放它主要是省掉主会话的一轮往返。冲突点：<code>rules/claude/agents.md:31</code>（「派发操作」）固定运行型代理 <code>model: "opus"</code>；第 32 行（「可执行操作」）的提交新 job 权限不给 haiku。</p>
 
-<h3>03.5　联网：haiku 读原始来源（K8）</h3>
+<h3>03.5　联网：读原始来源（K8）</h3>
 <table>
 <tr><th>场景</th><th>做法</th></tr>
-<tr><td>已知项目、包、论文标识</td><td>haiku 直接读官方 API、发行记录、论文原文（公开原文可用 <code>curl</code> 取逐字内容）</td></tr>
-<tr><td>已知官方域名</td><td>haiku 查官方索引、文档目录、站内链接</td></tr>
-<tr><td>不知道来源在哪</td><td>haiku 用 WebSearch 找候选链接，再读原文</td></tr>
+<tr><td>已知项目、包、论文标识</td><td>只读小模型直接读官方 API、发行记录、论文原文（公开原文可用 <code>curl</code> 取逐字内容）</td></tr>
+<tr><td>已知官方域名</td><td>查官方索引、文档目录、站内链接</td></tr>
+<tr><td>不知道来源在哪</td><td>用 WebSearch 找候选链接，再读原文</td></tr>
 <tr><td>原文取不到</td><td>明说缺证据，不拿搜索摘要补成事实</td></tr>
 </table>
-<p>主会话不直接用 WebSearch／WebFetch 的返回下结论。<code>rules/34.md</code> 现在的路径是主会话先抓、再派代理复读；新增一条路径：主会话没抓过时，直接派只读 haiku 做首次取证，交回原始字段或逐字短摘与出处，主会话核对拟用陈述，证据充分就不再派第二个。只有相互矛盾、影响重大或有歧义的事实才追加独立核查。</p>
+<p>主代理不直接以 WebSearch／WebFetch 的返回下结论。只写成规则，不在配置里 deny。<code>rules/34.md</code>「做法」一项现在是主代理先抓、再派代理复读；新增一条路径：主代理没抓过时，直接派只读小模型做首次取证，交回原始字段或逐字短摘与出处，主代理核对拟用陈述，证据充分就不再派第二个；相互矛盾、影响重大或有歧义的事实才追加独立核查。宿主映射沿用该条「模型看情况而定」一项的现行写法。</p>
 
 <h3>03.6　并发 256（K9）</h3>
-<p>Claude Code 只有「一个会话内同时运行的子代理总数」一个上限，没有按层级的配置。两项都设 256：<code>CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS</code>、<code>CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS</code>。Workflow「预计调用少于 50 免批」的审批阈值是另一回事，保留不动。Codex 原生子代理 32 不动。</p>
-<p>因为有 03 节表中那次限流记录，规则写明：遇到限流不整批重派；缺的分片不能当作已完成，汇报里列出拒绝数与缺失分片。</p>
+<p><code>CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS</code> 与 <code>CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS</code> 都设 256。Workflow「预计调用少于 50 免批」的审批阈值（<code>rules/claude/workflow.md:5–6</code>）是另一回事，保留。因为有 02 节那次限流记录，规则写明：遇到用量限制不整批重派；缺的分片不能当作已完成，汇报里列出拒绝数与缺失分片。</p>
 
 <h3>03.7　Astra 6.3（K10）</h3>
-<p><code>codex_call.py</code> 每次读实时目录取本族最高代际，今天实测已是 <code>astra=gpt-6.3-astra</code>，脚本不用改。要改的是文字：技能与文档里的「现为 gpt-6.2-astra」，以及各处写死的 <code>gpt-6-astra</code>（主要是 AWS 专属条款，见裁决 4）。历史记录、旧审查档案、测试夹具里的旧型号保留原样。</p>
+<p><code>codex_call.py</code> 每次读实时目录取本族最高代际，今天实测已是 6.3，脚本不用改。要改的只有非 AWS 语境下写着「现为 gpt-6.2-astra」的现行说明。AWS 专属条款里的 <code>gpt-6-astra</code>（<code>rules/26.md</code> 第 7、8、10、13、19、31 行，<code>AGENTS.md:11</code>，<code>rules/34.md</code>、<code>rules/37.md:5</code> 等）按用户「四先不用管」一律不动。历史记录、旧审查档案、测试夹具里的旧型号保留。</p>
 
 <h3>03.8　分发到其他机器（K11）</h3>
 <table>
-<tr><th>内容</th><th>现在怎么到别的机器</th><th>本计划的做法</th></tr>
-<tr><td>规则文本、技能</td><td>不会自动更新。正本推送后，各机器下次普通开工时由代理执行 <code>repo_guard.py fix</code> 与 <code>sync_rules.py apply --repo global-claude</code> 才回流（<code>rules/29.md:29,35</code>、<code>rules/25.md:22,28</code>）</td><td>不改机制。正本推送后，在 Aspen 当场回流并核对；MacBook、Vail、AWS 在各自下次开工时回流</td></tr>
-<tr><td>项目级 <code>.claude/settings.json</code></td><td>随仓库分发，只在该仓库内生效</td><td>正本的这份改为两项 256，加 <code>bashOutputMaxChars: 2000</code></td></tr>
-<tr><td>机器级 <code>~/.claude/settings.json</code></td><td>没有任何脚本同步。<code>rules/claude/workflow.md:14</code> 规定开工时只读检查两项并发，不一致先问用户</td><td>按裁决 3 的推荐：改成「不一致就对齐并汇报」，键扩到三个。不新增脚本</td></tr>
+<tr><th>内容</th><th>实际怎么到别的机器</th><th>本计划做什么</th></tr>
+<tr><td>规则文本</td><td>不自动。正本推送后，各机器下次普通开工时由代理按第 29 条核对并回流全局入口（<code>rules/29.md:52–55</code>、<code>rules/25.md:22,28</code>）</td><td>推送后在 Aspen 当场回流；MacBook、Vail 在各自下次开工时回流</td></tr>
+<tr><td>技能 <code>codex-call</code></td><td>不随同步脚本走，要单独安装并 <code>cmp</code>（技能「安装」一节）；AWS 不装不用（<code>README.md:84</code> 一带）</td><td>Aspen 在合并后立即重装；其他非 AWS 机器在下次开工按 <code>rules/29.md:55</code> 核对时重装</td></tr>
+<tr><td>正本仓库的 <code>.claude/settings.json</code></td><td>随正本仓库分发，只在该仓库内生效</td><td>改为两项 256，加 <code>bashOutputMaxChars: 2000</code></td></tr>
+<tr><td>其他接入项目的 <code>.claude/settings.json</code></td><td>各仓库各自一份，同步脚本不碰</td><td><strong>本计划不改</strong>。它们的 Workflow 仍是 50，直到各项目自己更新</td></tr>
+<tr><td>机器级 settings</td><td>没有脚本同步；现行只在用 Workflow 前才读到检查要求，且「先问用户」</td><td>改成普通开工就检查并对齐四个键（两项并发、<code>worktree.baseRef</code>、<code>bashOutputMaxChars</code>），路径用 <code>${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json</code>，对齐后读回并汇报。AWS 机器同样对齐这四个键（与型号无关）</td></tr>
 </table>
-<p>顺带查清的一件事：Aspen 的 crontab 已有每天美东 04:37 跑 <code>scripts/update_agent_clis.sh</code> 的条目，但日志目录今天 15:08 才出现（当时手动跑了一次，<code>AGENT_UPDATE=PASS</code>，版本未变：Claude Code 2.1.341、Codex 0.177.1）。今天凌晨没有自动运行记录，第一次自动运行应在 12-12 04:37，需要到时看日志确认。Vail 是否装了同样的条目未查。这件事不在本计划改动范围内。</p>
+<p>顺带查清：Aspen 的 crontab 已有每天美东 04:37 跑 <code>scripts/update_agent_clis.sh</code> 的条目；日志目录 12-11 15:08 才出现（当时手动跑过一次，<code>AGENT_UPDATE=PASS</code>，版本未变），所以 12-11 凌晨没有自动运行，第一次自动运行应在 12-12 04:37，到时看日志确认。这件事不在本计划改动范围内。</p>
 
 <h2 id="s04">04　机制分级（第 41 条）</h2>
 <table>
 <tr><th>对象</th><th>分级</th><th>理由</th></tr>
-<tr><td>规则与技能的文字改动</td><td>文档</td><td>不是代码</td></tr>
-<tr><td>正本 <code>.claude/settings.json</code> 的三个键</td><td>配置</td><td>无逻辑，读回即验证</td></tr>
-<tr><td>两个统计脚本（上下文去向、按模型用量）</td><td>一次性脚本</td><td>只在本次和两周后复测时由人手动跑，归档在 <code>docs/</code> 下，不进 <code>scripts/</code></td></tr>
+<tr><td>规则、技能、文档的文字改动</td><td>文档</td><td>不是代码</td></tr>
+<tr><td>正本 <code>.claude/settings.json</code> 的键</td><td>配置</td><td>无逻辑，读回即验证</td></tr>
+<tr><td>已归档的三个统计脚本</td><td>一次性脚本</td><td>只在本次和两周后由人手动跑，放 <code>docs/</code> 不进 <code>scripts/</code></td></tr>
 </table>
-<p><code>GUARD_SCOPE=SET core=0 oneoff=2 guards=0</code>。本计划不新增任何脚本、hook 或守卫。</p>
+<p><code>GUARD_SCOPE=SET core=0 oneoff=3 guards=0</code>。本计划不新增运行机制脚本、hook 或守卫。</p>
 
 <h2 id="s05">05　验收</h2>
 <table>
-<tr><th>查什么</th><th>怎么查</th><th>过了说明什么</th><th>判定行</th></tr>
-<tr><td>文字口径一致</td><td>全仓 grep：现行规则里不再有「Workflow 50」的并发写法（审批阈值除外）、不再有 <code>gpt-6.2-astra</code>；第 26、34、39、41 条与 <code>rules/claude/</code>、<code>AGENTS.md</code>、<code>CLAUDE.md</code>、技能对同一事项写法相同</td><td>没有两处打架</td><td><code>TEXT_CONSISTENCY=PASS|FAIL leftovers=&lt;n&gt;</code></td></tr>
-<tr><td>仓库自带测试</td><td><code>uv run --no-project --with pytest pytest tests scripts -q</code>（以仓库现有跑法为准）</td><td>同步脚本与 codex_call 没被文字改动带坏</td><td><code>REPO_TESTS=PASS|FAIL</code></td></tr>
-<tr><td>回流</td><td><code>sync_rules.py check</code> 后 <code>apply --repo global-claude</code>，再 <code>check</code>；技能 <code>cmp</code></td><td>Aspen 全局入口与技能已是新版</td><td>沿用脚本自带判定行</td></tr>
-<tr><td>配置生效</td><td>新开 <code>claude -p</code> 会话跑 <code>seq 1 3000</code>；读回三个键</td><td>截断与并发设置在新会话生效</td><td><code>SETTINGS_LIVE=PASS|FAIL cap=2000 sub=256 wf=256</code></td></tr>
-<tr><td>行为：默认外包</td><td>新开一个 opus 主会话，给一个跨多文件的只读调查题，看会话记录里是否同一条消息成批派出 haiku、交回是否四项</td><td>规则文字真的改变了行为</td><td><code>DISPATCH_BEHAVIOR=PASS|FAIL haiku=&lt;n&gt;</code></td></tr>
-<tr><td>行为：探索脚本</td><td>同一会话给一个统计题和一个故意会失败的题</td><td>haiku 写并跑；失败题只派一次、主会话接手</td><td><code>ONEOFF_HAIKU=PASS|FAIL redispatch=&lt;n&gt;</code></td></tr>
-<tr><td>两周后效果</td><td>重跑两个统计脚本</td><td>haiku 请求数、主会话读入与写出字符、任务耗时的前后对比</td><td><code>OUTSOURCE_EFFECT haiku_x=&lt;倍数&gt; read=&lt;±%&gt; write=&lt;±%&gt;</code>（只报数，不设 PASS 线）</td></tr>
+<tr><th>查什么</th><th>怎么查</th><th>为什么能说明问题</th><th>判定行</th></tr>
+<tr><td>旧口径清除</td><td>第二部分 四 节列出的逐条 <code>git grep</code>，每条写了预期命中数与允许保留的位置</td><td>每条旧写法都有具体字符串，零命中或只剩白名单位置即说明改齐</td><td><code>TEXT_CONSISTENCY=PASS|FAIL leftovers=&lt;n&gt;</code></td></tr>
+<tr><td>仓库自身纪律</td><td><code>README.md:115–122</code> 六项逐项跑，另直接运行 <code>scripts/test_codex_call.py</code></td><td>这是仓库对纯文档改动规定的全部提交前检查</td><td><code>REPO_CHECKS=PASS|FAIL</code>、<code>CODEX_CALL_TESTS=…</code></td></tr>
+<tr><td>Aspen 回流</td><td><code>sync_rules.py check</code> → <code>apply --repo global-claude</code> → <code>check</code>；技能重装后 <code>cmp</code></td><td>脚本逐块比对全局入口与正本</td><td><code>SYNC_SUMMARY=…</code>、<code>SKILL_CMP=PASS|FAIL</code></td></tr>
+<tr><td>输出上限生效</td><td>新开 <code>claude -p</code> 会话（不带 <code>--settings</code>）跑 <code>seq 1 3000</code>，看是否出现存文件提示</td><td>看的是实际输出，不是配置值</td><td><code>BASH_CAP_LIVE=PASS|FAIL</code></td></tr>
+<tr><td>并发设置</td><td>读回两个变量</td><td>只证明写进去了。实际并发峰值没有验证，不签发「生效」</td><td><code>CONCURRENCY_SET sub=256 wf=256</code>（只报值）</td></tr>
+<tr><td>行为三题</td><td>新开 opus 主会话依次给三题：① 跨目录找出某关键词的全部定义处；② 一个统计题；③ 一个输入故意缺失的统计题。事后读该会话记录</td><td>直接看这次会话里发生了什么。只能证明这三题的表现，不能证明所有任务都如此</td><td><code>BEHAVIOR_3Q dispatch=&lt;题①派出的 haiku 数&gt; q2_by=&lt;haiku|main&gt; q3_first=&lt;haiku|main&gt; q3_rerun_by_haiku=&lt;n&gt; q3_redispatch=&lt;n&gt; reviewed=&lt;n&gt; takeover=&lt;main|none&gt;</code>；预期 dispatch≥2、q2_by=haiku、q3_first=haiku、后三项为 0、takeover=main</td></tr>
+<tr><td>两周后效果</td><td>重跑统计脚本，前段取 11-12 至 12-11，后段取合并日起 14 天，两段分别算</td><td>同一脚本、不重叠的两段</td><td><code>OUTSOURCE_EFFECT haiku_req_per_day=&lt;前→后&gt; haiku_dispatch_per_day=&lt;前→后&gt; read_per_turn=&lt;前→后&gt; write_per_turn=&lt;前→后&gt; turn_seconds_median=&lt;前→后&gt;</code>（只报数）</td></tr>
 </table>
 
 <h2 id="s06">06　步骤</h2>
 <table>
 <tr><th>阶段</th><th>内容</th><th>判据</th></tr>
 <tr><td>0</td><td>用户认可本计划；开工前 sonnet 加 Sol 各审一遍全文</td><td><code>PLAN_CONSISTENCY_REVIEW=PASS</code></td></tr>
-<tr><td>1</td><td>四个写入子任务在各自 worktree 并行改文字与配置</td><td>各自交回 diff 与自查</td></tr>
-<tr><td>2</td><td>逐个合并前审查、<code>--no-ff</code> 合并、合并后审查、推送</td><td><code>PRE_MERGE_REVIEW</code>、<code>POST_MERGE_REVIEW</code></td></tr>
-<tr><td>3</td><td>全文口径检查与仓库测试</td><td><code>TEXT_CONSISTENCY</code>、<code>REPO_TESTS</code></td></tr>
-<tr><td>4</td><td>Aspen 回流全局入口与技能；归档统计脚本和 Astra 报告</td><td>回流判定行</td></tr>
-<tr><td>5</td><td>配置与两项行为验收</td><td><code>SETTINGS_LIVE</code>、<code>DISPATCH_BEHAVIOR</code>、<code>ONEOFF_HAIKU</code></td></tr>
-<tr><td>6</td><td>两周后复测</td><td><code>OUTSOURCE_EFFECT</code></td></tr>
+<tr><td>1</td><td>一个 opus 写入子代理在独立 worktree 里按第二部分清单改完全部文字与配置，自跑 <code>REPO_CHECKS</code> 与旧口径 grep</td><td>交回 diff、<code>REPO_CHECKS</code>、grep 结果</td></tr>
+<tr><td>2</td><td>合并前：主会话核文件范围、复跑同样两项；sonnet 加 Sol 各审一份</td><td><code>PRE_MERGE_REVIEW=PASS</code></td></tr>
+<tr><td>3</td><td><code>--no-ff</code> 合并；立即重装技能；合并后复跑两项与 <code>test_codex_call.py</code>，sonnet 加 Sol 各审一份；通过后推送</td><td><code>POST_MERGE_REVIEW=PASS</code>、<code>TEXT_CONSISTENCY</code>、<code>REPO_CHECKS</code>、<code>CODEX_CALL_TESTS</code></td></tr>
+<tr><td>4</td><td>Aspen 回流全局入口</td><td><code>SYNC_SUMMARY</code>、<code>SKILL_CMP</code></td></tr>
+<tr><td>5</td><td>输出上限、并发读回、行为三题；把这一步的原始输出归档并提交</td><td><code>BASH_CAP_LIVE</code>、<code>CONCURRENCY_SET</code>、<code>BEHAVIOR_3Q</code></td></tr>
+<tr><td>6</td><td>两周后复测并在本文件末尾追加结果</td><td><code>OUTSOURCE_EFFECT</code></td></tr>
 </table>
 
 <h2 id="s07">07　子代理分工与合并（简述）</h2>
-<p>按文件切成四块，互不重叠：S1 改通用条文（第 02、26、33、34、37、39、40、41 条），S2 改 Claude 宿主细则（<code>rules/claude/</code> 下四个文件），S3 改入口、技能和文档里的型号（<code>AGENTS.md</code>、<code>CLAUDE.md</code>、两个 global 入口、技能、<code>docs/</code>），S4 改正本的 <code>.claude/settings.json</code>。写入方是 opus，每块合并前由 Sol 审一份，合并顺序 S1 → S2 → S3 → S4，合一个、审一个、推一个。S2、S3 引用 S1 定下的措辞，所以 S1 的措辞表在第二部分 〇 节先定死，四块可以同时开工。</p>
+<p>只派一个写入子代理（S1）改全部 20 个文件，不拆成并行的几块。原因：同一套措辞要同时落到通用条文、Claude 细则、入口摘要和技能里，拆开分别合并推送会把「通用条文已变、Claude 细则和入口还是旧的」的中间版本分发到其他机器；技能若先于后续审查更新，也会撞上 <code>rules/39.md:46</code> 的同版技能要求。写入方是 opus。这批改动是规则与文档，按 <code>rules/26.md:17</code> 的文档类口径，合并前、合并后各由 sonnet 和 Sol 各审一份：合并前审「清单是否改齐、有无越界、措辞是否与本计划措辞表逐字一致、有没有偷改口径」；合并后审「合并提交与送审版本一致、旧口径 grep 与仓库检查的结果」。主会话自己做合并、技能重装、回流、行为验收和归档，因为这些都涉及主检出、全局目录或需要主会话签发。</p>
 
 <h1>第二部分（技术细节，供 agent 追踪）</h1>
 
 <h2>〇　前置声明与红线</h2>
 <ol>
-<li>R1　只改本表列出的文件；历史档案（<code>docs/decisions/legacy.md</code>、<code>docs/1205-*</code>、<code>docs/1211-build-role-review/</code>、根目录旧计划）、测试夹具里的旧型号与旧并发数不动。</li>
-<li>R2　不新增脚本、hook、守卫、开关。</li>
-<li>R3　不改 <code>scripts/codex_call.py</code>、<code>scripts/sync_rules.py</code>、<code>scripts/repo_guard.py</code>。</li>
-<li>R4　Luna 仍然只读；haiku 的两项新权限只在主会话明确委派时成立，不随「探索可任意层级自派」一起下放。</li>
-<li>R5　不放宽第 7、12、17 条的运行纪律，不放宽第 21 条受保护目录。</li>
-<li>R6　四处裁决项未得到用户答复前，按第一部分写的推荐执行；用户改任何一处，先改计划、重新呈现。</li>
+<li>R1　只改 一 节清单列出的文件。历史档案（<code>docs/decisions/legacy.md</code>、<code>docs/1205-*</code>、<code>docs/1211-build-role-review/</code>、根目录旧计划）、<code>scripts/test_codex_call.py</code> 的夹具、带日期的实测记录不动。</li>
+<li>R2　不新增运行机制脚本、hook、守卫、开关。已归档的三个统计脚本是证据，不是机制。</li>
+<li>R3　不改 <code>scripts/codex_call.py</code>、<code>scripts/sync_rules.py</code>、<code>scripts/repo_guard.py</code>、<code>templates/</code>、<code>sync-targets.json</code>。</li>
+<li>R4　Luna 仍然只读；haiku 的两项新权限只在主代理明确委派时成立，不随「探索可任意层级自派」一起下放，下级代理不得转授。</li>
+<li>R5　第 7、12、17 条的运行纪律与第 21 条受保护目录不放宽；T6 不适用于第 7 条管辖的运行命令。</li>
+<li>R6　一切写着 <code>gpt-6-astra</code> 的地方与 AWS 专属条款不动。</li>
+<li>R7　Codex 原生子代理并发 32 不动。</li>
 </ol>
-<p><strong>统一措辞表（四块共用，写入时逐字采用）</strong></p>
+<p><strong>统一措辞表（写入时逐字采用；写进通用条文时保留现行的宿主映射句式）</strong></p>
 <table>
 <tr><th>代号</th><th>措辞</th></tr>
-<tr><td>T1 默认外包</td><td>「满足下列任一条件且工作可独立进行时，主代理必须在同一条消息里成批派出 haiku／Luna 只读代理：将读入大量与最终结论无关的内容；需要跨目录、跨版本或跨日志查找；需要枚举全部候选、失败项或遗漏项；可与主代理手头工作重叠。主代理一条命令即可完成且下一步立刻依赖其结果的短查询不派。」</td></tr>
-<tr><td>T2 按用途核实</td><td>「只用于指路的发现直接使用。影响实施、验收或给用户结论的事实，由实际使用方在用到时核对原文。否定结论只在影响后续决定时补查。不为复核另派代理并等待。」</td></tr>
+<tr><td>T1 默认外包</td><td>「满足下列任一条件且工作可独立进行时，主代理必须在同一条消息里成批派出只读探索代理（Claude 派 haiku；非 AWS Codex 派 Luna；AWS Codex 按专属覆盖）：将读入大量与最终结论无关的内容；需要跨目录、跨版本或跨日志查找；需要枚举全部候选、失败项或遗漏项；可与主代理手头工作重叠。主代理一条命令即可完成且下一步立刻依赖其结果的短查询不派。」</td></tr>
+<tr><td>T2 按用途核实</td><td>「只用于指路的发现直接使用。影响实施、验收或给用户结论的事实，含给用户的否定结论，由实际使用方在用到时核对原文或补查。不做无必要的重复派发；本规则其他条文已规定的核查照旧。」</td></tr>
 <tr><td>T3 四项交回</td><td>「核对范围与版本；异常或差异清单；每项最短原文证据与 <code>路径:行号</code>；未覆盖或无法确认的部分。」</td></tr>
-<tr><td>T4 探索脚本</td><td>「一次性探索脚本（用途限于检索、统计、匹配、临时诊断、对拍、制表；只读项目数据；不覆盖已有文件；不改主代码、公共库、配置、依赖、hook、调度器、训练评估逻辑与正式验收判据；不用 GPU、不提交集群作业、无对外动作；短测不超过 5 分钟）可由主代理明确委派给 Claude haiku 编写并运行，不送审。出现非零退出、超时、输入或环境不符、产物计数不符、结果无法解释、需要扩权或改口径时，haiku 立即停止并交回原始命令、报错、已生成文件与未解决事项，由主代理接手；同一任务不得再次派给 haiku。」</td></tr>
-<tr><td>T5 一次性启动</td><td>「本机 CPU、可重跑、输入固定、输出隔离的一次性任务，可由主代理明确委派给 Claude haiku 启动：主代理给定版本、完整命令、工作目录、唯一 tmux 名、日志与输出路径、起跑判据；haiku 原样执行一次、核对起跑、交回句柄，不改参数、不修代码、不重试。失败回退时主代理先查清任务是否已启动，不得默认重跑。正式训练、评测、建库与 GPU、集群任务仍由 opus 运行型代理启动。」</td></tr>
-<tr><td>T6 输出上限</td><td>「Bash 单条输出上限为 2,000 字符（<code>bashOutputMaxChars</code>）。输出可能较长的命令先重定向到文件，再打印退出码与末尾若干行；需要理解全文时派 haiku 读该文件。」</td></tr>
-<tr><td>T7 联网</td><td>「主代理不直接以 WebSearch／WebFetch 的返回作结论。联网取证派只读 haiku：已知来源直接读官方 API 或原文，不知来源时才用 WebSearch 找候选链接再读原文；交回原始字段或逐字短摘与出处。原文取不到即明示缺证据。」</td></tr>
+<tr><td>T4 探索脚本</td><td>「一次性探索脚本（用途限于检索、统计、匹配、临时诊断、对拍、制表；只读项目数据；不覆盖已有文件；不改主代码、公共库、配置、依赖、hook、调度器、训练评估逻辑与正式验收判据；不用 GPU、不提交集群作业、无对外动作；短测不超过 5 分钟）可由主代理明确委派给一个 Claude haiku，在会话临时目录编写并由它自己运行，不建 worktree，不送审。出现非零退出、超时、输入或环境不符、产物计数不符、结果无法解释、需要扩权或改口径时，haiku 立即停止并交回原始命令、报错、已生成文件与未解决事项，自己不修改重跑；由主代理接手，同一任务不得再派给任何 haiku。主代理对产物的核对照旧。本例外是委派边界，不是权限沙箱。」</td></tr>
+<tr><td>T5 一次性启动</td><td>「只跑 CPU、且本机、可重跑、输入固定、输出隔离的一次性任务，可由主代理明确委派给 Claude haiku 启动：主代理给定版本、完整命令、工作目录、唯一 tmux 名、日志与输出路径、起跑判据；haiku 原样执行一次、交回起跑的原始输出与句柄，不改参数、不修代码、不重试、不提交集群作业。之后的状态由主代理依据自己查到的原始证据判定：确认未启动才可接手启动一次；已启动即接管不重启；证据不足按状态不明继续查，不启动。正式训练、评测、建库与 GPU、集群任务仍由 opus 运行型代理启动。」</td></tr>
+<tr><td>T6 输出上限</td><td>「Bash 单条输出上限为 2,000 字符（<code>bashOutputMaxChars</code>）。预计输出较长的普通命令用 <code>set -o pipefail; &lt;命令&gt; 2&gt;&amp;1 | tee &lt;日志&gt; | tail -c 1500</code>；需要理解全文时派只读探索代理读该日志。第 7 条管辖的运行命令仍用其日志写法与 <code>EXIT_CODE=</code>。规则要求当前责任人全文读取、逐项核对或原样交付的材料用 <code>Read</code> 或分段读全，不以摘要替代。」</td></tr>
+<tr><td>T7 联网</td><td>「主代理不直接以 WebSearch／WebFetch 的返回作结论。联网取证派只读探索代理：已知来源直接读官方 API 或原文，不知来源时才用 WebSearch 找候选链接再读原文；交回原始字段或逐字短摘与出处。原文取不到即明示缺证据。」</td></tr>
 <tr><td>T8 限流</td><td>「遇到用量限制不整批重派；缺失分片不得当作已完成，汇报列出拒绝数与缺失分片。」</td></tr>
+<tr><td>T9 机器配置</td><td>「普通开工时只读检查 <code>${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json</code>：<code>env.CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS</code> 与 <code>env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS</code> 均为 <code>"256"</code>、<code>worktree.baseRef</code> 为 <code>"head"</code>、<code>bashOutputMaxChars</code> 为 <code>2000</code>。任一不符即在保留其他内容的前提下对齐、读回，并在当轮汇报改了哪几项（用户 2026-12-11 授权，取代此前「先问用户」）。」</td></tr>
 </table>
 
-<h2>一　逐文件改动清单</h2>
+<h2>一　逐文件改动清单（全部归 S1，除最后两行）</h2>
 <table>
-<tr><th>文件:行</th><th>现状</th><th>改成</th><th>归属</th></tr>
-<tr><td><code>rules/26.md:11</code></td><td>默认多代理，尽可能并发</td><td>追加 T1、T8</td><td>S1</td></tr>
-<tr><td><code>rules/26.md:14</code></td><td>探索只读；正向发现打开原文核实；没找到须复核</td><td>核实句换成 T2；追加 T3；写明 haiku 另有 T4、T5 两项受限权限，Luna 不变</td><td>S1</td></tr>
-<tr><td><code>rules/26.md:15</code></td><td>写代码归 opus 或 Sol；运行型归 opus／Sol</td><td>加例外指向 T4、T5</td><td>S1</td></tr>
-<tr><td><code>rules/26.md:34–39</code></td><td>运行与修代码分工、状态不明不重复提交</td><td>加 T5 的失败回退分状态</td><td>S1</td></tr>
-<tr><td><code>rules/26.md:46</code></td><td>Claude 256 配置见 Workflow 专节</td><td>写明两项都是 256；Codex 32 不变</td><td>S1</td></tr>
-<tr><td><code>rules/26.md</code> AWS 条款（第 7、9 行等 6 处）</td><td><code>gpt-6-astra</code></td><td><code>gpt-6.3-astra</code>（裁决 4）</td><td>S1</td></tr>
-<tr><td><code>rules/41.md:4,15,19</code></td><td>一切脚本审一轮，交叉配对</td><td>加例外：T4 的 haiku 探索脚本不审</td><td>S1</td></tr>
-<tr><td><code>rules/34.md:3–8</code></td><td>主会话先抓、再派代理复读；默认 haiku／Luna；AWS 一律 <code>gpt-6-astra</code></td><td>加首次委派取证路径与 T7；型号按裁决 4</td><td>S1</td></tr>
-<tr><td><code>rules/37.md:4</code> 一带</td><td>一次性脚本审查的写入方枚举；<code>gpt-6-astra</code> 1 处</td><td>补 haiku 例外；型号</td><td>S1</td></tr>
-<tr><td><code>rules/39.md:19,33</code></td><td>explore 只在 haiku 报没找到、或用量吃紧的大批量检索时用</td><td>放宽为：独立的跨文件检索、批量材料、复杂日志、需要核实的否定结论都可用；同步或 <code>--detach</code> 按预计时长选；Luna 仍只读</td><td>S1</td></tr>
-<tr><td><code>rules/40.md:4–5</code></td><td>写入配对枚举</td><td>注明 T4 不进审查门</td><td>S1</td></tr>
-<tr><td><code>rules/02.md:15</code></td><td>分配表要求</td><td>注明 T4、T5 需主代理明确委派</td><td>S1</td></tr>
-<tr><td><code>rules/33.md</code> 等待与并行各项</td><td>等待期间并行验证</td><td>加「提前派发、到用时只补缺口」一句</td><td>S1</td></tr>
-<tr><td><code>rules/claude/agents.md:5–12</code></td><td>探索 haiku 只读自主按需派</td><td>T1、T2、T3；委派说明压短、SendMessage 只传增量</td><td>S2</td></tr>
-<tr><td><code>rules/claude/agents.md:16–23</code></td><td>写入一律 worktree opus／Sol build</td><td>加 T4 入口：写在会话临时目录，不建 worktree、不进审查门</td><td>S2</td></tr>
-<tr><td><code>rules/claude/agents.md:28–35</code></td><td>运行型固定 <code>model: "opus"</code></td><td>加 T5；haiku 不继承第 32 行的提交 job 权限</td><td>S2</td></tr>
-<tr><td><code>rules/claude/workflow.md:8,11,16</code></td><td>Workflow 50、子代理 256；示例与日志预期写 50</td><td>全部 256；第 5–6 行审批阈值不动</td><td>S2</td></tr>
-<tr><td><code>rules/claude/workflow.md:14</code></td><td>开工只读检查两项并发，不一致先问用户</td><td>三个键，不一致即对齐并汇报（裁决 3）；加 T6</td><td>S2</td></tr>
-<tr><td><code>rules/claude/tools.md</code></td><td>无联网取证规定</td><td>加 T7</td><td>S2</td></tr>
-<tr><td><code>rules/claude/monitor.md:7–16</code></td><td>监听规定</td><td>加一句：日志归纳可外包，持续监听仍归主会话</td><td>S2</td></tr>
-<tr><td><code>AGENTS.md:41,49,54,56</code></td><td>第 26、34、39、41 条的入口摘要</td><td>与正文对齐；<code>gpt-6-astra</code> 1 处</td><td>S3</td></tr>
-<tr><td><code>CLAUDE.md:14,19–24</code></td><td>「探索 Haiku 只读」「配置目标为 Workflow 50、子代理 256」等</td><td>与正文对齐</td><td>S3</td></tr>
-<tr><td><code>AGENTS.global.md</code>、<code>CLAUDE.global.md</code></td><td>各 1 处 <code>gpt-6-astra</code></td><td>型号（裁决 4）</td><td>S3</td></tr>
-<tr><td><code>skills/codex-call/SKILL.md</code></td><td>「现为 gpt-6.2-astra」；explore 触发两条</td><td>6.3；触发与 <code>rules/39.md</code> 对齐</td><td>S3</td></tr>
-<tr><td><code>rules/reference.md</code>（2 处）、<code>docs/claude-calls-codex.md</code>、<code>docs/subagent-claude-vs-codex.md</code>、<code>docs/sources.md</code>、<code>docs/codex-aspen-gpt56-roles.md</code>、<code>docs/codex-app-ssh-multiagent.md</code>、<code>docs/machine-aws-p4de.md</code></td><td>现行说明里的旧 Astra 型号</td><td>只改现行说明句，带日期的实测记录不改</td><td>S3</td></tr>
-<tr><td><code>.claude/settings.json:3</code></td><td>Workflow 50</td><td>256；新增顶层 <code>"bashOutputMaxChars": 2000</code></td><td>S4</td></tr>
-<tr><td><code>docs/1211-cheap-tier-outsourcing/</code>（新建）</td><td>无</td><td>归档两个统计脚本、三份 Astra 报告与判定行、实测原始输出</td><td>主会话</td></tr>
+<tr><th>文件:行（关键词）</th><th>现状</th><th>改成</th></tr>
+<tr><td><code>rules/26.md:11</code>（默认多代理）</td><td>尽可能并发</td><td>追加 T1、T8</td></tr>
+<tr><td><code>rules/26.md:14</code>（探索、检索、定位）</td><td>只读；正向发现打开原文核实；没找到须复核</td><td>核实句换成 T2；追加 T3；写明 Claude haiku 另有 T4、T5 两项须明确委派的权限，Luna 不变</td></tr>
+<tr><td><code>rules/26.md:15</code>（规划／写代码／运行型）</td><td>写代码归 opus 或 Sol；运行型归 opus／Sol</td><td>加例外指向 T4、T5</td></tr>
+<tr><td><code>rules/26.md:16,18</code>（交叉配对；判定行）</td><td>一次性脚本的正确性审查在交叉配对内；「运行与代码修改必须分别委派」一类表述</td><td>注明 T4 不进审查门；T4 由同一 haiku 编写并运行</td></tr>
+<tr><td><code>rules/26.md:29</code>（代码修改统一独立 worktree）</td><td>一切代码／文件修改代理在独立 worktree</td><td>加例外：T4 的临时脚本写在会话临时目录</td></tr>
+<tr><td><code>rules/26.md:31</code>（独立审查代理）</td><td>一次性脚本按第 41 条审一轮</td><td>注明 T4 除外；该行的 <code>gpt-6-astra</code> 不动</td></tr>
+<tr><td><code>rules/26.md:34–39</code>（运行与修代码分工）</td><td>状态不明不重复提交</td><td>加 T5</td></tr>
+<tr><td><code>rules/26.md:46</code>（实际并发容量）</td><td>Claude 256 配置见 Workflow 专节</td><td>写明 Claude 两项都是 256；Codex 32 原文不动</td></tr>
+<tr><td><code>rules/41.md:4,15,19,20</code>（适用；照常审；只审一轮；脚本守卫与出错处理）</td><td>一切脚本审一轮、交叉配对；出错改脚本重跑</td><td>加例外：T4 不审；T4 出错由 haiku 交回、主代理接手，haiku 不改了重跑；产物核对保留</td></tr>
+<tr><td><code>rules/34.md:3–8</code>（做法；模型看情况而定）</td><td>主代理先抓、再派代理复读</td><td>加首次委派取证路径与 T7；宿主映射与 AWS 型号原文不动</td></tr>
+<tr><td><code>rules/37.md:4</code>（适用）</td><td>一次性脚本审查的写入方枚举</td><td>注明 T4 除外</td></tr>
+<tr><td><code>rules/39.md:19,33</code>（何时调用 ⑤；扇出与 Luna）</td><td>第 19 行列出 explore 的两种自动触发；一次性脚本属交叉配对对象</td><td>第 19 行触发扩为：独立的跨文件检索、批量材料、复杂日志、需要核实的否定结论；同步或 <code>--detach</code> 按预计时长选；注明 T4 不送 Sol。Luna 只读原文不动</td></tr>
+<tr><td><code>rules/40.md:4–5</code>（适用范围）</td><td>写入配对枚举</td><td>注明 T4 不进审查门</td></tr>
+<tr><td><code>rules/02.md:15</code>（子代理分工）</td><td>分配表要求</td><td>注明 T4、T5 须主代理明确委派</td></tr>
+<tr><td><code>rules/33.md:12</code>（子代理时间盒）及等待并行各项</td><td>超时可询问或改派</td><td>注明 T4、T5 超时不改派给 haiku，由主代理接手；加「提前派发、到用时只补缺口」</td></tr>
+<tr><td><code>rules/claude/agents.md:5–12</code>（Agent 工具子代理）</td><td>探索 haiku 只读自主按需派；第 7 行引用「Workflow 50、子代理 256」</td><td>T1、T2、T3；委派说明压短、SendMessage 只传增量；引用改 256</td></tr>
+<tr><td><code>rules/claude/agents.md:16–23</code>（计划执行模式）</td><td>写入一律 worktree；第 17 行引用「Workflow 50」；第 21 行一次性脚本审一次</td><td>加 T4 入口；引用改 256；第 21 行注明 T4 除外</td></tr>
+<tr><td><code>rules/claude/agents.md:28–35</code>（运行型子代理）</td><td>固定 <code>model: "opus"</code></td><td>加 T5；haiku 不继承第 32 行的提交 job 权限</td></tr>
+<tr><td><code>rules/claude/workflow.md:7,8,11,16</code>（不设额外并发限制；并发上限；配置示例；核实）</td><td>「按下条设为 50」；Workflow 50；示例与日志预期写 50</td><td>全部 256；第 5–6 行审批阈值不动</td></tr>
+<tr><td><code>rules/claude/workflow.md:14</code>（新机器上先问）</td><td>开工检查两项并发与 baseRef，不一致先问</td><td>改为指向 startup.md 的 T9</td></tr>
+<tr><td><code>rules/claude/startup.md</code>（普通开工一节）</td><td>无 settings 检查</td><td>加 T9、T6</td></tr>
+<tr><td><code>rules/claude/tools.md</code></td><td>无联网取证规定</td><td>加 T7</td></tr>
+<tr><td><code>rules/claude/monitor.md:7–16</code></td><td>监听规定</td><td>加一句：日志归纳可外包，持续监听仍归主会话</td></tr>
+<tr><td><code>AGENTS.md:41,49,54,56</code>（第 26、34、39、41 条摘要）</td><td>旧摘要</td><td>与正文对齐；第 11 行的 <code>gpt-6-astra</code> 不动</td></tr>
+<tr><td><code>CLAUDE.md:14,18–24</code></td><td>「探索 Haiku 只读」「配置目标为 Workflow 50、子代理 256」等</td><td>与正文对齐；启动一句提到 T9</td></tr>
+<tr><td><code>skills/codex-call/SKILL.md:3,28,34,111</code> 与角色表</td><td>「现为 gpt-6.2-astra」；explore 触发两条；一次性脚本审一轮</td><td>6.3；触发与 <code>rules/39.md</code> 对齐；注明 T4 不送审</td></tr>
+<tr><td><code>README.md:83</code>（新机器接入第 3 步）</td><td>两个并发变量与 baseRef</td><td>四个键，数值同 T9</td></tr>
+<tr><td><code>docs/subagent-claude-vs-codex.md:76–95</code>（现行统一角色政策）</td><td>探索只读、写入 opus、运行 opus、修改统一 worktree</td><td>加 T4、T5 两项例外</td></tr>
+<tr><td><code>docs/claude-calls-codex.md</code></td><td>非 AWS 语境的「现为 gpt-6.2-astra」</td><td>只改不带日期的现行说明句；带日期的实测与测试说明不动。<code>docs/1205-codex-cli-plan-review/</code> 是历史档案，不动</td></tr>
+<tr><td><code>.claude/settings.json:3</code></td><td>Workflow 50</td><td>256；新增顶层 <code>"bashOutputMaxChars": 2000</code></td></tr>
+<tr><td><code>docs/1211-cheap-tier-outsourcing/</code></td><td>已含脚本、三份 Astra 报告、实测输出</td><td>主会话在阶段 5 追加行为验收原始输出</td></tr>
+<tr><td><code>1211-cheap-tier-outsourcing-plan.html</code></td><td>本文件</td><td>主会话在完工后追加「实施中调整」与实测结果</td></tr>
 </table>
-<p>不改：<code>rules/07.md</code>、<code>rules/12.md</code>、<code>rules/17.md</code>、<code>templates/review_scope.md</code>、全部 <code>scripts/</code>。</p>
+<p>S1 的可写集合共 20 个文件：<code>rules/02.md 26.md 33.md 34.md 37.md 39.md 40.md 41.md</code>（8）、<code>rules/claude/agents.md workflow.md startup.md tools.md monitor.md</code>（5）、<code>AGENTS.md CLAUDE.md README.md</code>（3）、<code>skills/codex-call/SKILL.md</code>（1）、<code>docs/subagent-claude-vs-codex.md docs/claude-calls-codex.md</code>（2）、<code>.claude/settings.json</code>（1）。<code>rules/reference.md</code> 等只含 <code>gpt-6-astra</code> 的文件按 R6 不动，不进集合。</p>
 
 <h2>二　子代理分配表</h2>
 <table>
-<tr><th>编号</th><th>目标</th><th>可写集合</th><th>禁触</th><th>依赖</th><th>合并序</th><th>验收</th></tr>
-<tr><td>S1</td><td>通用条文</td><td><code>rules/02.md</code> <code>26.md</code> <code>33.md</code> <code>34.md</code> <code>37.md</code> <code>39.md</code> <code>40.md</code> <code>41.md</code></td><td>其余全部</td><td>〇 节措辞表</td><td>1</td><td>worktree 内 grep 自查；Sol 审一份</td></tr>
-<tr><td>S2</td><td>Claude 宿主细则</td><td><code>rules/claude/agents.md</code> <code>workflow.md</code> <code>tools.md</code> <code>monitor.md</code></td><td>其余全部</td><td>〇 节措辞表</td><td>2</td><td>同上</td></tr>
-<tr><td>S3</td><td>入口、技能、文档型号</td><td><code>AGENTS.md</code> <code>CLAUDE.md</code> <code>AGENTS.global.md</code> <code>CLAUDE.global.md</code> <code>skills/codex-call/SKILL.md</code> <code>rules/reference.md</code> 及上表列出的 6 个 <code>docs/</code> 文件</td><td>其余全部</td><td>〇 节措辞表</td><td>3</td><td>同上</td></tr>
-<tr><td>S4</td><td>正本项目级配置</td><td><code>.claude/settings.json</code></td><td>其余全部</td><td>无</td><td>4</td><td>JSON 可解析并读回三键；Sol 审一份</td></tr>
-<tr><td>主会话</td><td>合并、口径检查、回流、归档、行为验收</td><td><code>docs/1211-cheap-tier-outsourcing/</code>、本计划文件</td><td>—</td><td>S1–S4</td><td>—</td><td>05 节判定行</td></tr>
+<tr><th>编号</th><th>目标</th><th>可写集合</th><th>禁触</th><th>接口契约</th><th>验收命令与环境</th><th>资源</th></tr>
+<tr><td>S1（opus，<code>isolation: "worktree"</code>）</td><td>按 一 节清单改齐文字与配置</td><td>上述 20 个文件</td><td>其余全部；R1–R7</td><td>〇 节措辞表逐字采用；行号失效时按关键词定位；每处改动标注日期「2026-12-11」</td><td>在 worktree 根目录跑 <code>README.md:115–122</code> 六项与 四 节 grep；交回原始输出</td><td>无 GPU、无端口、无 tmux、无长任务</td></tr>
+<tr><td>主会话自做</td><td>合并、技能重装、回流、行为验收、归档、计划回写</td><td>主检出合并提交；<code>~/.claude/skills/codex-call/</code>；全局入口（经同步脚本）；<code>docs/1211-cheap-tier-outsourcing/</code>；本计划文件</td><td>—</td><td>—</td><td>05 节判定行</td><td>行为三题用 <code>claude -p</code>，CPU</td></tr>
 </table>
-<p>四块都是 opus 写入子代理（<code>isolation: "worktree"</code>），无 GPU、无长任务、无端口占用。共享文件：无。</p>
+<p>主会话自做的理由：合并与推送只能由主检出唯一写者做；技能与全局入口在仓外；行为验收要读会话记录并签发判定行。共享文件：无。</p>
 
-<h2>三　闸门总表</h2>
-<p>见第一部分 05 节。顺序：<code>PLAN_CONSISTENCY_REVIEW</code> → 每块 <code>PRE_MERGE_REVIEW</code>／<code>POST_MERGE_REVIEW</code> → <code>TEXT_CONSISTENCY</code> → <code>REPO_TESTS</code> → 回流判定行 → <code>SETTINGS_LIVE</code> → <code>DISPATCH_BEHAVIOR</code> → <code>ONEOFF_HAIKU</code>。每道闸门的输入都在它之前的步骤产生。</p>
+<h2>三　闸门顺序</h2>
+<p><code>PLAN_CONSISTENCY_REVIEW</code> → S1 自查 → <code>PRE_MERGE_REVIEW</code>（主会话复跑 <code>REPO_CHECKS</code> 与 grep 后，sonnet 加 Sol）→ 合并 → 技能重装 → <code>POST_MERGE_REVIEW</code>（含 <code>CODEX_CALL_TESTS</code>）→ 推送 → <code>SYNC_SUMMARY</code>／<code>SKILL_CMP</code> → <code>BASH_CAP_LIVE</code>／<code>CONCURRENCY_SET</code>／<code>BEHAVIOR_3Q</code>。每道闸门的输入都由它之前的步骤产生。</p>
 
 <h2>四　runbook</h2>
 <ol>
-<li>主检出 <code>git status --short</code> 干净，记 <code>BASE=$(git rev-parse HEAD)</code>；确认 <code>worktree.baseRef=head</code>。</li>
-<li>同一条消息派 S1–S4；每份委派附 〇 节措辞表原文与各自的行号清单。</li>
-<li>按序对每块：核 <code>git diff --name-only BASE..TIP</code> ⊆ 可写集合 → 经 <code>codex_call.py run --role review</code> 送 Sol → <code>git merge --no-ff &lt;TIP sha&gt; -F &lt;消息文件&gt;</code> → 合并后审查 → <code>git push</code>。</li>
-<li>口径检查：<code>grep -rn "gpt-6.2-astra\|gpt-6-astra" rules AGENTS.md CLAUDE.md AGENTS.global.md CLAUDE.global.md skills</code> 应为 0 条；<code>grep -rn "Workflow 50\|\"50\"" rules/claude CLAUDE.md .claude/settings.json</code> 只剩审批阈值相关行。</li>
-<li>跑仓库测试。</li>
-<li>Aspen 回流：<code>uv run --no-project python scripts/sync_rules.py check</code> → <code>apply --repo global-claude</code> → 再 <code>check</code>；重装技能并 <code>cmp</code>。</li>
-<li>归档统计脚本、Astra 报告、实测输出到 <code>docs/1211-cheap-tier-outsourcing/</code>，提交推送。</li>
-<li>行为验收：<code>claude -p</code> 新会话两题；从会话记录里数 haiku 派发与重复派发次数。</li>
-<li>登记两周后复测（美东 2026-12-25 前后）。</li>
+<li>主检出 <code>git status --short</code> 干净；<code>BASE=$(git rev-parse HEAD)</code>，把这个完整 sha 写进委派；确认 <code>worktree.baseRef=head</code>。</li>
+<li>派 S1，委派附 〇 节措辞表原文与 一 节清单。</li>
+<li>合并前：<code>git diff --name-only &lt;BASE sha&gt;..&lt;TIP sha&gt;</code>（填入实际 sha）逐项属于 20 个文件；主会话在该 worktree 复跑六项检查与下面的 grep。</li>
+<li>送审：sonnet 只读子代理一份；Sol 一份，命令 <code>uv run --no-project python scripts/codex_call.py run --role review --prompt &lt;提示词文件&gt; --cwd &lt;worktree&gt; --out &lt;输出根&gt;</code>，提示词写明分级（文档与配置）并附 <code>templates/review_scope.md</code> 全文。</li>
+<li><code>git merge --no-ff &lt;TIP sha&gt; -F &lt;消息文件&gt;</code>；立即按技能「安装」一节重装并 <code>cmp</code>。</li>
+<li>合并后：复跑六项检查、grep、<code>uv run --no-project python scripts/test_codex_call.py</code>；sonnet 加 Sol 各审合并 sha；通过后 <code>git push</code>。</li>
+<li>Aspen 回流：<code>uv run --no-project python scripts/sync_rules.py check</code> → <code>apply --repo global-claude</code> → <code>check</code>。</li>
+<li>阶段 5 三项验收；原始输出存入 <code>docs/1211-cheap-tier-outsourcing/</code>，提交推送。</li>
+<li>登记两周后复测。</li>
 </ol>
+<p><strong>旧口径 grep</strong>（<code>git grep -n</code>，零命中时命令退出码为 1 属正常，按输出行数判定）：</p>
+<table>
+<tr><th>搜索串</th><th>范围</th><th>预期</th></tr>
+<tr><td><code>gpt-6.2-astra</code></td><td><code>rules AGENTS.md CLAUDE.md README.md skills</code></td><td>0 行</td></tr>
+<tr><td><code>gpt-6.2-astra</code></td><td><code>docs/claude-calls-codex.md</code></td><td>只剩带日期的实测与测试说明行</td></tr>
+<tr><td><code>Workflow 50</code>、<code>设为 50</code>、<code>"50"</code></td><td><code>rules CLAUDE.md README.md .claude/settings.json</code></td><td>0 行</td></tr>
+<tr><td><code>&lt;50</code>、<code>小于 50</code>、<code>达到 50</code></td><td>同上</td><td>只剩审批阈值（<code>rules/claude/workflow.md:5–6</code>、<code>CLAUDE.md</code> Workflow 一句）</td></tr>
+<tr><td><code>先问用户</code>、<code>用户同意才写</code></td><td><code>rules/claude/workflow.md</code></td><td>0 行</td></tr>
+<tr><td><code>gpt-6-astra</code></td><td>全仓，对比 <code>BASE</code></td><td>行数与 <code>BASE</code> 相同（R6）</td></tr>
+</table>
+<p>grep 只能查字面残留。T4、T5、T7 是否在各处语义一致，由合并前后的两份审查负责。</p>
 
 <h2>五　风险登记</h2>
 <table>
-<tr><th>风险</th><th>后果</th><th>应对</th></tr>
-<tr><td>256 并发再次触发用量限流</td><td>一批 haiku 失败，结果缺片</td><td>T8；不降并发（用户已定），如实记录</td></tr>
-<tr><td>成功命令的结尾被截掉</td><td>漏看末尾的汇总或报错</td><td>T6 的命令写法；需要时读文件末段</td></tr>
-<tr><td>失败命令超长时无文件</td><td>报错丢失</td><td>T6 的先重定向写法</td></tr>
-<tr><td>haiku 探索脚本结果有错且无人审</td><td>错误结论进入后续决定</td><td>用户已定不审；进结论的事实仍由使用方按 T2 核对</td></tr>
-<tr><td>「一次性探索」边界滑向主代码</td><td>haiku 改到不该改的文件</td><td>T4 的边界清单；写在会话临时目录</td></tr>
-<tr><td>haiku 启动后回执丢失</td><td>重复启动</td><td>T5 的分状态回退</td></tr>
-<tr><td>AWS 没有 gpt-6.3-astra</td><td>AWS Codex 全部阻塞</td><td>裁决 4 由用户定；可只改非 AWS 条文</td></tr>
-<tr><td>委派说明没压短</td><td>主会话写出量不降反升</td><td>两周后复测看写出字符</td></tr>
+<tr><th>风险</th><th>后果</th><th>现有的兜底</th></tr>
+<tr><td>256 并发再次触发用量限流</td><td>一批 haiku 失败，结果缺片</td><td>T8；不降并发（用户已定）</td></tr>
+<tr><td>成功命令的结尾被截掉</td><td>漏看末尾汇总</td><td>T6 写法；读文件末段</td></tr>
+<tr><td>haiku 探索脚本算错（如分母取错）且无人审</td><td>错误数字进入后续决定</td><td>用户已定不审；只有第 41 条的产物计数核对和使用方按 T2 的核对，口径性错误可能漏过</td></tr>
+<tr><td>haiku 搜索漏掉整个目录</td><td>「没有遗漏」是错的</td><td>交回的「未覆盖部分」；给用户的否定结论由主代理补查</td></tr>
+<tr><td>T4 越界写文件</td><td>改到主检出或仓外</td><td>无技术隔离；主检出 <code>git status</code> 只能发现被追踪文件的变化</td></tr>
+<tr><td>haiku 误报启动状态</td><td>重复启动或接管不存在的任务</td><td>T5：状态只按主代理自己查到的证据定</td></tr>
+<tr><td>其他项目的 <code>.claude/settings.json</code> 仍是 50</td><td>那些仓库里 Workflow 并发不变</td><td>本计划不覆盖，已在 03.8 写明</td></tr>
+<tr><td>委派说明没压短</td><td>主会话写出量不降反升</td><td>两周后看 <code>write_per_turn</code></td></tr>
 </table>
 
 <h2>六　盲区</h2>
 <ul>
 <li>所有「能省多少」都是按历史记录回算或 Astra 的静态估计，没有前后对照实验。</li>
 <li>上下文统计只覆盖 Aspen 近 30 天的主会话，按字符计，不是 token。</li>
-<li>WebSearch 对照只有 3 题，且模型与信息来源两个因素没有分开。</li>
-<li>输出上限只测了 <code>seq</code> 一种输出；失败命令看到的是「开头一段」，没有确认是否含尾部摘录。</li>
-<li>文档说 <code>permissions.deny</code> 对子代理是否生效「未说明」，没有实测。</li>
-<li>没查 Vail、MacBook、AWS 的机器级 settings 与 crontab；三台以外的机器只能等各自开工时回流。</li>
-<li>MacBook 上的看板生成脚本每天早上重新发布，本次在看板上加的三机切换可能被覆盖；改那个脚本不在本计划内。</li>
-<li>Astra 报告里引用的条文行号，只核对过 <code>rules/26.md:14</code>、<code>rules/claude/agents.md:22</code>、<code>rules/41.md:4,8</code>、<code>docs/decisions/legacy.md:473</code>、<code>.claude/settings.json:3–4</code> 几处；其余在写入时由各子代理回原文核。</li>
+<li>WebSearch 对照只有 3 题，模型与信息来源两个因素没有分开。</li>
+<li>输出上限只测了 <code>seq</code> 一种输出，只在 Claude Code 2.1.341 上测过；Monitor 等其他工具是否受这个上限影响没有测。</li>
+<li><code>permissions.deny</code> 是否作用于子代理，文档未说明，也没实测；本计划因此不用它。</li>
+<li>实际并发峰值没有验证，只读回了配置值。</li>
+<li>没查 Vail、MacBook、AWS 的机器级 settings 与 crontab。</li>
+<li>MacBook 上的看板生成脚本每天早上重新发布，可能覆盖本次加的三机切换；不在本计划内。</li>
+<li>Astra 对抗验证引用的条文，主会话抽核了 22 处（清单与原文在归档目录的 <code>verify.txt</code>）；其中 <code>rules/41.md:20</code> 只核到守卫清单一句，没有核到「改脚本、重跑」的原文，由 S1 写入时回原文确认。</li>
+<li>行为三题只代表那一次会话。</li>
 </ul>
 
 <h2>七　留档与 commit 纪律</h2>
 <ul>
-<li>子代理提交前缀 <code>sub/S1: </code> 至 <code>sub/S4: </code>，全部保留；主会话 <code>--no-ff</code> 合并，消息先写文件再 <code>git commit -F</code>。</li>
-<li>合并消息与归档提交的 body 写明用户原话（01 节表）、裁决结果、各判定行。</li>
+<li>S1 提交前缀 <code>sub/S1: </code>，全部保留；主会话 <code>--no-ff</code> 合并，消息先写文件再 <code>git commit -F</code>。</li>
+<li>合并消息 body 写明用户原话（01 节表）、各判定行、两份审查的结论。</li>
 <li>完工后在本文件末尾追加「实施中调整」与实测结果，不改写上文。</li>
 </ul>
 
