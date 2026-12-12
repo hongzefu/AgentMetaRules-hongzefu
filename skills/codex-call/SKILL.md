@@ -31,7 +31,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 | 开放问题第二意见 | think | 用户点名，或同一问题两轮无进展时提议 |
 | 审查两轮未过后的判定（第 40 条） | Claude `opus` 子代理单独判定，不调 Codex | 自动 |
 | 用户要与 Astra 直接讨论 | chat | 用户点名 |
-| 独立的跨文件检索、批量材料、复杂日志、需要核实的否定结论（2026-12-11 修订） | explore（同步 `run` 或 `--detach` 按预计时长选） | 自动；主会话与任何层级的 Claude 子代理都可直接调 explore，不调其他角色 |
+| 独立的跨文件检索、批量材料、复杂日志、需要核实的否定结论（2026-12-11 修订） | explore（同步 `run` 或 `--detach` 按预计时长选）；Claude 宿主的默认探索代理是 haiku，explore 用于批量大、分片多或需要核实否定结论时的补充，可与 haiku 同批派出，但同一个检索分片只派给一个代理，不让 haiku 和 Luna 重复读同一份材料（2026-12-11） | 自动；主会话与任何层级的 Claude 子代理都可直接调 explore，不调其他角色 |
 | 操作电脑、浏览器点按 | 默认 Claude opus；用户点名交给 Codex 时用 operate | 用户点名 |
 | 对外发送 | 默认 Claude 连接器；一律先起草，用户确认终稿后才发（第 30 条） | 用户确认终稿 |
 | 写代码、短测、提交（与 Claude `opus` 写入子代理同职责） | Claude `opus`，或 build（Sol，Auto Mode） | 主会话按任务选择 |

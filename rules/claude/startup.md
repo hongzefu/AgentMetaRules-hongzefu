@@ -33,7 +33,7 @@
 
 ## 机器级 settings（2026-12-11 新增）
 
-- **开工检查与对齐**：普通开工时只读检查 `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`：`env.CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` 与 `env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` 均为 `"256"`、`worktree.baseRef` 为 `"head"`、`bashOutputMaxChars` 为 `2000`。任一不符即在保留其他内容的前提下对齐、读回，并在当轮汇报改了哪几项（用户 2026-12-11 授权，取代此前「先问用户」）。AWS 机器同样对齐这四个键（与型号无关）。检查命令：`jq -r '.env.CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS, .env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, .worktree.baseRef, .bashOutputMaxChars' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"`（应依次为 `256`、`256`、`head`、`2000`）；写后读回确认仍是合法 JSON。配置只对之后新开的会话生效。
+- **开工检查与对齐**：普通开工时只读检查 `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`：`env.CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` 与 `env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` 均为 `"256"`、`worktree.baseRef` 为 `"head"`、`bashOutputMaxChars` 为 `2000`。任一不符即在保留其他内容的前提下对齐、读回，并在当轮汇报改了哪几项（用户 2026-12-11 授权，取代此前「先问用户」）。AWS 机器同样对齐这四个键（与型号无关）。检查命令（能看出字符串与数字的类型）：`jq -c '[.env.CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS, .env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, .worktree.baseRef, .bashOutputMaxChars]' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"`，预期输出 `["256","256","head",2000]`；对齐后用同一条命令读回，并确认仍是合法 JSON。生效时点按键区分：两项并发环境变量只对之后新开的会话生效；`worktree.baseRef` 设后当前会话即时生效；`bashOutputMaxChars` 以实际输出是否被截断为准（2026-12-11 Aspen 实测在已开的会话里也生效）。
 - **Bash 输出上限**：Bash 单条输出上限为 2,000 字符（`bashOutputMaxChars`）。预计输出较长的普通命令用 `set -o pipefail; <命令> 2>&1 | tee <日志> | tail -c 1500`；需要理解全文时派只读探索代理读该日志。第 7 条管辖的运行命令仍用其日志写法与 `EXIT_CODE=`。规则要求当前责任人全文读取、逐项核对或原样交付的材料用 `Read` 或分段读全，不以摘要替代。
 
 [迁移依据与历史记录](../../docs/decisions/legacy.md#claude-宿主专节)。
