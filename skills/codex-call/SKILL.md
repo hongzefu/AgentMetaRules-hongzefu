@@ -1,6 +1,6 @@
 ---
 name: codex-call
-description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS.md 第 39 条）。触发条件：要让 Sol 审查（每道审查门的前两轮（一次性脚本只有一轮）；第 40 条判定之后的复审不调 Sol；代码审查（合并前后、一次性脚本只审一轮正确性（第 41 条）；委派给 haiku 的一次性探索脚本不送审，2026-12-11）按交叉配对审 opus 写的代码；开工前计划审查、长操作前审查、调整审查、文档与投稿前核对与 sonnet 双审）；要让 Sol 经 build 角色在独立 worktree 里写代码、短测、提交（Auto Mode）或按审查意见续改；用户点名 Astra 画图、要 Astra 给开放问题第二意见或要与 Astra 直接对话；要 Luna 检索（独立的跨文件检索、批量材料、复杂日志、需要核实的否定结论；2026-12-11 修订）；用户点名把电脑操作交给 Codex（operate）。
+description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS.md 第 39 条）。触发条件：要让 Sol 审查（每道审查门的前两轮（一次性脚本只有一轮）；第 40 条判定之后的复审不调 Sol；代码审查（合并前后、一次性脚本只审一轮正确性（第 41 条）；边界内的一次性探索脚本默认交 haiku、不送审，2026-12-12 修订）按交叉配对审 opus 写的代码；开工前计划审查、长操作前审查、调整审查、文档与投稿前核对与 sonnet 双审）；要让 Sol 经 build 角色在独立 worktree 里写代码、短测、提交（Auto Mode）或按审查意见续改；用户点名 Astra 画图、要 Astra 给开放问题第二意见或要与 Astra 直接对话；要 Luna 检索（独立的跨文件检索、批量材料、复杂日志、需要核实的否定结论；2026-12-11 修订）；用户点名把电脑操作交给 Codex（operate）。
 ---
 
 # codex-call：Claude Code 调用 Codex CLI
@@ -25,7 +25,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 
 | 场景 | 用谁 | 触发 |
 |---|---|---|
-| 代码审查（合并前后；一次性脚本只审一轮正确性（第 41 条）；第 26 条委派给 haiku 的一次性探索脚本不送审，2026-12-11） | 每道审查门的前两轮（一次性脚本只有一轮）按写入方交叉配对只派一份：Claude `opus` 写的由 Sol（review）审，Sol（build）写的由 Claude sonnet 审；`opus` 写的而 Sol 起不来时由 sonnet 审 | 自动 |
+| 代码审查（合并前后；一次性脚本只审一轮正确性（第 41 条）；第 26 条边界内的一次性探索脚本默认交 haiku、不送审，2026-12-12 修订） | 每道审查门的前两轮（一次性脚本只有一轮）按写入方交叉配对只派一份：Claude `opus` 写的由 Sol（review）审，Sol（build）写的由 Claude sonnet 审；`opus` 写的而 Sol 起不来时由 sonnet 审 | 自动 |
 | 计划类、文档类、长操作前审查 | 每道审查门的前两轮 Claude sonnet 加 Sol（review）各一，互不看对方结论，不因改动小而省掉 Sol；第 40 条判定之后的复审不调 Sol | 自动 |
 | 画图 | 默认 Fable；用户点名 Astra 时用 draw | 用户点名 |
 | 开放问题第二意见 | think | 用户点名，或同一问题两轮无进展时提议 |
@@ -108,7 +108,7 @@ cc close --call <o>/<编号>/call.json
 - 续审：`RESUME=UNSUPPORTED reason=<sandbox|cwd>` 时不采信，改起一个固定新基线的只读 review。
 - build：只在同一轮 `CODEX_CALL=PASS` 且 `BUILD_SCOPE=PASS` 时采信，然后交 Claude sonnet 审（交叉配对）、主会话 `--no-ff` 合并。`BUILD_SCOPE=FAIL` 先看 `call.json` 该轮 `build_scope.outside`（列出变了的具体引用或主检出项）：`push` 查远端；`outside` 查是谁动了主检出或其他分支（其他引用按提交者归因：build 子进程的提交者邮箱是 `codex-build+<编号>@local`，同仓库并行的其他 build 在自己分支上的提交不算；`build_scope.ref_detail` 写明每个变动引用是 `own_commits`、`others_commits`、`other_worktree_branch`、`deleted` 还是 `moved_without_new_commits`）；本分支上别人的提交列在 `build_scope.foreign_commits`，不判 FAIL；`history`／`subject` 不能靠 `resume` 改正（禁止改写历史，坏提交一直在首次起点以来的范围内）：交主会话处置，需要时从干净基线新建 worktree 重新发起 build。`leftovers` 只是列出未提交残留，不判 FAIL。起跑前拒绝 `REFUSED reason=build_cwd detail=<not_git|main_checkout|detached|default_branch=…|dirty:…|branch_changed=…>`：换成独立 worktree、非默认分支、清理或用 `--allow-dirty` 声明。续改 `RESUME=UNSUPPORTED reason=<sandbox|mode|cwd>` 不采信。
 - build 的 Auto Mode 自动审核员会在会话目录里留下 `source.subagent.other=guardian`（`codex-auto-review`）的子会话：它不是派出的子代理，不计入 `subagents`，列在 `call.json` 的 `verify.auto_review_threads`。
-- 审查范围（AGENTS.md 第 41 条）：review 提示词须写「分级」一节（被审对象是核心机制还是一次性脚本、核心机制的守卫清单与调用方），并在末尾原样附正本 `templates/review_scope.md` 全文；一次性脚本只审一轮（按交叉配对只审一份：`opus` 写的送 Sol review，Sol（build）写的交 Claude `sonnet`；不复审），只审正确性；第 26 条委派给 `haiku` 的一次性探索脚本不送审（2026-12-11）。报告里 reason 以「【清单外风险】」开头的 minor 条目只记入已知局限，不计入 finding、不影响判定；没有写出触发路径的 finding 直接丢弃，不逐条答辩、不再起一轮。
+- 审查范围（AGENTS.md 第 41 条）：review 提示词须写「分级」一节（被审对象是核心机制还是一次性脚本、核心机制的守卫清单与调用方），并在末尾原样附正本 `templates/review_scope.md` 全文；一次性脚本只审一轮（按交叉配对只审一份：`opus` 写的送 Sol review，Sol（build）写的交 Claude `sonnet`；不复审），只审正确性；第 26 条边界内的一次性探索脚本默认交 `haiku`、不送审（2026-12-12 修订）。报告里 reason 以「【清单外风险】」开头的 minor 条目只记入已知局限，不计入 finding、不影响判定；没有写出触发路径的 finding 直接丢弃，不逐条答辩、不再起一轮。
 
 ## 已知局限
 
