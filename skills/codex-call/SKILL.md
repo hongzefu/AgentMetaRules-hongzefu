@@ -103,6 +103,13 @@ cc close --call <o>/<编号>/call.json
   ```
 
   规则根同「脚本定位」里 `scripts/` 的上一级。视图显示 Codex 的发言、命令（单行截断）、改动文件、任务清单，命令的非零退出码与事件流里的失败标红。Codex 进程本身的退出码不在事件流里，以 `CODEX_CALL` 判定行为准；非 0 时主会话当场告诉用户。不给原始 JSON 日志，不给 `--detach` 的 tmux 会话（输出已重定向，attach 上去是空的）。看完按 Ctrl-C 结束即可，不影响调用。
+- **常驻视图（一场会话多次起非交互调用或跑现场实测时）**：整场只开一个标签承载它们，不再每次新开；「当轮开视图」此时就是确认它还在运行并切到前面。依据：桌面应用终端工具说明写明 SSH 会话里每条终端面板命令都要用户批准、不论权限模式，2026-12-12 实测一致。所有调用的 `--out` 放在同一个输出根下（下一层或两层），实测日志每轮用新名字 `tee` 进一个目录：
+
+  ```bash
+  python3 -I "<规则根绝对路径>/templates/codex_live_watch.py" --codex "<输出根>" --live "<日志目录>"
+  ```
+
+  之后起 Codex、跑实测都用 Bash 放后台；起 Codex 前确认标签还在运行，每次用 `mcp__ccd_view__show_pane` 把它切到前面。`tui` 不产生事件文件，仍当轮另开标签 `tmux attach`。详见 `rules/39.md`「常驻视图」。
 - **交互界面**（`tui`）：运行脚本打印的 `tmux attach -t '=cc-codex-<编号>'`。build 不为看界面改用交互方式（会绕过核验）。
 - 核验完成前不要手动对同一会话 `codex resume`／`codex fork`（干扰绑定）。
 - review、think、draw 的交互会话取完结果（collect 已给出判定）后用 `cc close --call <o>/<编号>/call.json` 关闭；chat、operate 留给用户，用户说结束后再 close。不要直接 `tmux kill-session`：没有 close 标记时，会话消失而退出码缺失会被判成 `exited`，已保存的 PASS 会被改写。
