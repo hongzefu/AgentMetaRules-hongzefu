@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>规则更新后开新会话 · MacBook 反向 SSH 通道 计划</title>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>规则更新后开新会话 计划（第 2 版）</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f7f8f6;color:#172f37;font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
 main{max-width:1080px;margin:auto;padding:24px 32px 80px}h1{font-size:23px;color:#096b53;border-bottom:2px solid #096b53;padding:26px 0 10px;margin:30px 0 16px}
@@ -9,17 +9,14 @@ th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:lef
 </style></head><body><main>
 
 <div class="lead">
-<p><b>权威与边界</b>：本计划只规划、不实施；每一步须在用户对完整计划不改而直接认可（第 2 条开工令）后才动手。规则正本 <code>hongzefu/AgentMetaRules-hongzefu</code>，代码锚点 main <code>ae982b6</code>（commitV1.72），工作副本 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>（sled-aspen）。正本提交编号体例 <code>commitV&lt;大&gt;.&lt;小&gt;</code>（<code>docs/commit-index.md</code>），合入顺延为 commitV1.73 起。外部依赖锚点：Claude Code 2.1.341 钩子与记忆文档（<code>code.claude.com/docs/en/hooks</code>、<code>/en/memory</code>，2026-12-12 读取）；Aspen <code>OpenSSH_8.9p1</code>。</p>
-<p>作者：规则会话（sled-aspen）。日期：2026-12-12（美东）。</p>
+<p><b>权威与边界</b>：本计划只规划、不实施；每一步须在用户对完整计划不改而直接认可（第 2 条开工令）后才动手。规则正本 <code>hongzefu/AgentMetaRules-hongzefu</code>，代码锚点 main <code>c2e62ae</code>（commitV1.73，本计划第 1 版），工作副本 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>（sled-aspen）。正本提交编号体例 <code>commitV&lt;大&gt;.&lt;小&gt;</code>（<code>docs/commit-index.md</code>），合入顺延为 commitV1.73 起。外部依赖锚点：Claude Code 2.1.341 钩子与记忆文档（<code>code.claude.com/docs/en/hooks</code>、<code>/en/memory</code>，2026-12-12 读取）；Aspen <code>OpenSSH_8.9p1</code>。</p>
+<p>作者：规则会话（sled-aspen）。日期：2026-12-12（美东）。<b>第 2 版</b>：用户 2026-12-12「放弃连MacBook 反向 SSH 通道了 只把A. 规则更新后必须开新会话 … 然后实测」，删去原 B 部分；D1 用户定「不拦 Bash」；D2、D3 随 B 删除。</p>
 </div>
 
 <h1>第一部分（给人看）</h1>
 
 <h2>一、要做什么</h2>
-<p>两件互相独立的事，合成一份计划、分两路写入、分别审查合并：</p>
-<p><b>A. 规则更新后必须开新会话。</b>规则文件只在会话启动时读进上下文，旧会话即使磁盘上的规则已更新，也照旧按旧规则做事（plan-16 的 9 个会话就是例子：全局入口改完后它们 8 小时里只派了 23 次 haiku，提醒只管一阵子）。今后凡规则更新，更新所在会话只做收尾，后续工作一律在新开的会话里做；旧会话由钩子每轮提醒，并拦下 <code>Edit</code>/<code>Write</code>。</p>
-<p><b>B. MacBook 反向 SSH 通道（路 2，用户 2026-12-12「用路2来跑通 不要1」）。</b>MacBook 常驻向 aspen、vail 各开一条反向隧道，服务器上的会话经隧道连回 MacBook，再以 MacBook 为跳板连 bamboo（<code>bamboo.eecs.umich.edu</code>）。不做服务器直连 bamboo（路 1）。</p>
-
+<p><b>规则更新后必须开新会话。</b>规则文件只在会话启动时读进上下文，旧会话即使磁盘上的规则已更新，也照旧按旧规则做事（plan-16 的 9 个会话：全局入口改完后 8 小时里只派了 23 次 haiku，提醒只管一阵子）。今后凡规则更新，更新所在会话只做收尾，后续工作一律在新开的会话里做；旧会话由钩子每轮提醒，并拦下 <code>Edit</code>/<code>Write</code>/<code>NotebookEdit</code>，Bash 不拦（D1）。原第 1 版的 MacBook 反向 SSH 通道已由用户放弃，不做。</p>
 <h2>二、已定口径</h2>
 <table><tr><th>#</th><th>口径</th><th>依据</th></tr>
 <tr><td>K1</td><td>用户原话：「每次更新完了之后 要开新的对话 来继续改 不能在没更新的对话中继续改」</td><td>本轮用户消息</td></tr>
@@ -27,15 +24,8 @@ th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:lef
 <tr><td>K3</td><td>更新所在会话可以做完本次更新的收尾：合并、推送、同步、重装技能、实测验收、汇报；改正本及其 worktree 里的文件不受拦截。除此之外的后续改动转到新会话</td><td>三、A3</td></tr>
 <tr><td>K4</td><td>旧会话不杀、不重启（第 42 条）；在当前一步做完后写交接文件、停手，由新会话接手。新会话一律按全局约定用 tmux 交互式 + <code>--remote-control</code> 起</td><td>三、A4</td></tr>
 <tr><td>K5</td><td>守卫不得阻断会话本身：任何异常一律放行，只输出 <code>GUARD_ERROR=</code>（同第 29 条「hook 不阻断会话」）</td><td>三、A2</td></tr>
-<tr><td>K6</td><td>路 2：反向端口只绑服务器 <code>127.0.0.1</code>；MacBook 只接受 aspen、vail 指定公钥，限 <code>from="127.0.0.1,::1"</code>；不做路 1</td><td>三、B；用户原话</td></tr>
-<tr><td>K7</td><td>反向端口：aspen <code>127.0.0.1:22468</code>、vail <code>127.0.0.1:22469</code>（2026-12-12 两台 <code>ss -ltn</code> 均未占用）</td><td>二部分 〇</td></tr>
+<tr><td>K6</td><td>D1 用户定：「不拦 Bash」。只拦 <code>Edit|Write|NotebookEdit</code></td><td>本轮用户消息</td></tr>
 </table>
-
-<div class="q"><b>待用户定（三项，开工前需答复）</b>
-<p><b>D1 旧会话里的 Bash 拦不拦？</b>推荐<b>不拦</b>，只拦 <code>Edit</code>/<code>Write</code>/<code>NotebookEdit</code>：旧会话写交接、读日志、跑只读检查都要用 Bash；按命令内容判断"是否改动"不可靠，误拦会让旧会话连交接都写不出来。Bash 里的改动靠规则约束和每轮提醒。备选：全部拦，只放行只读白名单。</p>
-<p><b>D2 MacBook 上 bamboo 的连法</b>：MacBook 现在 <code>~/.ssh/config</code> 里有没有 bamboo 的别名、用户名是什么？计划暂按 <code>Host bamboo</code> / <code>HostName bamboo.eecs.umich.edu</code> / 用户名待填写。</p>
-<p><b>D3 bamboo 要不要登记成规则机器</b>（装全局入口、开工钩子、<code>sync-targets.json</code> 登记）？你在 bamboo 上也跑会话；推荐登记，但放在本计划之后单独做（新机器接入五步）。</p>
-</div>
 
 <h2>三、机制</h2>
 <h3>A1 规则指纹</h3>
@@ -53,23 +43,12 @@ th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:lef
 <h3>A4 交接</h3>
 <p>旧会话写 <code>&lt;仓库&gt;/docs/handoff/&lt;MMDD-HHMM&gt;-&lt;主题&gt;.md</code>（已有第 27 条 <code>docs/handoff/current.json</code> 的项目照旧登记），内容：已完成、未完成、在跑的进程与 tmux 会话、下一步、相关路径。新会话由旧会话按全局约定起（<code>tmux new-session -d -s cc-&lt;名&gt; "claude --remote-control '&lt;名&gt;' …"</code>），首条消息即交接文件路径；起完核对它出现在 Remote Control 里。</p>
 
-<h3>B 反向 SSH 通道（路 2）</h3>
-<p>链路：<code>aspen 上的会话 → 127.0.0.1:22468 →（MacBook 开的反向隧道）→ MacBook:22 → bamboo:22</code>；vail 同理，用 22469 端口。</p>
-<table><tr><th>位置</th><th>做什么</th><th>谁做</th></tr>
-<tr><td>MacBook</td><td>① 系统设置开「远程登录」；② <code>/etc/ssh/sshd_config.d/</code> 只允许密钥登录；③ <code>~/.ssh/authorized_keys</code> 加 aspen、vail 公钥，前缀 <code>from="127.0.0.1,::1",no-agent-forwarding,no-X11-forwarding</code>；④ 装两份 launchd 常驻任务（<code>~/Library/LaunchAgents/edu.umich.hongzefu.revssh-aspen.plist</code>、<code>…-vail.plist</code>），各跑 <code>ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:22468:localhost:22 aspen</code>，<code>KeepAlive=true</code>，断了由 launchd 重起；⑤ <code>~/.ssh/config</code> 确认有 <code>bamboo</code> 别名（D2）</td><td>你在 MacBook 上执行我给的脚本；或交给 MacBook 上的会话执行</td></tr>
-<tr><td>aspen、vail</td><td><code>~/.ssh/config</code> 加 <code>Host macbook</code>（<code>HostName 127.0.0.1</code>、<code>Port 22468/22469</code>、<code>User &lt;MacBook 用户名&gt;</code>、<code>HostKeyAlias macbook</code>）和 <code>Host bamboo-via-mac</code>（<code>ProxyJump macbook</code>，<code>HostName bamboo.eecs.umich.edu</code>）</td><td>主会话（机器配置对齐，汇报）</td></tr>
-<tr><td>主机密钥</td><td>首次连接：你在 MacBook 上跑 <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> 给出指纹，我在 aspen 上 <code>ssh-keyscan -p 22468 127.0.0.1</code> 比对一致后才写 <code>known_hosts</code>（第 28 条：首次连接由用户核实）；bamboo 的主机密钥同样由你在 MacBook 上已有的 <code>known_hosts</code> 给出指纹核对</td><td>你给指纹，我比对</td></tr>
-</table>
-<div class="warn">⚠ 陷阱：<br>① aspen、vail 是多人共用服务器，别的用户也能连 <code>127.0.0.1:22468</code>，所以安全只能靠 MacBook 的密钥认证与 <code>from=</code> 限制，绝不能开密码登录。<br>② MacBook 合盖睡眠时隧道断开，醒来后由 launchd 重连，期间服务器连不回 MacBook，属已知局限。<br>③ 端口被别人占用时 <code>ExitOnForwardFailure</code> 会让 ssh 退出，launchd 会反复重试；检查脚本要能报出这种情况。<br>④ 服务器上的会话经 MacBook 能做什么，仍受第 28 条约束：能连上不等于可以随便操作。</div>
-
 <h2>四、改动一览</h2>
 <table><tr><th>文件</th><th>改什么</th><th>关闭态 / 开启态</th></tr>
 <tr><td><code>scripts/repo_guard.py</code></td><td>新增 <code>baseline</code> 写入（在 <code>start</code> 内）、<code>stale-check --event prompt|tool</code> 子命令</td><td>不设 <code>AMR_HOOK_JSON</code> 时行为不变 / 设了才写基线与检查</td></tr>
 <tr><td><code>scripts/test_repo_guard.py</code></td><td>指纹、变化检测、deny 例外路径、异常放行、超时的测试</td><td>—</td></tr>
 <tr><td><code>rules/29.md</code>、<code>rules/42.md</code>、<code>rules/claude/startup.md</code>、<code>CLAUDE.global.md</code>、<code>AGENTS.global.md</code></td><td>A3 规则文本与钩子配置</td><td>—</td></tr>
-<tr><td><code>rules/28.md</code></td><td>SSH 授权补"经反向隧道连回 MacBook、经 MacBook 跳到 bamboo"，写明安全前提</td><td>—</td></tr>
-<tr><td><code>docs/reverse-ssh.md</code>（新）、<code>templates/revssh.plist</code>（新）、<code>scripts/revssh_check.sh</code>（新）</td><td>B 的完整步骤、launchd 模板、两端检查脚本</td><td>—</td></tr>
-<tr><td>机器配置：aspen、vail <code>~/.claude/settings.json</code> 加两个钩子；<code>~/.ssh/config</code> 加两个别名；MacBook 如上表</td><td>按 runbook 执行</td><td>改前备份</td></tr>
+<tr><td>机器配置：aspen、vail <code>~/.claude/settings.json</code> 加两个钩子（MacBook 下次开工照 <code>startup.md</code> 改）</td><td>按 runbook 执行</td><td>改前备份</td></tr>
 </table>
 
 <h2>五、验收</h2>
@@ -77,25 +56,20 @@ th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:lef
 <tr><td>守卫逻辑</td><td><code>scripts/test_repo_guard.py</code> 全跑：基线写入、改一个指纹文件后两类检查都报旧、正本路径例外、异常放行、5 秒时限</td><td>脚本行为符合 K2–K5</td><td><code>REPO_GUARD_TESTS=PASS n=&lt;n&gt;</code></td></tr>
 <tr><td>拦截在真实会话里生效</td><td>在一个测试仓库用 tmux 开交互会话（auto 模式），会话中改动该仓库 <code>CLAUDE.md</code>，然后让它编辑一个文件，再发一条消息</td><td>Edit 被拒且理由可见；每轮出现提醒。不生效则 A 退化为只提醒并如实汇报</td><td><code>STALE_LIVE=PASS deny=&lt;yes|no&gt; prompt_notice=&lt;yes|no&gt; mode=auto</code></td></tr>
 <tr><td>新会话不受影响</td><td>改完后再开一个新会话，编辑同一文件</td><td>新会话基线是新规则，不被拦</td><td><code>STALE_FRESH=PASS</code></td></tr>
-<tr><td>反向隧道</td><td>aspen、vail 上 <code>ssh macbook hostname</code></td><td>回到 MacBook</td><td><code>REVSSH=PASS aspen=&lt;主机名&gt; vail=&lt;主机名&gt;</code></td></tr>
-<tr><td>经 MacBook 到 bamboo</td><td>aspen、vail 上 <code>ssh bamboo-via-mac hostname</code></td><td>能到 bamboo</td><td><code>REVSSH_BAMBOO=PASS</code></td></tr>
-<tr><td>断线自恢复</td><td>MacBook 上 <code>launchctl kickstart -k</code> 重启隧道任务，60 秒内再测</td><td>常驻有效</td><td><code>REVSSH_RECOVER=PASS</code></td></tr>
-<tr><td>外部不可达</td><td>从 vail 连 <code>sled-aspen:22468</code></td><td>端口只绑回环</td><td><code>REVSSH_LOOPBACK_ONLY=PASS</code></td></tr>
 </table>
 
 <h2>六、步骤</h2>
 <table><tr><th>阶段</th><th>内容</th><th>判据</th></tr>
-<tr><td>0</td><td>你答复 D1–D3，并对本计划给开工令</td><td>—</td></tr>
+<tr><td>0</td><td>用户对本计划给开工令（D1 已定）</td><td>—</td></tr>
 <tr><td>1</td><td>开工前 sonnet 加 Sol 双审本计划（第 2 条）</td><td><code>PLAN_CONSISTENCY_REVIEW=PASS</code></td></tr>
-<tr><td>2</td><td>W1（A 守卫与规则）、W2（B 文档、模板、检查脚本）两个 opus 写入代理并行，各自在正本 worktree 里写</td><td>各自测试通过</td></tr>
-<tr><td>3</td><td>各自合并前 Sol 审（交叉配对），两轮后按第 40 条判定；依次合入 main、合并后审、推送、全局同步</td><td><code>SOL_REVIEW</code>、<code>OVERTHINK_REVIEW</code></td></tr>
+<tr><td>2</td><td>W1（守卫与规则）一个 opus 写入代理，在正本 worktree 里写</td><td>测试通过</td></tr>
+<tr><td>3</td><td>合并前 Sol 审（交叉配对），两轮后按第 40 条判定；合入 main、合并后审、推送、全局同步</td><td><code>SOL_REVIEW</code>、<code>OVERTHINK_REVIEW</code></td></tr>
 <tr><td>4</td><td>aspen、vail 装 A 的两个钩子；跑两项实时验收</td><td><code>STALE_LIVE</code>、<code>STALE_FRESH</code></td></tr>
-<tr><td>5</td><td>你在 MacBook 执行 B 的脚本，给出主机指纹；我写 aspen、vail 的别名与 <code>known_hosts</code>，跑四项通道验收</td><td><code>REVSSH*</code> 四行</td></tr>
-<tr><td>6</td><td>汇报；MacBook 的 A 钩子（它本身不受影响，等下次开工照 <code>startup.md</code> 改）</td><td>—</td></tr>
+<tr><td>5</td><td>汇报；MacBook 的钩子等下次开工照 <code>startup.md</code> 改</td><td>—</td></tr>
 </table>
 
 <h2>七、子代理分工与合并（简述）</h2>
-<p>两块互不相交：W1 只改 <code>scripts/repo_guard.py</code>、它的测试、<code>rules/29.md</code>、<code>rules/42.md</code>、<code>rules/claude/startup.md</code>、两份全局入口；W2 只改 <code>rules/28.md</code> 和三个新文件。两块各在自己的正本 worktree 由 opus 写，Sol 审，主会话依次 <code>--no-ff</code> 合入 main（先 W1 后 W2，第二个合并前重跑 lint）。机器配置（两台服务器的钩子与 SSH 别名）由主会话做；MacBook 上的步骤由你执行或交给 MacBook 上的会话。第二部分末尾有逐文件清单与分配表。</p>
+<p>只有一块：W1 改 <code>scripts/repo_guard.py</code>、它的测试、<code>rules/29.md</code>、<code>rules/42.md</code>、<code>rules/claude/startup.md</code>、两份全局入口，由 opus 在正本 worktree 写，Sol 审，主会话 <code>--no-ff</code> 合入 main。两台服务器的钩子由主会话装并实测。第二部分有逐文件清单与分配表。</p>
 
 <h1>第二部分（技术细节，供 agent 追踪）</h1>
 
@@ -110,17 +84,13 @@ P2 PreToolUse 拦截：docs/en/hooks — hookSpecificOutput.permissionDecision (
 P3 钩子输入通用字段：session_id、transcript_path、cwd、hook_event_name；SessionStart source ∈ startup|resume|clear|compact|fork。
 P4 settings.json 钩子热加载："Direct edits to hooks in settings files are normally picked up automatically by the file watcher."
 P5 plan-16 证据：9 个会话（主会话 + 8 族）自 08:20Z 提醒至 19:20Z，TOTAL haiku=23 opus=49 bash=2402（scratchpad mon/log.txt）。
-P6 bamboo：getent hosts → 141.212.48.103 bamboo.eecs.umich.edu；aspen、vail 到其 22 端口 TCP 可达；
-   aspen、vail known_hosts 均无 bamboo；本计划不走直连（用户：「用路2来跑通 不要1」）。
-P7 端口：ss -ltn 于 aspen、vail，22468、22469 均 0 占用。Aspen ssh：OpenSSH_8.9p1。
+P6（第 1 版的 bamboo、端口证据随 B 删除）
 P8 现有钩子：~/.claude/settings.json SessionStart 已为 "… && AMR_HOOK_JSON=1 uv run … repo_guard.py start"（commitV1.72）。
 
 红线：
 R1 守卫任何异常放行，退出码 0（K5）。
 R2 不杀、不重启任何会话或进程（第 42 条）；不 kill 他人 tmux。
-R3 不写 known_hosts、不关 StrictHostKeyChecking，除非用户给出的指纹与 keyscan 一致。
-R4 MacBook 端禁止密码登录；反向端口只绑 127.0.0.1。
-R5 不碰 AWS；不做路 1。</pre>
+R3 不碰 AWS。</pre>
 
 <h2>一、逐文件改动清单</h2>
 <h3>W1 守卫与规则</h3>
@@ -154,37 +124,21 @@ CLAUDE.global.md、AGENTS.global.md：入口末尾同一句（A3），两份逐�
   "command": "… 同上 … stale-check --event tool"}]}]</pre>
 <p>说明：项目子模块里的旧版 <code>repo_guard.py</code> 没有 <code>stale-check</code> 子命令，所以命令先 <code>grep</code> 一下，没有就退回正本 clone 里的脚本，避免旧副本报"未知子命令"。</p>
 
-<h3>W2 反向 SSH</h3>
-<pre>docs/reverse-ssh.md（新）：链路图（文字）、MacBook 端五步、服务器端 ssh config、主机密钥核对流程、验收四行、已知局限
-templates/revssh.plist（新）：Label edu.umich.hongzefu.revssh-&lt;host&gt;；ProgramArguments
-   /usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3
-   -o BatchMode=yes -R 127.0.0.1:&lt;PORT&gt;:localhost:22 &lt;host&gt;；KeepAlive true；RunAtLoad true；
-   ThrottleInterval 30；StandardErrorPath ~/Library/Logs/revssh-&lt;host&gt;.log
-scripts/revssh_check.sh（新，bash -n 通过）：
-   macbook 端：launchctl print gui/$UID/edu.umich.hongzefu.revssh-{aspen,vail} 状态、日志末行
-   服务器端：ss -ltn | grep 127.0.0.1:&lt;PORT&gt;；ssh -o BatchMode=yes -o ConnectTimeout=10 macbook hostname；
-             ssh … bamboo-via-mac hostname；输出 REVSSH=… 判定行
-rules/28.md：SSH 长期授权一节补：服务器经 127.0.0.1:22468/22469 反向隧道连回 MacBook、经 MacBook 跳 bamboo 属同一授权；
-   安全前提（R3、R4）；不做路 1；AWS 仍只发消息。</pre>
-
 <h2>二、子代理分配表</h2>
 <table><tr><th>编号</th><th>目标</th><th>可写文件</th><th>禁触</th><th>合并顺序</th><th>验收</th><th>资源</th></tr>
 <tr><td>W1</td><td>A 守卫与规则</td><td>scripts/repo_guard.py、scripts/test_repo_guard.py、rules/29.md、rules/42.md、rules/claude/startup.md、CLAUDE.global.md、AGENTS.global.md</td><td>其余全部；任何机器配置</td><td>1</td><td>REPO_GUARD_TESTS、CODEX_CALL_TESTS、LINT_SUMMARY、py_compile</td><td>CPU，worktree <code>.claude/worktrees/srf-1212</code></td></tr>
-<tr><td>W2</td><td>B 文档与模板</td><td>rules/28.md、docs/reverse-ssh.md、templates/revssh.plist、scripts/revssh_check.sh</td><td>其余全部；不得执行任何 ssh 连接</td><td>2</td><td>bash -n、plutil 语法（无 plutil 时 python plistlib 解析）、LINT_SUMMARY</td><td>CPU，worktree <code>.claude/worktrees/rvs-1212</code></td></tr>
-<tr><td>主会话</td><td>合并、推送、全局同步、aspen/vail 机器配置、实时验收</td><td>~/.claude/settings.json、~/.ssh/config、~/.ssh/known_hosts（R3 后）</td><td>MacBook</td><td>—</td><td>STALE_*、REVSSH*</td><td>tmux <code>cc-staletest-*</code></td></tr>
-<tr><td>你 / MacBook 会话</td><td>MacBook 五步</td><td>MacBook 上的 sshd 配置、authorized_keys、LaunchAgents</td><td>—</td><td>—</td><td>提供主机指纹</td><td>—</td></tr>
+<tr><td>主会话</td><td>合并、推送、全局同步、aspen/vail 机器配置、实时验收</td><td>aspen、vail 的 ~/.claude/settings.json</td><td>MacBook</td><td>—</td><td>STALE_*</td><td>tmux <code>cc-staletest-*</code></td></tr>
 </table>
 
 <h2>三、闸门</h2>
 <table><tr><th>闸门</th><th>输入何时存在</th><th>判定行</th></tr>
 <tr><td>开工前双审</td><td>本计划提交后</td><td>PLAN_CONSISTENCY_REVIEW</td></tr>
-<tr><td>W1/W2 合并前审</td><td>各自 TIP 提交后</td><td>SOL_REVIEW（两轮后 OVERTHINK_REVIEW）</td></tr>
+<tr><td>W1 合并前审</td><td>各自 TIP 提交后</td><td>SOL_REVIEW（两轮后 OVERTHINK_REVIEW）</td></tr>
 <tr><td>合并后审</td><td>合并提交后</td><td>SOL_REVIEW、SONNET_REVIEW</td></tr>
 <tr><td>A 实时验收</td><td>步骤 4 装好钩子后</td><td>STALE_LIVE、STALE_FRESH</td></tr>
-<tr><td>B 通道验收</td><td>步骤 5 MacBook 完成且指纹核对后</td><td>REVSSH、REVSSH_BAMBOO、REVSSH_RECOVER、REVSSH_LOOPBACK_ONLY</td></tr>
 </table>
 
-<h2>四、runbook（步骤 4、5）</h2>
+<h2>四、runbook（步骤 4）</h2>
 <pre># 4 装钩子（aspen；vail 经 ssh 同法），改前备份
 cp ~/.claude/settings.json ~/.claude/settings.json.bak-$(date +%m%d%H%M)
 python3 - &lt;&lt;'E'   # 往 hooks 里加 UserPromptSubmit、PreToolUse 两项（内容见第二部分一、W1）
@@ -193,26 +147,21 @@ E
 tmux new-session -d -s cc-staletest-1 "cd /tmp/stale-test &amp;&amp; claude --permission-mode auto"
 #   会话里让它读一个文件 → 主会话 echo '# v2' &gt;&gt; /tmp/stale-test/CLAUDE.md → 让它编辑文件 → 截屏 tmux capture-pane
 # STALE_FRESH：再起 cc-staletest-2，同样编辑应放行；两个会话由主会话按确切名 kill-session
-
-# 5 反向通道（MacBook 侧由你执行 docs/reverse-ssh.md 的脚本）
-ssh-keyscan -p 22468 127.0.0.1 2&gt;/dev/null | ssh-keygen -lf -     # 与你给的 MacBook 指纹比对，一致才写 known_hosts
-bash scripts/revssh_check.sh server aspen 22468</pre>
+</pre>
 
 <h2>五、风险登记</h2>
 <table><tr><th>风险</th><th>影响</th><th>处置</th></tr>
 <tr><td>deny 在 auto 模式不生效</td><td>A 只剩提醒</td><td>STALE_LIVE 如实记 deny=no，汇报；不另加保护层（第 2 条）</td></tr>
 <tr><td>误判旧会话（例如别人改了你的 settings.json、或钩子自身写 settings）</td><td>正常会话被拦</td><td>只拦 Edit/Write，Bash 可写交接后开新会话；指纹列表可在规则里调整</td></tr>
 <tr><td>正在跑的 plan-16 等会话在钩子装上后立刻判旧</td><td>它们的 Edit 被拦</td><td>无基线 → 放行（这些会话启动时没有写基线），不影响；只有装钩子之后新开的会话才受管</td></tr>
-<tr><td>MacBook 睡眠或断网</td><td>隧道断</td><td>launchd 重连；已知局限</td></tr>
-<tr><td>共用服务器上他人连反向端口</td><td>尝试登录 MacBook</td><td>仅密钥 + from= 限制；MacBook 禁密码登录</td></tr>
 </table>
 
 <h2>六、盲区</h2>
 <ul><li>/clear、--resume 后规则是否重读，文档未说明，本计划按"不重设基线"保守处理；若实测发现会重读，可在 resume/clear 时也重设基线，属后续调整。</li>
 <li>UserPromptSubmit 的 systemMessage 是否显示给用户，文档未说明，STALE_LIVE 实测。</li>
-<li>MacBook 的用户名、bamboo 用户名与 MacBook 上的 bamboo 别名未知（D2），我从 aspen 看不到 MacBook。</li>
+
 <li>Codex 无钩子，A 对 Codex 只靠规则文本。</li></ul>
 
 <h2>七、留档与 commit 纪律</h2>
-<p>本计划提交到正本 main（commitV1.73）。W1、W2 子分支提交 <code>sub/SRF-1212: …</code>、<code>sub/RVS-1212: …</code>；合并提交按顺序 commitV1.74、commitV1.75，提交信息含各轮 <code>SOL_REVIEW</code>、<code>SONNET_REVIEW</code>、<code>OVERTHINK_REVIEW</code> 判定行与已知局限；实施完成后在本文件末尾追加「实施结果」小节，不改写上文。</p>
+<p>第 1 版提交为 commitV1.73。W1 子分支提交 <code>sub/SRF-1212: …</code>；本版计划提交为 commitV1.74，合并提交为 commitV1.75，提交信息含各轮 <code>SOL_REVIEW</code>、<code>SONNET_REVIEW</code>、<code>OVERTHINK_REVIEW</code> 判定行与已知局限；实施完成后在本文件末尾追加「实施结果」小节，不改写上文。</p>
 </main></body></html>
