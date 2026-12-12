@@ -92,9 +92,20 @@ cc close --call <o>/<编号>/call.json
 
 每次调用落在 `<out>/<调用编号>/`：`call.json`（请求值、各轮 thread_id／turn_id、退出码、核验细节）、`prompt.full.md`、`report.md`、`events.jsonl`、`stderr.log`；调用编号形如 `review-1205173121-aff0`（角色、美东月日时分秒、4 位随机十六进制），写在提示词首行 `CODEX_CALL_ID=<编号>`；绑定只认该轮第一条真实用户消息的首行，同目录同秒起多个也不串。`--detach` 的日志 `run.log` 末行是 `EXIT_CODE=<n>`（退出码已写回 call.json 后才追加）；写回失败时末行是 `CODEX_CALL=FAIL reason=exit detail=record_exit_failed`，Monitor 过滤词要同时含 `EXIT_CODE=|FAIL`。
 
-## 起跑当轮开终端标签
+## 起跑当轮给用户看（任何角色，含续改）
 
-`tui` 起跑的当轮就打开终端标签运行脚本打印的 `tmux attach -t '=cc-codex-<编号>'` 给用户看。review、think、draw 取完结果（collect 已给出判定）后用 `cc close --call <o>/<编号>/call.json` 关会话；chat、operate 留给用户，用户说结束后再 close。不要直接 `tmux kill-session`：没有 close 标记时，会话消失而退出码缺失会被判成 `exited`，已保存的 PASS 会被改写。
+主会话每次起 Codex，当轮就在用户的 Terminal 面板开实时视图并展开面板：桌面应用用 `mcp__terminal__run_in_terminal`，再用 `mcp__ccd_view__show_pane` 展开终端面板；没有这类工具时把命令给用户自己运行。
+
+- **非交互**（`run`、`run --detach`、build、`resume`）：起调用后（同步 `run` 放后台执行，才能在运行中开视图）在 `<out>/` 下找到本次的 `<调用编号>/` 目录，运行下面的命令。续改轮换成 `events.r<n>.jsonl`（`n` 为 `call.json` 里已有的轮数，即第一次续改是 `r1`）；`-F` 允许文件稍后才出现。
+
+  ```bash
+  tail -n +1 -F <调用目录绝对路径>/events.jsonl | jq -R -r --unbuffered -f <规则根绝对路径>/templates/codex_live_view.jq
+  ```
+
+  规则根同「脚本定位」里 `scripts/` 的上一级。视图显示 Codex 的发言、命令（单行截断）、改动文件、任务清单，非零退出码与失败标红。不给原始 JSON 日志，不给 `--detach` 的 tmux 会话（输出已重定向，attach 上去是空的）。看完按 Ctrl-C 结束即可，不影响调用。
+- **交互界面**（`tui`）：运行脚本打印的 `tmux attach -t '=cc-codex-<编号>'`。build 不为看界面改用交互方式（会绕过核验）。
+- 核验完成前不要手动对同一会话 `codex resume`／`codex fork`（干扰绑定）。
+- review、think、draw 的交互会话取完结果（collect 已给出判定）后用 `cc close --call <o>/<编号>/call.json` 关闭；chat、operate 留给用户，用户说结束后再 close。不要直接 `tmux kill-session`：没有 close 标记时，会话消失而退出码缺失会被判成 `exited`，已保存的 PASS 会被改写。
 
 ## 结果怎么采信
 
