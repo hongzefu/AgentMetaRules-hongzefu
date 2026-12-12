@@ -15,6 +15,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -220,11 +221,32 @@ def _iso(t: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".123Z"
 
 
+def _ancestor_rule_files(d: Path):
+    """d 的各级上级目录里夹具之外的 CLAUDE.md／CLAUDE.local.md／AGENTS.md（会混进 K2 ② 的指纹与时间回推）。"""
+    hits = []
+    for anc in [d, *d.parents]:
+        hits += [str(anc / n) for n in rg.PROJECT_RULE_NAMES if (anc / n).exists()]
+    return hits
+
+
+def _clean_tmp_root() -> str:
+    """选一个上级目录链里没有规则文件的临时根，保证用例只用夹具内的规则文件；都不干净就让用例失败而不是静默受干扰。"""
+    seen = []
+    for c in (tempfile.gettempdir(), "/tmp", "/var/tmp", "/dev/shm"):
+        p = Path(c)
+        if p.is_dir() and os.access(p, os.W_OK):
+            hits = _ancestor_rule_files(p.resolve())
+            if not hits:
+                return str(p)
+            seen += hits
+    raise AssertionError(f"找不到上级无规则文件的临时根：{seen}")
+
+
 class StaleGuardTests(unittest.TestCase):
     """每条用例独立临时目录：临时正本副本（复制本脚本，CANON_ROOT 即副本根）、临时 CLAUDE_CONFIG_DIR、临时项目。"""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="repo_guard_stale_", dir="/tmp"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="repo_guard_stale_", dir=_clean_tmp_root()))
         self.canon = self.tmp / "canon"
         (self.canon / "scripts").mkdir(parents=True)
         shutil.copy2(SCRIPT, self.canon / "scripts" / "repo_guard.py")
@@ -242,7 +264,15 @@ class StaleGuardTests(unittest.TestCase):
         self.proj = self.tmp / "proj"
         self.script = self.canon / "scripts" / "repo_guard.py"
 
+        self.assertEqual(_ancestor_rule_files(self.tmp.resolve()), [])
+
     def tearDown(self):
+        for dp, dn, fn in os.walk(self.tmp):  # 读失败用例改过权限，先恢复再删
+            for n in dn + fn:
+                try:
+                    os.chmod(os.path.join(dp, n), 0o755, follow_symlinks=False)
+                except (OSError, NotImplementedError):
+                    pass
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     # 工具 ------------------------------------------------------------------
@@ -518,6 +548,97 @@ class StaleGuardTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
         self.assertTrue(self._bfile("s15").exists())
+
+
+    # 合并前审查第一轮续改 ----------------------------------------------------
+
+    def _hook_commands(self):
+        """从 rules/claude/startup.md 取三个钩子的完整命令（<CANON> 换成临时正本副本）。"""
+        text = (CANON_ROOT / "rules" / "claude" / "startup.md").read_text(encoding="utf-8")
+        cmds = re.findall(r'"command": "(python3 <CANON>/scripts/repo_guard\.py [^"]+)"', text)
+        self.assertEqual(len(cmds), 3, cmds)
+        return [c.replace("<CANON>", str(self.canon)) for c in cmds]
+
+    def _sh(self, cmd, payload, path_prefix=None):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, CLAUDE_CONFIG_DIR=str(self.cfg))
+        if path_prefix:
+            env["PATH"] = f"{path_prefix}{os.pathsep}{env.get('PATH', '')}"
+        return subprocess.run(["sh", "-c", cmd], input=json.dumps(payload).encode("utf-8"), capture_output=True,
+                              env=env, timeout=60, cwd=str(self.tmp))
+
+    def test_hook_command_launcher_failure_exits_zero(self):
+        proj = self._plain_proj()
+        cmds = self._hook_commands()
+        self.assertTrue(all(c.endswith(" || true") for c in cmds), cmds)
+        payload = {"session_id": "sh1", "cwd": str(proj), "source": "startup",
+                   "tool_input": {"file_path": str(proj / "f.txt")}}
+        bindir = self.tmp / "badlauncher"
+        bindir.mkdir()
+        (bindir / "python3").write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+        (bindir / "python3").chmod(0o755)
+        for c in cmds:
+            r = self._sh(c, payload, path_prefix=str(bindir))
+            self.assertEqual(r.returncode, 0, (c, r))
+            r = self._sh(c, payload)  # 真 python3 也能跑（只用标准库）
+            self.assertEqual(r.returncode, 0, (c, r))
+            self.assertEqual(json.loads(r.stdout.decode("utf-8")), {}, (c, r))
+
+    def test_unreadable_rule_file_is_guard_error_not_stale(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root 读得了 000 文件")
+        proj = self._plain_proj()
+        self._baseline("r1", proj)
+        (proj / "CLAUDE.md").chmod(0o000)
+        for out in (self._prompt("r1", proj), self._tool("r1", proj, proj / "f.txt")):
+            hs = out["hookSpecificOutput"]
+            self.assertTrue(hs["additionalContext"].startswith("GUARD_ERROR="), out)
+            self.assertNotIn("permissionDecision", hs)
+            self.assertNotIn("systemMessage", out)
+        (proj / "CLAUDE.md").chmod(0o644)
+        self.assertEqual(self._prompt("r1", proj), {})
+
+    def test_git_read_error_is_guard_error_not_stale(self):
+        repo = self._gitlink_repo("1" * 40)
+        self._baseline("g1", repo)
+        real = shutil.which("git")
+        bindir = self.tmp / "brokengit"
+        bindir.mkdir()
+        (bindir / "git").write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = ls-tree ] && '
+                                    '{ echo "fatal: index file corrupt" >&2; exit 128; }; done\n'
+                                    f'exec "{real}" "$@"\n', encoding="utf-8")
+        (bindir / "git").chmod(0o755)
+        env = {"PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        for out in (self._prompt("g1", repo, extra_env=env), self._tool("g1", repo, repo / "f.txt", extra_env=env)):
+            hs = out["hookSpecificOutput"]
+            self.assertTrue(hs["additionalContext"].startswith("GUARD_ERROR=RuntimeError: git ls-tree"), out)
+            self.assertNotIn("permissionDecision", hs)
+        self.assertEqual(self._prompt("g1", repo), {})
+
+    def test_repo_without_first_commit_is_normal(self):
+        self.proj.mkdir()
+        _git(self.proj, "init", "-q", "-b", "main")
+        (self.proj / "CLAUDE.md").write_text("x\n", encoding="utf-8")
+        self.assertEqual(self._baseline("nc", self.proj), {})
+        self.assertEqual(self._prompt("nc", self.proj), {})
+        self.assertNotIn(rg.GITLINK_KEY, json.loads(self._bfile("nc").read_text(encoding="utf-8"))["fp"])
+
+    def test_budget_applies_outside_git(self):
+        proj = self._plain_proj()
+        out = self._prompt("b1", proj, extra_env={rg.STALE_BUDGET_ENV: "0.000001"})
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(ctx.startswith("GUARD_ERROR=timeout cmd=stale-check budget"), out)
+        self.assertFalse(self._bfile("b1").exists())
+
+    def test_huge_transcript_read_is_capped(self):
+        proj = self._plain_proj()
+        big = self.tmp / "big.jsonl"
+        with open(big, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "x", "pad": "a" * (8 << 20)}) + "\n")  # 单行 8 MB、无 timestamp
+            fh.write(json.dumps({"type": "user", "timestamp": _iso(time.time() - 7200)}) + "\n")
+        t0 = time.monotonic()
+        out = self._prompt("b2", proj, transcript=big)
+        self.assertLess(time.monotonic() - t0, 2.5)
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "STALE_CHECK=NO_BASELINE")
 
 
 if __name__ == "__main__":

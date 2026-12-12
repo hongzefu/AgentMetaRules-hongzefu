@@ -56,6 +56,7 @@ import re
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -685,8 +686,6 @@ STALE_BUDGET_ENV = "AMR_STALE_BUDGET"
 BASELINE_KEEP_DAYS = 90
 #: @ 引用递归层数上限（与 Claude Code 导入行为一致）。
 IMPORT_DEPTH = 5
-#: 找 transcript 首条 timestamp 最多读的行数。
-TRANSCRIPT_SCAN_LINES = 200
 #: cwd 向上每一级计入的规则文件。
 PROJECT_RULE_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 #: 基线文件名用的 session_id 白名单（防路径穿越）。
@@ -728,15 +727,33 @@ def _handoff_dir() -> str:
     return os.path.join(_config_dir(), "handoff")
 
 
+#: 「确实不存在」的读取错误：算正常缺项；其他 OSError 一律抛出，走 K5 放行（不把读不了当成规则变了）。
+_MISSING_ERRORS = (FileNotFoundError, NotADirectoryError)
+#: 分块读的块大小；transcript 最多读的字节数；技能头部最多读的行数；单行读取上限。
+READ_CHUNK = 1 << 20
+TRANSCRIPT_MAX_BYTES = 1 << 20
+SKILL_HEAD_MAX_LINES = 200
+LINE_MAX_BYTES = 1 << 16
+#: git ls-tree 输出这些错误时算「非 git 仓库／还没有首个提交」（LC_ALL=C 下的原文）。
+_GIT_ABSENT_ERRORS = ("not a git repository", "Not a valid object name HEAD", "not a tree object",
+                      "ambiguous argument 'HEAD'")
+
+
 def _parse_imports(path: str) -> List[str]:
     """行首 ``@<路径>`` 引用（代码围栏内的不算）；相对路径按引用文件所在目录解析，``~`` 展开。"""
+    lines: List[str] = []
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
+        with open(path, "rb") as fh:
+            while True:
+                _check_budget()
+                chunk = fh.read(READ_CHUNK)
+                if not chunk:
+                    break
+                lines.append(chunk.decode("utf-8", errors="replace"))
+    except _MISSING_ERRORS:
         return []
     refs, fence = [], None
-    for ln in lines:
+    for ln in "".join(lines).splitlines():
         m = FENCE_RE.match(ln)
         if m:
             mark = m.group(1)
@@ -757,6 +774,15 @@ def _parse_imports(path: str) -> List[str]:
     return refs
 
 
+def _is_regular_file(p: str) -> bool:
+    """存在且是普通文件 → True；确实不存在 → False；其他 stat 错误（如权限）抛出。"""
+    try:
+        st = os.stat(p)
+    except _MISSING_ERRORS:
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
 def rule_sources(cwd: str) -> Dict[str, Tuple[str, str]]:
     """K2 规则集合：{指纹键: (realpath, kind)}，kind 为 file 或 skill（只取头部）。gitlink 另算。"""
     cfg = _config_dir()
@@ -764,7 +790,7 @@ def rule_sources(cwd: str) -> Dict[str, Tuple[str, str]]:
 
     def add(p: str, kind: str = "file") -> bool:
         rp = os.path.realpath(p)
-        if not os.path.isfile(rp):
+        if not _is_regular_file(rp):
             return False
         key = (SKILL_KEY if kind == "skill" else "") + rp
         if key in out:
@@ -810,13 +836,48 @@ def _skill_head(data: bytes) -> bytes:
     return b"".join(lines[idx[0] + 1:idx[1]])
 
 
+def _read_skill_head(path: str) -> bytes:
+    """逐行只读到第二个 ``---`` 行（至多 200 行），不读技能正文。"""
+    lines: List[bytes] = []
+    dashes = 0
+    with open(path, "rb") as fh:
+        for _ in range(SKILL_HEAD_MAX_LINES):
+            _check_budget()
+            ln = fh.readline(LINE_MAX_BYTES)
+            if not ln:
+                break
+            lines.append(ln)
+            if ln.strip() == b"---":
+                dashes += 1
+                if dashes >= 2:
+                    break
+    return _skill_head(b"".join(lines))
+
+
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            _check_budget()
+            chunk = fh.read(READ_CHUNK)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _gitlink(cwd: str) -> Optional[str]:
-    """③ 所在仓库记录的 .agentmetarules gitlink（按仓库根取；不读子模块目录）。"""
+    """③ 所在仓库记录的 .agentmetarules gitlink（按仓库根取；不读子模块目录）。
+
+    非 git 仓库、还没有首个提交、确实没有该 gitlink → None；其他 git 错误抛出（K5 放行）。"""
     if not os.path.isdir(cwd):
         return None
     r = git(["ls-tree", "--full-tree", "HEAD", SUBMODULE_PATH], cwd)
     if r.returncode != 0:
-        return None
+        err = (r.stderr or "").strip()
+        if any(e in err for e in _GIT_ABSENT_ERRORS):
+            return None
+        raise RuntimeError(f"git ls-tree rc={r.returncode}: {err[:120]}")
     for ln in r.stdout.splitlines():
         meta = ln.split("\t", 1)[0].split()
         if len(meta) == 3 and meta[0] == "160000":
@@ -825,18 +886,22 @@ def _gitlink(cwd: str) -> Optional[str]:
 
 
 def fingerprint(cwd: str) -> Tuple[Dict[str, str], Dict[str, float]]:
-    """返回 (指纹 {键: sha256}, mtime {键: 秒})；gitlink 只进指纹。"""
+    """返回 (指纹 {键: sha256}, mtime {键: 秒})；gitlink 只进指纹。
+
+    文件在列出后、读取前被删掉算正常缺项；其他读取错误抛出（K5 放行，不当成规则变更）。"""
     fp: Dict[str, str] = {}
     mt: Dict[str, float] = {}
     for key, (p, kind) in rule_sources(cwd).items():
         _check_budget()
         try:
-            with open(p, "rb") as fh:
-                data = fh.read()
             m = os.stat(p).st_mtime
-        except OSError:
+            if kind == "skill":
+                digest = hashlib.sha256(_read_skill_head(p)).hexdigest()
+            else:
+                digest = _sha256_file(p)
+        except _MISSING_ERRORS:
             continue
-        fp[key] = hashlib.sha256(_skill_head(data) if kind == "skill" else data).hexdigest()
+        fp[key] = digest
         mt[key] = m
     gl = _gitlink(cwd)
     if gl:
@@ -864,25 +929,32 @@ def _parse_iso(ts: str) -> Optional[float]:
 
 
 def transcript_start(path: object) -> Optional[float]:
-    """transcript（JSONL）首条带 timestamp 的记录时间；读不到返回 None。"""
+    """transcript（JSONL）首条带 timestamp 的记录时间：逐行读，读到即停，总共至多 1 MB；读不到返回 None。"""
     if not isinstance(path, str) or not path:
         return None
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            for i, ln in enumerate(fh):
-                if i >= TRANSCRIPT_SCAN_LINES:
-                    break
-                try:
-                    rec = json.loads(ln)
-                except ValueError:
-                    continue
-                ts = rec.get("timestamp") if isinstance(rec, dict) else None
-                if isinstance(ts, str):
-                    t = _parse_iso(ts)
-                    if t is not None:
-                        return t
+        fh = open(path, "rb")
     except OSError:
-        return None
+        return None  # 读不到 transcript：按计划放行（NO_BASELINE）
+    with fh:
+        total = 0
+        while total < TRANSCRIPT_MAX_BYTES:
+            _check_budget()
+            ln = fh.readline(TRANSCRIPT_MAX_BYTES - total)
+            if not ln:
+                break
+            total += len(ln)
+            if not ln.endswith(b"\n") and total >= TRANSCRIPT_MAX_BYTES:
+                break  # 截断的半行不解析
+            try:
+                rec = json.loads(ln.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            ts = rec.get("timestamp") if isinstance(rec, dict) else None
+            if isinstance(ts, str):
+                t = _parse_iso(ts)
+                if t is not None:
+                    return t
     return None
 
 
@@ -932,6 +1004,7 @@ def _write_baseline(sid: str, cwd: str, source: str, fp: Dict[str, str], basis: 
         rec["stale_at_start"] = True
         rec["stale_files"] = stale
         rec["stale_time"] = stale_time
+    _check_budget()
     _write_json_atomic(_baseline_path(sid), rec)
 
 
@@ -943,6 +1016,7 @@ def _cleanup_baselines() -> None:
     except OSError:
         return
     for n in names:
+        _check_budget()
         if not n.endswith(".json"):
             continue
         p = os.path.join(d, n)
@@ -1084,6 +1158,7 @@ def _guard_json(event: str, body) -> None:
     _DEADLINE = time.monotonic() + _stale_budget()
     try:
         out = body()
+        _check_budget()  # 输出决策前再查一次：超预算按 K5 放行
     except Exception as exc:  # noqa: BLE001 —— K5：任何异常都不得阻断会话
         out = _ctx(HOOK_EVENTS[event], _guard_error_line(exc).replace("\n", " "))
     finally:
