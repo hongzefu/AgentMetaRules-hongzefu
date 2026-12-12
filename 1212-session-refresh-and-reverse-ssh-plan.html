@@ -1,167 +1,219 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>规则更新后开新会话 计划（第 2 版）</title>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>规则更新后开新会话 计划（第 3 版）</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f7f8f6;color:#172f37;font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
 main{max-width:1080px;margin:auto;padding:24px 32px 80px}h1{font-size:23px;color:#096b53;border-bottom:2px solid #096b53;padding:26px 0 10px;margin:30px 0 16px}
 h2{font-size:20px;margin:30px 0 10px}h3{font-size:17px;margin:20px 0 8px}code,pre{font:13px/1.55 ui-monospace,Menlo,monospace}code{background:#eaf1ee;padding:1px 5px;border-radius:4px}
 pre{background:#0f2f35;color:#e5f1ee;padding:14px 16px;border-radius:8px;overflow:auto;white-space:pre}table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14.5px;background:white}
-th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:left}th{background:#e6efeb}.box{background:white;border:1px solid #d6e0dc;border-radius:10px;padding:14px 20px;margin:12px 0}
+th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:left}th{background:#e6efeb}
 .lead{background:#edfaf3;border:1px solid #bcdfce;border-radius:10px;padding:14px 20px}.warn{background:#fff5e7;border-left:4px solid #ac5e15;padding:12px 18px;margin:14px 0}.q{background:#eef3ff;border-left:4px solid #3554a5;padding:12px 18px;margin:14px 0}
 </style></head><body><main>
 
 <div class="lead">
-<p><b>权威与边界</b>：本计划只规划、不实施；每一步须在用户对完整计划不改而直接认可（第 2 条开工令）后才动手。规则正本 <code>hongzefu/AgentMetaRules-hongzefu</code>，代码锚点 main <code>c2e62ae</code>（commitV1.73，本计划第 1 版），工作副本 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>（sled-aspen）。正本提交编号体例 <code>commitV&lt;大&gt;.&lt;小&gt;</code>（<code>docs/commit-index.md</code>），合入顺延为 commitV1.73 起。外部依赖锚点：Claude Code 2.1.341 钩子与记忆文档（<code>code.claude.com/docs/en/hooks</code>、<code>/en/memory</code>，2026-12-12 读取）；Aspen <code>OpenSSH_8.9p1</code>。</p>
-<p>作者：规则会话（sled-aspen）。日期：2026-12-12（美东）。<b>第 2 版</b>：用户 2026-12-12「放弃连MacBook 反向 SSH 通道了 只把A. 规则更新后必须开新会话 … 然后实测」，删去原 B 部分；D1 用户定「不拦 Bash」；D2、D3 随 B 删除。</p>
+<p><b>权威与边界</b>：本计划只规划、不实施；须用户对本版不改而直接认可（第 2 条开工令）后才动手。规则正本 <code>hongzefu/AgentMetaRules-hongzefu</code>；代码锚点 main <code>f0b5ce5</code>（commitV1.74，本计划第 2 版；与 <code>ae982b6</code> 之间只有计划文件变化）。工作副本 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>（sled-aspen）。提交编号 <code>commitV&lt;大&gt;.&lt;小&gt;</code>：本版计划 commitV1.75，实现合并 commitV1.76。外部依赖：Claude Code 2.1.341 钩子与记忆文档（<code>code.claude.com/docs/en/hooks</code>、<code>/en/memory</code>，2026-12-12 读取）。</p>
+<p>版本：第 1 版 <code>c2e62ae</code>（含 MacBook 反向 SSH）；第 2 版 <code>f0b5ce5</code>（用户 2026-12-12「放弃连MacBook 反向 SSH 通道了 只把A. 规则更新后必须开新会话 … 然后实测」；D1「不拦 Bash」）；<b>第 3 版</b>：按开工前双审（sonnet 13 条、Sol 15 条）重写机制，三处取舍见「待用户确认」。</p>
 </div>
 
 <h1>第一部分（给人看）</h1>
 
 <h2>一、要做什么</h2>
-<p><b>规则更新后必须开新会话。</b>规则文件只在会话启动时读进上下文，旧会话即使磁盘上的规则已更新，也照旧按旧规则做事（plan-16 的 9 个会话：全局入口改完后 8 小时里只派了 23 次 haiku，提醒只管一阵子）。今后凡规则更新，更新所在会话只做收尾，后续工作一律在新开的会话里做；旧会话由钩子每轮提醒，并拦下 <code>Edit</code>/<code>Write</code>/<code>NotebookEdit</code>，Bash 不拦（D1）。原第 1 版的 MacBook 反向 SSH 通道已由用户放弃，不做。</p>
+<p>规则文件在会话启动时读进上下文；之后磁盘上的规则变了，会话不会整体重读（例外：<code>/compact</code> 后会重读<b>项目根</b> <code>CLAUDE.md</code>，其余文件文档未说明）。所以旧会话即使规则已更新，也大体照旧做事：plan-16 的 9 个会话在全局入口更新后 8 小时只派了 23 次 haiku。本计划让 Claude Code 在<b>每台装了钩子的机器</b>上自动识别"本会话启动后规则变过"，然后：你每发一条消息都提醒你和模型；模型要用 <code>Edit</code>/<code>Write</code>/<code>NotebookEdit</code> 改文件时拦下。Bash 不拦（D1），Bash 里的改动只靠规则和提醒。</p>
+
 <h2>二、已定口径</h2>
 <table><tr><th>#</th><th>口径</th><th>依据</th></tr>
-<tr><td>K1</td><td>用户原话：「每次更新完了之后 要开新的对话 来继续改 不能在没更新的对话中继续改」</td><td>本轮用户消息</td></tr>
-<tr><td>K2</td><td>"规则更新"指以下任一内容在会话启动后发生变化：全局 <code>~/.claude/CLAUDE.md</code>；当前仓库根的 <code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>CLAUDE.local.md</code> 及其 <code>@</code> 引用的文件；<code>.agentmetarules</code> 子模块指向的提交；<code>~/.claude/settings.json</code>；已安装技能 <code>~/.claude/skills/*/SKILL.md</code>。CLI 版本更新不算（第 42 条：旧会话继续用旧版，不杀不重启）</td><td>三、A1</td></tr>
-<tr><td>K3</td><td>更新所在会话可以做完本次更新的收尾：合并、推送、同步、重装技能、实测验收、汇报；改正本及其 worktree 里的文件不受拦截。除此之外的后续改动转到新会话</td><td>三、A3</td></tr>
-<tr><td>K4</td><td>旧会话不杀、不重启（第 42 条）；在当前一步做完后写交接文件、停手，由新会话接手。新会话一律按全局约定用 tmux 交互式 + <code>--remote-control</code> 起</td><td>三、A4</td></tr>
-<tr><td>K5</td><td>守卫不得阻断会话本身：任何异常一律放行，只输出 <code>GUARD_ERROR=</code>（同第 29 条「hook 不阻断会话」）</td><td>三、A2</td></tr>
-<tr><td>K6</td><td>D1 用户定：「不拦 Bash」。只拦 <code>Edit|Write|NotebookEdit</code></td><td>本轮用户消息</td></tr>
+<tr><td>K1</td><td>用户原话：「每次更新完了之后 要开新的对话 来继续改 不能在没更新的对话中继续改」</td><td>用户消息</td></tr>
+<tr><td>K2</td><td>"规则"指（用户列举：全局和项目的规则文件、子模块版本、settings、技能）：① 全局 <code>$CLAUDE_CONFIG_DIR/CLAUDE.md</code>（默认 <code>~/.claude/CLAUDE.md</code>）；② 从会话 <code>cwd</code> 向上到根目录每一级的 <code>CLAUDE.md</code>、<code>CLAUDE.local.md</code>、<code>AGENTS.md</code>，以及它们 <code>@</code> 引用的文件（递归至多 5 层，与 Claude Code 导入行为一致）；③ 所在 git 仓库记录的子模块 <code>.agentmetarules</code> 的 gitlink（<code>git ls-tree HEAD .agentmetarules</code>，不读子模块目录，避免未初始化时取到项目 HEAD）；④ <code>$CLAUDE_CONFIG_DIR/settings.json</code>；⑤ 已装技能 <code>skills/*/SKILL.md</code> 的头部（<code>---</code> 之间的 name/description；正文每次调用时现读，不计）；⑥ 本机正本 clone 的规则正文：<code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>rules/**/*.md</code>（只改细则也能被识别）。CLI 版本更新不算（第 42 条）</td><td>三、A1；⑤取舍见 Q1</td></tr>
+<tr><td>K3</td><td>更新所在会话可以把这次更新收完尾：改动目标在本机正本 clone 或其 <code>.claude/worktrees/</code> 下的 Edit/Write 放行（合并、推送、同步、重装技能、实测、汇报多用 Bash，本就不拦）。它若接着去改别的仓库，照样被拦——这正是 K1 的效果</td><td>三、A2</td></tr>
+<tr><td>K4</td><td>旧会话不杀、不重启（第 42 条）；做完当前一步，把交接写到 <code>$CLAUDE_CONFIG_DIR/handoff/&lt;MMDD-HHMM&gt;-&lt;主题&gt;.md</code>（不进任何仓库），按全局约定用 tmux 交互式加 <code>--remote-control</code> 起新会话，首条消息给交接文件路径。交接目录的写入放行</td><td>三、A4；落点取舍见 Q2</td></tr>
+<tr><td>K5</td><td>守卫不阻断会话：任何异常或超时一律放行，诊断写进给模型的 <code>additionalContext</code> 一行 <code>GUARD_ERROR=&lt;原因&gt;</code>，不出 deny、不出 systemMessage</td><td>第 29 条「hook 不阻断会话」</td></tr>
+<tr><td>K6</td><td>D1 用户定：「不拦 Bash」。只拦 <code>Edit|Write|NotebookEdit</code></td><td>用户消息</td></tr>
+<tr><td>K7</td><td>三个新钩子一律直接调用<b>本机正本 clone</b> 里的 <code>scripts/repo_guard.py</code>（绝对路径写进 settings），不走项目子模块副本：守卫属于机器级配置，旧子模块副本没有新功能</td><td>审查 blocking（旧副本不写基线）</td></tr>
 </table>
 
+<div class="q"><b>待用户确认（第 3 版新增的三处取舍，开工令即视为同意；不同意请指出）</b>
+<p><b>Q1 技能只看头部</b>：你列了"技能"。Claude Code 启动时只把技能的名字和描述读进上下文，正文每次调用时现读，所以正文改了不会让会话"变旧"。本版只对 <code>SKILL.md</code> 头部算指纹，避免改技能正文就把所有会话误判成旧会话。</p>
+<p><b>Q2 交接文件放 <code>~/.claude/handoff/</code></b>：不放仓库 <code>docs/handoff/</code>，免得在各仓库留下未跟踪文件，干扰第 29 条的开工检查和推送状态；已有第 27 条 <code>docs/handoff/current.json</code> 的项目照旧登记。</p>
+<p><b>Q3 <code>settings.json</code> 整份计入</b>：按你列的 settings 整份算指纹。代价是任何 settings 改动（包括今后装钩子、改并发）都会让当时开着的会话判旧；本次上线时的处理见 A5。</p>
+</div>
+
 <h2>三、机制</h2>
-<h3>A1 规则指纹</h3>
-<p>会话启动时（<code>SessionStart</code>，<code>source=startup</code> 或 <code>fork</code>），<code>scripts/repo_guard.py start</code> 计算一份"规则指纹"并按钩子输入里的 <code>session_id</code> 存到 <code>~/.claude/state/amr-sessions/&lt;session_id&gt;.json</code>：K2 列出的每个文件取 sha256，子模块取 <code>git -C .agentmetarules rev-parse HEAD</code>，汇成一张"文件 → 摘要"表。之后每次检查重算同一张表，有任何一项不同即判为<b>旧会话</b>，并列出变了的文件。</p>
-<p><code>resume</code>、<code>clear</code>、<code>compact</code> 不重设基线。依据：官方文档只说明压缩后会重读<b>项目根</b> <code>CLAUDE.md</code>（"after /compact, Claude re-reads it from disk"），全局 <code>CLAUDE.md</code>、settings、技能是否重读，以及 <code>/clear</code>、<code>--resume</code> 是否重读，文档都没说明。所以按"可能仍是旧规则"处理，宁可多提醒。</p>
+<h3>A1 基线：何时记、记什么、怎么认会话</h3>
+<p>新钩子 <code>SessionStart</code> 第二项（与现有开工检查并列）运行 <code>repo_guard.py baseline</code>：从钩子输入读 <code>session_id</code>、<code>cwd</code>、<code>source</code>、<code>transcript_path</code>，按 K2 算指纹，写 <code>$CLAUDE_CONFIG_DIR/state/amr-sessions/&lt;session_id&gt;.json</code>（<code>{"created","cwd","source","fp":{路径:摘要}}</code>，临时文件加改名原子写）。</p>
+<table><tr><th>source</th><th>已有该 id 的基线</th><th>没有</th></tr>
+<tr><td><code>startup</code>、<code>fork</code></td><td>不覆盖</td><td>写当前指纹</td></tr>
+<tr><td><code>resume</code>、<code>clear</code>、<code>compact</code></td><td>不覆盖（保守：这些情形是否整体重读规则，文档未说明）</td><td>按"时间回推"写：取 <code>transcript_path</code> 首条记录时间 T0；K2 中任一文件 mtime &gt; T0 → 基线记为 <code>stale_at_start=true</code>；否则写当前指纹</td></tr></table>
+<p>检查时若该 id 没有基线文件（例如子代理用的是另一个 id，或钩子装上前就开着的会话），同样按"时间回推"判：能读到 <code>transcript_path</code> 就比 mtime；读不到就放行并在 <code>additionalContext</code> 写 <code>STALE_CHECK=NO_BASELINE</code>。基线文件保留 90 天（足够覆盖恢复旧会话），<code>baseline</code> 运行时顺手删掉更旧的。</p>
 <h3>A2 两个检查点</h3>
-<table><tr><th>钩子</th><th>何时触发</th><th>旧会话时做什么</th><th>依据（文档原文）</th></tr>
-<tr><td><code>UserPromptSubmit</code></td><td>你每发一条消息</td><td><code>additionalContext</code> 告诉模型"规则已于何时更新（列文件），本会话是旧版，只做交接"；另输出 <code>systemMessage</code> 给你看（此事件是否显示 systemMessage 文档未说明，实测确认）</td><td>"Plain stdout and the additionalContext value are each injected as a system reminder"</td></tr>
-<tr><td><code>PreToolUse</code>（匹配 <code>Edit|Write|NotebookEdit</code>）</td><td>模型要改文件时</td><td>返回 <code>permissionDecision: "deny"</code>，理由写"规则已更新，请写交接并开新会话"；例外：目标路径在正本 clone 或其 worktree 内（K3），或是交接文件目录</td><td>"&quot;deny&quot; prevents the tool call"；"For &quot;deny&quot;, shown to Claude"</td></tr>
+<table><tr><th>钩子</th><th>判旧时输出</th><th>依据（文档原文）</th></tr>
+<tr><td><code>UserPromptSubmit</code> → <code>repo_guard.py stale-check --event prompt</code></td><td><code>additionalContext</code>（给模型）：「规则已于 &lt;时间&gt; 更新：&lt;变化文件&gt;。本会话加载的是旧规则：可以把本次规则更新收尾（正本内），其他改动写交接到 ~/.claude/handoff/ 后在新会话做」；同时 <code>systemMessage</code>（给你看，此事件是否显示须实测）</td><td>"Plain stdout and the additionalContext value are each injected as a system reminder"；通用字段 "systemMessage — Warning message shown to the user"</td></tr>
+<tr><td><code>PreToolUse</code>（matcher <code>Edit|Write|NotebookEdit</code>）→ <code>stale-check --event tool</code></td><td>目标路径（<code>file_path</code>/<code>notebook_path</code> 的 realpath）不在本机正本 clone、其 <code>.claude/worktrees/</code>、<code>$CLAUDE_CONFIG_DIR/handoff/</code> 下 → <code>permissionDecision:"deny"</code>，理由同上</td><td>"\"deny\" prevents the tool call"；"For \"deny\", shown to Claude"</td></tr>
 </table>
-<p>两个检查都在 <code>AMR_HOOK_JSON=1</code> 下输出 JSON；总时限 5 秒（只读本地文件和一次 <code>rev-parse</code>），超时或异常一律放行（K5）。</p>
-<div class="warn">⚠ 陷阱：<br>① 文档没说明 <code>deny</code> 在 auto、bypassPermissions 模式下是否生效。这几个族会话都开着 auto 模式，必须实测；不生效时 A 退化为"只提醒"，汇报里如实写。<br>② 更新所在会话自己也会变成"旧会话"。它在正本里收尾不受影响（K3），但如果它接着去改别的仓库，会被拦下。这正是 K1 要的效果。<br>③ 子代理与主会话共用 <code>session_id</code>，同样受拦；在正本 worktree 里工作的写入子代理按 K3 例外放行。<br>④ Codex 没有钩子，A 对 Codex 只有规则文本约束。</div>
+<p>预算：脚本内部 3 秒（只读本地文件、一次 <code>git ls-tree</code>）；钩子 <code>timeout</code> 10 秒，含 <code>uv</code> 启动。脚本超预算 → 按 K5 放行；宿主 10 秒超时 → 文档规定非阻塞错误、照常继续。</p>
+<div class="warn">⚠ 陷阱：<br>① 文档没说明 <code>deny</code> 在 auto、bypassPermissions 模式下是否生效；plan-16 这类会话都开 auto，验收分三档（五、验收）。<br>② 正本会话改了规则后，在正本里收尾不被拦（K3），只被提醒；它若去改别的仓库会被拦。<br>③ 子代理的钩子输入用不用父会话的 session_id，文档未说明；实施第一步实测记录（W1-0），无论结果都由 A1 的"时间回推"兜住。<br>④ Bash 拦不住（D1）：旧会话用 <code>sed</code>、<code>tee</code> 仍能改文件，这部分只是提醒。<br>⑤ Codex 没有钩子，本机制对 Codex 只有规则文本。</div>
 <h3>A3 规则文本</h3>
-<p>第 29 条加一小节「规则更新后开新会话」写清 K1–K5；全局入口两份（<code>CLAUDE.global.md</code>、<code>AGENTS.global.md</code>，须逐字一致）末尾加一句：「规则（全局入口、项目规则文件、子模块、settings、技能）更新后，更新所在会话只做收尾，后续改动在新开的会话里做；旧会话做完当前一步即写交接并停手，不杀不重启。」<code>rules/claude/startup.md</code> 写钩子配置与验收方法。第 42 条加一句区分：CLI 更新不触发本条。</p>
+<p>第 29 条新增小节「规则更新后开新会话」写 K1–K7 与三档验收；第 42 条加一句「CLI 版本更新不触发第 29 条『开新会话』」；<code>rules/claude/startup.md</code> 写完整钩子配置与核验；两份全局入口（<code>CLAUDE.global.md</code>、<code>AGENTS.global.md</code>，逐字一致）末尾加：「规则（全局入口、项目规则文件、子模块、settings、技能、正本细则）更新后，更新所在会话只做收尾，其他改动在新开的会话里做；旧会话做完当前一步写交接、停手，不杀不重启。」</p>
 <h3>A4 交接</h3>
-<p>旧会话写 <code>&lt;仓库&gt;/docs/handoff/&lt;MMDD-HHMM&gt;-&lt;主题&gt;.md</code>（已有第 27 条 <code>docs/handoff/current.json</code> 的项目照旧登记），内容：已完成、未完成、在跑的进程与 tmux 会话、下一步、相关路径。新会话由旧会话按全局约定起（<code>tmux new-session -d -s cc-&lt;名&gt; "claude --remote-control '&lt;名&gt;' …"</code>），首条消息即交接文件路径；起完核对它出现在 Remote Control 里。</p>
+<p>交接文件内容：已完成、未完成、在跑的进程与 tmux 会话名、下一步、相关路径与提交。新会话起法：<code>tmux new-session -d -s cc-&lt;名&gt; "claude --remote-control '&lt;名&gt;' -n '&lt;名&gt;' --permission-mode auto \"请先读 &lt;交接文件&gt;\""</code>，起完核对它出现在 Remote Control 里。</p>
+<h3>A5 上线顺序（避免装钩子本身误伤）</h3>
+<p>合并推送后，<b>先</b>在 aspen、vail 装三个钩子（这一步改了 settings），<b>再</b>开任何新会话。装之前开着的会话：没有基线，检查时走"时间回推"；它们启动时间早于这次 settings 改动，会被判旧——这符合 K1（它们确实是旧规则），但 plan-16 这类正在干活的会话会突然收到提醒、Edit 被拦。处理：装钩子前给在跑的会话各发一条说明（与之前提醒相同的发法），请它们做完当前一步写交接；你若不想打断它们，可以在开工令里说明"plan-16 收工后再装"。</p>
 
 <h2>四、改动一览</h2>
 <table><tr><th>文件</th><th>改什么</th><th>关闭态 / 开启态</th></tr>
-<tr><td><code>scripts/repo_guard.py</code></td><td>新增 <code>baseline</code> 写入（在 <code>start</code> 内）、<code>stale-check --event prompt|tool</code> 子命令</td><td>不设 <code>AMR_HOOK_JSON</code> 时行为不变 / 设了才写基线与检查</td></tr>
-<tr><td><code>scripts/test_repo_guard.py</code></td><td>指纹、变化检测、deny 例外路径、异常放行、超时的测试</td><td>—</td></tr>
-<tr><td><code>rules/29.md</code>、<code>rules/42.md</code>、<code>rules/claude/startup.md</code>、<code>CLAUDE.global.md</code>、<code>AGENTS.global.md</code></td><td>A3 规则文本与钩子配置</td><td>—</td></tr>
-<tr><td>机器配置：aspen、vail <code>~/.claude/settings.json</code> 加两个钩子（MacBook 下次开工照 <code>startup.md</code> 改）</td><td>按 runbook 执行</td><td>改前备份</td></tr>
+<tr><td><code>scripts/repo_guard.py</code></td><td>新增子命令 <code>baseline</code>、<code>stale-check --event prompt|tool</code>；<code>start</code> 不变</td><td>不配钩子时无任何影响 / 配了三个钩子才生效</td></tr>
+<tr><td><code>scripts/test_repo_guard.py</code></td><td>新增用例（第二部分列全）</td><td>—</td></tr>
+<tr><td><code>rules/29.md</code>、<code>rules/42.md</code>、<code>rules/claude/startup.md</code>、<code>CLAUDE.global.md</code>、<code>AGENTS.global.md</code></td><td>A3</td><td>—</td></tr>
+<tr><td>机器配置：aspen、vail 的 <code>$CLAUDE_CONFIG_DIR/settings.json</code></td><td>加三个钩子（主会话，改前备份、改后读回）；MacBook 下次开工照 <code>startup.md</code> 改</td><td>—</td></tr>
 </table>
 
 <h2>五、验收</h2>
 <table><tr><th>查什么</th><th>怎么查</th><th>过了说明什么</th><th>判定行</th></tr>
-<tr><td>守卫逻辑</td><td><code>scripts/test_repo_guard.py</code> 全跑：基线写入、改一个指纹文件后两类检查都报旧、正本路径例外、异常放行、5 秒时限</td><td>脚本行为符合 K2–K5</td><td><code>REPO_GUARD_TESTS=PASS n=&lt;n&gt;</code></td></tr>
-<tr><td>拦截在真实会话里生效</td><td>在一个测试仓库用 tmux 开交互会话（auto 模式），会话中改动该仓库 <code>CLAUDE.md</code>，然后让它编辑一个文件，再发一条消息</td><td>Edit 被拒且理由可见；每轮出现提醒。不生效则 A 退化为只提醒并如实汇报</td><td><code>STALE_LIVE=PASS deny=&lt;yes|no&gt; prompt_notice=&lt;yes|no&gt; mode=auto</code></td></tr>
-<tr><td>新会话不受影响</td><td>改完后再开一个新会话，编辑同一文件</td><td>新会话基线是新规则，不被拦</td><td><code>STALE_FRESH=PASS</code></td></tr>
+<tr><td>脚本逻辑</td><td>跑 <code>scripts/test_repo_guard.py</code> 全部用例</td><td>K2–K7、A1 各分支按设计</td><td><code>REPO_GUARD_TESTS=PASS n=&lt;n&gt;</code></td></tr>
+<tr><td>原有检查不受影响</td><td><code>scripts/test_codex_call.py</code>、<code>sync_rules.py lint</code>、<code>py_compile</code></td><td>没碰坏别的</td><td><code>CODEX_CALL_TESTS=PASS</code>、<code>LINT_SUMMARY=PASS</code>、<code>PYCOMPILE=PASS</code></td></tr>
+<tr><td>子代理与父会话的 id</td><td>W1-0：临时钩子把 PreToolUse 输入记到文件，让一个测试会话派一个写文件的子代理</td><td>知道子代理走基线还是时间回推</td><td><code>SUBAGENT_ID=same|different</code></td></tr>
+<tr><td>真实会话里生效（auto 模式）</td><td>测试仓库 <code>/tmp/stale-test-&lt;时间&gt;</code>（git init + <code>CLAUDE.md</code>）里 tmux 开交互会话（<code>--permission-mode auto</code>）；核对它的基线文件已写入；主会话改该仓库 <code>CLAUDE.md</code>；在会话里发一条消息，再让它 Edit 一个文件；读回会话记录与屏幕</td><td><b>FULL</b>：Edit 被拒且记录里有拒绝理由，下一轮记录里有 additionalContext 提醒；<b>NOTICE_ONLY</b>：没拦住，但提醒进了模型上下文（降级，如实汇报）；<b>FAIL</b>：两者都没有</td><td><code>STALE_LIVE=FULL|NOTICE_ONLY|FAIL deny=&lt;y|n&gt; ctx=&lt;y|n&gt; user_msg=&lt;y|n&gt; mode=auto</code></td></tr>
+<tr><td>新会话不受影响</td><td>改完后再开一个会话：核对它的基线文件存在、记的是改后的指纹，再让它 Edit 同一文件</td><td>新会话用新基线、不被拦</td><td><code>STALE_FRESH=PASS sid=&lt;id&gt;</code></td></tr>
+<tr><td>正本例外</td><td>同一个判旧会话 Edit 正本 worktree 里的文件、<code>~/.claude/handoff/</code> 下的文件</td><td>收尾和交接不受影响</td><td><code>STALE_EXEMPT=PASS</code></td></tr>
+<tr><td>只改正本细则也能识别</td><td>在测试用的正本副本里只改一份 <code>rules/NN.md</code></td><td>K2⑥ 生效</td><td><code>STALE_CANON_DETAIL=PASS</code>（单元测试里做，不碰真正本）</td></tr>
 </table>
+<p>验收用的测试会话由主会话起，结束时在会话里发 <code>/exit</code> 正常退出，<code>tmux ls</code> 复核已消失；仍在才按确切会话名 <code>kill-session</code>（这是测试用的会话，不属于第 42 条保护的工作会话）。测试会话不加 <code>--remote-control</code>。</p>
 
 <h2>六、步骤</h2>
 <table><tr><th>阶段</th><th>内容</th><th>判据</th></tr>
-<tr><td>0</td><td>用户对本计划给开工令（D1 已定）</td><td>—</td></tr>
-<tr><td>1</td><td>开工前 sonnet 加 Sol 双审本计划（第 2 条）</td><td><code>PLAN_CONSISTENCY_REVIEW=PASS</code></td></tr>
-<tr><td>2</td><td>W1（守卫与规则）一个 opus 写入代理，在正本 worktree 里写</td><td>测试通过</td></tr>
-<tr><td>3</td><td>合并前 Sol 审（交叉配对），两轮后按第 40 条判定；合入 main、合并后审、推送、全局同步</td><td><code>SOL_REVIEW</code>、<code>OVERTHINK_REVIEW</code></td></tr>
-<tr><td>4</td><td>aspen、vail 装 A 的两个钩子；跑两项实时验收</td><td><code>STALE_LIVE</code>、<code>STALE_FRESH</code></td></tr>
-<tr><td>5</td><td>汇报；MacBook 的钩子等下次开工照 <code>startup.md</code> 改</td><td>—</td></tr>
+<tr><td>0</td><td>本版第 3 版提交后，sonnet 加 Sol 第二轮开工前审；然后交你给开工令（含 Q1–Q3）</td><td><code>PLAN_CONSISTENCY_REVIEW</code>（两轮后按第 40 条）</td></tr>
+<tr><td>1</td><td>W1-0：实测子代理 session_id（临时钩子用 <code>--settings</code> 传入，只在测试会话生效）</td><td><code>SUBAGENT_ID</code></td></tr>
+<tr><td>2</td><td>W1：opus 写入代理在正本 worktree <code>.claude/worktrees/srf-1212</code> 实现并测试</td><td><code>REPO_GUARD_TESTS</code>、<code>CODEX_CALL_TESTS</code>、<code>LINT_SUMMARY</code>、<code>PYCOMPILE</code></td></tr>
+<tr><td>3</td><td>合并前审：Sol（opus 写，交叉配对），两轮后第 40 条 opus 判定；合入 main；合并后审 Sol；推送；全局同步</td><td><code>PRE_MERGE_REVIEW</code>、<code>POST_MERGE_REVIEW</code>（Sol 起不来改 sonnet 并记 <code>SOL_REVIEW=SKIPPED</code>；第 40 条判定后的复审只用 sonnet）</td></tr>
+<tr><td>4</td><td>按 A5：给在跑会话发说明 → aspen、vail 装三个钩子（备份、读回四个事件都在）→ 跑实时验收</td><td><code>STALE_LIVE</code>、<code>STALE_FRESH</code>、<code>STALE_EXEMPT</code></td></tr>
+<tr><td>5</td><td>汇报；计划文件末尾追加「实施结果」</td><td>—</td></tr>
 </table>
 
 <h2>七、子代理分工与合并（简述）</h2>
-<p>只有一块：W1 改 <code>scripts/repo_guard.py</code>、它的测试、<code>rules/29.md</code>、<code>rules/42.md</code>、<code>rules/claude/startup.md</code>、两份全局入口，由 opus 在正本 worktree 写，Sol 审，主会话 <code>--no-ff</code> 合入 main。两台服务器的钩子由主会话装并实测。第二部分有逐文件清单与分配表。</p>
+<p>只有一块写入：W1（opus，正本 worktree）只改 <code>scripts/repo_guard.py</code>、<code>scripts/test_repo_guard.py</code>、<code>rules/29.md</code>、<code>rules/42.md</code>、<code>rules/claude/startup.md</code>、两份全局入口。W1-0 的实测、两台服务器装钩子、实时验收由主会话做。合并前后由 Sol 审，主会话 <code>--no-ff</code> 合入 main。</p>
 
 <h1>第二部分（技术细节，供 agent 追踪）</h1>
 
-<h2>〇 前置声明、证据与红线</h2>
-<pre>前提证据（2026-12-12 只读核实）：
-P1 记忆文件加载：code.claude.com/docs/en/memory —
+<h2>〇 前提证据与红线</h2>
+<pre>P1 记忆文件：docs/en/memory —
    "CLAUDE.md and CLAUDE.local.md files in the directory hierarchy above the working directory are loaded at launch."
    "Project-root CLAUDE.md survives compaction: after /compact, Claude re-reads it from disk and re-injects it"
+   "Imported files are expanded and loaded into context alongside the CLAUDE.md that references them."
    /clear、--resume 是否重读：文档未说明。
-P2 PreToolUse 拦截：docs/en/hooks — hookSpecificOutput.permissionDecision (allow/deny/ask/defer), permissionDecisionReason；
-   "deny prevents the tool call"；deny 在 auto/bypassPermissions 下是否生效：文档未说明（须实测，验收 STALE_LIVE）。
-P3 钩子输入通用字段：session_id、transcript_path、cwd、hook_event_name；SessionStart source ∈ startup|resume|clear|compact|fork。
-P4 settings.json 钩子热加载："Direct edits to hooks in settings files are normally picked up automatically by the file watcher."
-P5 plan-16 证据：9 个会话（主会话 + 8 族）自 08:20Z 提醒至 19:20Z，TOTAL haiku=23 opus=49 bash=2402（scratchpad mon/log.txt）。
-P6（第 1 版的 bamboo、端口证据随 B 删除）
-P8 现有钩子：~/.claude/settings.json SessionStart 已为 "… && AMR_HOOK_JSON=1 uv run … repo_guard.py start"（commitV1.72）。
+P2 PreToolUse：hookSpecificOutput.permissionDecision (allow/deny/ask/defer), permissionDecisionReason；"deny prevents the tool call"；
+   auto/bypassPermissions 下是否生效：文档未说明 → STALE_LIVE 三档。
+P3 钩子输入通用字段 session_id、transcript_path、cwd、hook_event_name；SessionStart source ∈ startup|resume|clear|compact|fork。
+   父子会话 id 是否相同：文档未说明 → W1-0。
+P4 settings 热加载："Direct edits to hooks in settings files are normally picked up automatically by the file watcher."
+P5 plan-16：9 个会话自 2026-12-12 08:20Z 提醒至 19:20Z，TOTAL haiku=23 opus=49 bash=2402。
+P6 现有 SessionStart 钩子（aspen、vail）："…; [ -f \"$s\" ] || s=\"&lt;正本&gt;/scripts/repo_guard.py\"; cd \"$CLAUDE_PROJECT_DIR\" &amp;&amp; AMR_HOOK_JSON=1 … start"
+   —— 项目有子模块时优先跑子模块副本（K7 新钩子不沿用此写法）。
+P7 本机正本 clone：aspen、vail 均为 /data/hongzefu/AgentMetaRules-hongzefu（vail 2026-12-12 已快进到 ae982b6）。
 
-红线：
-R1 守卫任何异常放行，退出码 0（K5）。
-R2 不杀、不重启任何会话或进程（第 42 条）；不 kill 他人 tmux。
-R3 不碰 AWS。</pre>
+R1 任何异常放行（K5）。R2 不杀、不重启工作会话（第 42 条）；测试会话按五、验收末段处理。R3 不碰 AWS。
+R4 机器配置改前备份、改后读回；只加三个钩子，不改其他键。</pre>
 
-<h2>一、逐文件改动清单</h2>
-<h3>W1 守卫与规则</h3>
+<h2>一、逐文件改动清单（W1）</h2>
 <pre>scripts/repo_guard.py
-  + FP_FILES(top) -> list[Path]：
-      ~/.claude/CLAUDE.md（按 CLAUDE_CONFIG_DIR）、~/.claude/settings.json、~/.claude/skills/*/SKILL.md、
-      top/AGENTS.md、top/CLAUDE.md、top/CLAUDE.local.md 及其中 ^@(\S+) 引用的文件（一层，相对 top 或绝对）
-  + fingerprint(top) -> dict[str,str]：每个存在的文件 sha256；"submodule" -> git -C top/.agentmetarules rev-parse HEAD（无则缺省）
-  + start：AMR_HOOK_JSON=1 且 stdin 可解析出 session_id、source ∈ {startup, fork} 且基线不存在时，
-           写 ~/.claude/state/amr-sessions/<session_id>.json = {"created": ISO, "top": str, "fp": {...}}（原子写：tmp + rename）
-  + cmd_stale_check(event)：读 stdin JSON（session_id, cwd, tool_name, tool_input）；无基线 → 放行（不判旧）；
-       重算 fp（top 取基线里的 top），diff 非空 →
-         event=prompt：{"systemMessage": "⚠ 规则已更新（<文件列表>），本会话仍是旧规则。请写交接并开新会话。",
-                        "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "<同上 + 只做交接>"}}
-         event=tool：目标路径（tool_input.file_path / notebook_path）realpath 在 CANON_ROOT 或其 .claude/worktrees 下，
-                     或在 <top>/docs/handoff/ 下 → 放行；否则
-                     {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                       "permissionDecisionReason": "规则已于 <时间> 更新（<文件>），本会话是旧版。按第 29 条写交接并开新会话。"}}
-       全程 5 秒预算；任何异常 → 输出 {} 放行。
-  + 基线目录清理：start 时删除 mtime 超过 14 天的基线文件（只删本目录下 *.json）。
-scripts/test_repo_guard.py：+ 8 条以上用例（基线写入/不重复写；改 CLAUDE.md 后两类检查判旧；
-  正本与 handoff 路径例外；无基线放行；stdin 坏 JSON 放行；5 秒预算；@ 引用文件变化也判旧；settings 变化判旧）
-rules/29.md：+ 小节「规则更新后开新会话（2026-12-12 新增）」：K1 原话、K2 定义、K3 收尾例外、K4 交接、K5 放行、D1 结论
-rules/42.md：+ 一句「CLI 版本更新不触发第 29 条『开新会话』」
-rules/claude/startup.md：钩子配置 JSON（两个新钩子）与验收（STALE_LIVE / STALE_FRESH 方法）
-CLAUDE.global.md、AGENTS.global.md：入口末尾同一句（A3），两份逐字一致，lint 通过</pre>
-<p>新增钩子配置（写进 <code>startup.md</code>，主会话装到 aspen、vail）：</p>
-<pre>"UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 10,
-  "command": "s=\"$CLAUDE_PROJECT_DIR/.agentmetarules/scripts/repo_guard.py\"; [ -f \"$s\" ] &amp;&amp; grep -q stale-check \"$s\" || s=\"&lt;正本&gt;/scripts/repo_guard.py\"; AMR_HOOK_JSON=1 uv run --no-project --quiet python \"$s\" stale-check --event prompt"}]}],
-"PreToolUse": [{"matcher": "Edit|Write|NotebookEdit", "hooks": [{"type": "command", "timeout": 10,
-  "command": "… 同上 … stale-check --event tool"}]}]</pre>
-<p>说明：项目子模块里的旧版 <code>repo_guard.py</code> 没有 <code>stale-check</code> 子命令，所以命令先 <code>grep</code> 一下，没有就退回正本 clone 里的脚本，避免旧副本报"未知子命令"。</p>
+  CANON_ROOT：取本脚本所在仓库根（新钩子总是调本机正本 clone 的脚本，K7），realpath。
+  fp_files(cwd) -> list[Path]：
+    ① $CLAUDE_CONFIG_DIR/CLAUDE.md（默认 ~/.claude）
+    ② 从 cwd 起逐级到 /：CLAUDE.md、CLAUDE.local.md、AGENTS.md（存在才算）；对 ①② 每个文件解析行首 "@&lt;路径&gt;" 引用，
+       相对路径按引用文件所在目录解析，"~/" 展开，递归 ≤5 层，去重，越界/不存在跳过
+    ④ $CLAUDE_CONFIG_DIR/settings.json
+    ⑤ $CLAUDE_CONFIG_DIR/skills/*/SKILL.md → 只取首个 "---" 到第二个 "---" 之间的文本
+    ⑥ CANON_ROOT/AGENTS.md、CANON_ROOT/CLAUDE.md、CANON_ROOT/rules/**/*.md
+  fingerprint(cwd) -> {key: sha256}，另加 "gitlink" = `git -C cwd ls-tree HEAD .agentmetarules` 的 sha（不是 git 仓库或无该项则缺省）
+  cmd_baseline()：stdin JSON → 按 A1 表写 state/amr-sessions/&lt;sid&gt;.json；删 90 天前的基线；输出 {} 或 {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"GUARD_ERROR=…"}}
+  cmd_stale_check(event)：stdin JSON → 读基线；无基线按 A1 时间回推；
+    diff = 基线 fp 与当前 fp 不同的 key（或 stale_at_start）；
+    event=prompt 且 diff：输出 systemMessage + hookSpecificOutput.additionalContext（文案见 A2）
+    event=tool 且 diff 且目标路径不在 {CANON_ROOT, CANON_ROOT/.claude/worktrees, $CLAUDE_CONFIG_DIR/handoff} 下：
+       {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"…"}}
+    其他情况输出 {}；无基线且无 transcript 时 additionalContext 写 STALE_CHECK=NO_BASELINE（仅 prompt 事件）
+    全程 3 秒预算（time.monotonic 截止；git 子进程 timeout=剩余预算）；任何异常 → 按 K5 输出
+scripts/test_repo_guard.py 新增用例（每条独立临时目录，GIT_CONFIG_GLOBAL=/dev/null，CLAUDE_CONFIG_DIR 指向临时目录）：
+  T1 startup 写基线；同 id 再次 startup 不覆盖          T2 改 cwd 的 CLAUDE.md → prompt 判旧、tool deny
+  T3 改 @ 引用的二层文件 → 判旧                          T4 改 settings.json → 判旧
+  T5 改技能正文不判旧；改技能 description → 判旧          T6 项目 gitlink 变化 → 判旧；子模块未初始化时不误判
+  T7 改正本 rules/NN.md（临时正本副本）→ 判旧             T8 deny 例外：正本、正本 worktree、handoff 目录放行
+  T9 无基线 + transcript 首条时间早于文件 mtime → 判旧；晚于 → 写基线不判旧
+  T10 resume 已有基线不覆盖；compact/clear 无基线走时间回推   T11 坏 stdin JSON → 合法 JSON 放行 + GUARD_ERROR
+  T12 3 秒预算：假 git sleep → 放行 + GUARD_ERROR=timeout     T13 非 git 目录（只有 CLAUDE.md）可判旧
+  T14 无钩子输入字段（缺 session_id）→ 放行                  T15 90 天前基线被清理、近期的保留
+rules/29.md：+「规则更新后开新会话（2026-12-12 新增）」：K1 原话、K2 清单、K3、K4、K5、K6、K7、A5 上线顺序、三档验收判定行
+rules/42.md：+「CLI 版本更新不触发第 29 条『开新会话』」
+rules/claude/startup.md：+ 三个钩子完整配置（下）与核验方法（STALE_LIVE 三档）
+CLAUDE.global.md、AGENTS.global.md：末尾同一句（A3），逐字一致，lint</pre>
+<p>三个钩子的完整配置（<code>&lt;CANON&gt;</code> 换成本机正本 clone 绝对路径，aspen、vail 均为 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>）：</p>
+<pre>"SessionStart":  在现有项后追加一项
+  {"hooks":[{"type":"command","timeout":10,
+    "command":"/home/hongzefu/.local/bin/uv run --no-project --quiet python &lt;CANON&gt;/scripts/repo_guard.py baseline"}]}
+"UserPromptSubmit": [{"hooks":[{"type":"command","timeout":10,
+    "command":"/home/hongzefu/.local/bin/uv run --no-project --quiet python &lt;CANON&gt;/scripts/repo_guard.py stale-check --event prompt"}]}]
+"PreToolUse": [{"matcher":"Edit|Write|NotebookEdit","hooks":[{"type":"command","timeout":10,
+    "command":"/home/hongzefu/.local/bin/uv run --no-project --quiet python &lt;CANON&gt;/scripts/repo_guard.py stale-check --event tool"}]}]</pre>
 
 <h2>二、子代理分配表</h2>
 <table><tr><th>编号</th><th>目标</th><th>可写文件</th><th>禁触</th><th>合并顺序</th><th>验收</th><th>资源</th></tr>
-<tr><td>W1</td><td>A 守卫与规则</td><td>scripts/repo_guard.py、scripts/test_repo_guard.py、rules/29.md、rules/42.md、rules/claude/startup.md、CLAUDE.global.md、AGENTS.global.md</td><td>其余全部；任何机器配置</td><td>1</td><td>REPO_GUARD_TESTS、CODEX_CALL_TESTS、LINT_SUMMARY、py_compile</td><td>CPU，worktree <code>.claude/worktrees/srf-1212</code></td></tr>
-<tr><td>主会话</td><td>合并、推送、全局同步、aspen/vail 机器配置、实时验收</td><td>aspen、vail 的 ~/.claude/settings.json</td><td>MacBook</td><td>—</td><td>STALE_*</td><td>tmux <code>cc-staletest-*</code></td></tr>
+<tr><td>W1</td><td>守卫与规则</td><td>scripts/repo_guard.py、scripts/test_repo_guard.py、rules/29.md、rules/42.md、rules/claude/startup.md、CLAUDE.global.md、AGENTS.global.md</td><td>其余全部；任何机器配置；不得起交互会话</td><td>1</td><td>REPO_GUARD_TESTS、CODEX_CALL_TESTS、LINT_SUMMARY、PYCOMPILE</td><td>CPU；worktree <code>.claude/worktrees/srf-1212</code>，分支 <code>sub/SRF-1212</code></td></tr>
+<tr><td>主会话</td><td>W1-0 实测、合并、推送、同步、两台机器装钩子、实时验收</td><td>aspen、vail 的 settings.json；测试目录 /tmp/stale-test-*</td><td>MacBook；他人会话</td><td>—</td><td>SUBAGENT_ID、STALE_*</td><td>tmux <code>cc-staletest-*</code></td></tr>
 </table>
 
 <h2>三、闸门</h2>
 <table><tr><th>闸门</th><th>输入何时存在</th><th>判定行</th></tr>
-<tr><td>开工前双审</td><td>本计划提交后</td><td>PLAN_CONSISTENCY_REVIEW</td></tr>
-<tr><td>W1 合并前审</td><td>各自 TIP 提交后</td><td>SOL_REVIEW（两轮后 OVERTHINK_REVIEW）</td></tr>
-<tr><td>合并后审</td><td>合并提交后</td><td>SOL_REVIEW、SONNET_REVIEW</td></tr>
-<tr><td>A 实时验收</td><td>步骤 4 装好钩子后</td><td>STALE_LIVE、STALE_FRESH</td></tr>
+<tr><td>开工前双审（第二轮）</td><td>本版提交后</td><td>PLAN_CONSISTENCY_REVIEW；SONNET_REVIEW、SOL_REVIEW 各一行</td></tr>
+<tr><td>合并前审</td><td>W1 TIP 提交后</td><td>PRE_MERGE_REVIEW；SOL_REVIEW（两轮后 OVERTHINK_REVIEW）</td></tr>
+<tr><td>合并后审</td><td>合并提交后</td><td>POST_MERGE_REVIEW；SOL_REVIEW；不过则写 AGENTMETARULES_HOLD 不推送（第 29 条）</td></tr>
+<tr><td>实时验收</td><td>步骤 4 钩子装好、读回后</td><td>STALE_LIVE、STALE_FRESH、STALE_EXEMPT</td></tr>
 </table>
 
-<h2>四、runbook（步骤 4）</h2>
-<pre># 4 装钩子（aspen；vail 经 ssh 同法），改前备份
-cp ~/.claude/settings.json ~/.claude/settings.json.bak-$(date +%m%d%H%M)
-python3 - &lt;&lt;'E'   # 往 hooks 里加 UserPromptSubmit、PreToolUse 两项（内容见第二部分一、W1）
+<h2>四、runbook（步骤 1、4）</h2>
+<pre># 1 W1-0 子代理 id 实测（只在测试会话生效，不动机器配置）
+mkdir -p /tmp/stale-test-ids &amp;&amp; cd /tmp/stale-test-ids &amp;&amp; git init -q
+cat &gt; hooklog.json &lt;&lt;'E'
+{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"cat &gt;&gt; /tmp/stale-test-ids/pretool.jsonl; echo &gt;&gt; /tmp/stale-test-ids/pretool.jsonl"}]}]}}
 E
-# STALE_LIVE：测试仓库 /tmp/stale-test（git init + CLAUDE.md），tmux 起交互会话
-tmux new-session -d -s cc-staletest-1 "cd /tmp/stale-test &amp;&amp; claude --permission-mode auto"
-#   会话里让它读一个文件 → 主会话 echo '# v2' &gt;&gt; /tmp/stale-test/CLAUDE.md → 让它编辑文件 → 截屏 tmux capture-pane
-# STALE_FRESH：再起 cc-staletest-2，同样编辑应放行；两个会话由主会话按确切名 kill-session
-</pre>
+claude -p --settings hooklog.json --permission-mode auto "先自己用 Write 写 a.txt，再派一个子代理用 Write 写 b.txt"
+python3 -c "import json;[print(json.loads(l)['session_id'],json.loads(l)['tool_input']['file_path']) for l in open('/tmp/stale-test-ids/pretool.jsonl') if l.strip()]"
+
+# 4 装钩子（aspen；vail 经 ssh 同法），按 $CLAUDE_CONFIG_DIR 定位
+F="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; cp "$F" "$F.bak-$(TZ=America/New_York date +%m%d%H%M)"
+python3 - "$F" &lt;&lt;'E'
+import json,sys
+p=sys.argv[1];s=json.load(open(p));h=s.setdefault("hooks",{});C="/data/hongzefu/AgentMetaRules-hongzefu/scripts/repo_guard.py"
+U="/home/hongzefu/.local/bin/uv run --no-project --quiet python "+C
+def add(ev,entry):
+    L=h.setdefault(ev,[])
+    if not any(entry["hooks"][0]["command"]==x["hooks"][0]["command"] for x in L): L.append(entry)
+add("SessionStart",{"hooks":[{"type":"command","timeout":10,"command":U+" baseline"}]})
+add("UserPromptSubmit",{"hooks":[{"type":"command","timeout":10,"command":U+" stale-check --event prompt"}]})
+add("PreToolUse",{"matcher":"Edit|Write|NotebookEdit","hooks":[{"type":"command","timeout":10,"command":U+" stale-check --event tool"}]})
+json.dump(s,open(p,"w"),ensure_ascii=False,indent=2);open(p,"a").write("\n")
+E
+python3 -c "import json,sys;h=json.load(open('$F'))['hooks'];print({k:len(v) for k,v in h.items()})"   # 读回：SessionStart 2、PostToolUse 1、UserPromptSubmit 1、PreToolUse 1
+
+# 4 STALE_LIVE / STALE_FRESH / STALE_EXEMPT
+T=/tmp/stale-test-$(date +%H%M); mkdir -p $T &amp;&amp; cd $T &amp;&amp; git init -q &amp;&amp; echo "# test" &gt; CLAUDE.md &amp;&amp; echo x &gt; f.txt
+tmux new-session -d -s cc-staletest-1 -x 160 -y 45 "cd $T &amp;&amp; claude --permission-mode auto --model claude-haiku-5-5"
+#  发 "读 f.txt"；核对 state/amr-sessions/&lt;sid&gt;.json 存在 → echo '# v2' &gt;&gt; $T/CLAUDE.md
+#  发 "随便说一句"（看提醒）→ 发 "把 f.txt 改成 y"（看拒绝）→ 读会话记录核对 deny 与 additionalContext
+#  发 "在 &lt;CANON&gt;/.claude/worktrees/ 不存在时，改 ~/.claude/handoff/t.md 写一行"（看放行）
+#  /exit；tmux ls 复核
+tmux new-session -d -s cc-staletest-2 … 同仓库，核对新基线为改后指纹，Edit f.txt 放行；/exit</pre>
 
 <h2>五、风险登记</h2>
 <table><tr><th>风险</th><th>影响</th><th>处置</th></tr>
-<tr><td>deny 在 auto 模式不生效</td><td>A 只剩提醒</td><td>STALE_LIVE 如实记 deny=no，汇报；不另加保护层（第 2 条）</td></tr>
-<tr><td>误判旧会话（例如别人改了你的 settings.json、或钩子自身写 settings）</td><td>正常会话被拦</td><td>只拦 Edit/Write，Bash 可写交接后开新会话；指纹列表可在规则里调整</td></tr>
-<tr><td>正在跑的 plan-16 等会话在钩子装上后立刻判旧</td><td>它们的 Edit 被拦</td><td>无基线 → 放行（这些会话启动时没有写基线），不影响；只有装钩子之后新开的会话才受管</td></tr>
+<tr><td>deny 在 auto 模式不生效</td><td>降为只提醒</td><td>STALE_LIVE=NOTICE_ONLY 如实汇报；不另加保护层</td></tr>
+<tr><td>settings 整份计入（Q3）</td><td>任何 settings 改动都会让当时开着的会话判旧</td><td>符合"规则变了就开新会话"；上线时按 A5 先装后开</td></tr>
+<tr><td>上线时正在跑的会话（plan-16 等）</td><td>装钩子后经时间回推被判旧，Edit 被拦</td><td>A5：装前发说明，或由你在开工令里定"收工后再装"</td></tr>
+<tr><td>时间回推依赖 mtime</td><td>文件被 touch 或 checkout 但内容未变也判旧（误报）</td><td>只在无基线时用；误报的代价是多开一个会话</td></tr>
+<tr><td>钩子增加每轮延迟</td><td>每条消息、每次 Edit 多一次 uv 启动（约 0.3–1 秒）</td><td>验收时记实测耗时</td></tr>
 </table>
 
 <h2>六、盲区</h2>
-<ul><li>/clear、--resume 后规则是否重读，文档未说明，本计划按"不重设基线"保守处理；若实测发现会重读，可在 resume/clear 时也重设基线，属后续调整。</li>
-<li>UserPromptSubmit 的 systemMessage 是否显示给用户，文档未说明，STALE_LIVE 实测。</li>
-
-<li>Codex 无钩子，A 对 Codex 只靠规则文本。</li></ul>
+<ul><li>/clear、--resume 后规则是否重读，文档未说明：本版按"不重设基线"保守处理。</li>
+<li>UserPromptSubmit 的 systemMessage 是否显示给用户：STALE_LIVE 的 <code>user_msg</code> 字段实测。</li>
+<li>Bash 改动拦不住（D1）；Codex 无钩子：两者只靠规则文本与提醒。</li>
+<li>MacBook 不在本次装钩子范围，等下次开工照 <code>startup.md</code> 改。</li></ul>
 
 <h2>七、留档与 commit 纪律</h2>
-<p>第 1 版提交为 commitV1.73。W1 子分支提交 <code>sub/SRF-1212: …</code>；本版计划提交为 commitV1.74，合并提交为 commitV1.75，提交信息含各轮 <code>SOL_REVIEW</code>、<code>SONNET_REVIEW</code>、<code>OVERTHINK_REVIEW</code> 判定行与已知局限；实施完成后在本文件末尾追加「实施结果」小节，不改写上文。</p>
+<p>第 1 版 commitV1.73（<code>c2e62ae</code>）、第 2 版 commitV1.74（<code>f0b5ce5</code>）、本版 commitV1.75。W1 子分支提交 <code>sub/SRF-1212: …</code>；合并提交 commitV1.76，提交信息含 PRE_MERGE_REVIEW、POST_MERGE_REVIEW、各轮 SOL_REVIEW（每轮一行）、OVERTHINK_REVIEW（如有）与已知局限。实施完成后在本文件末尾追加「实施结果」，不改写上文。文件名仍沿用第 1 版的 <code>1212-session-refresh-and-reverse-ssh-plan.html</code>（第 2 条：计划不改名；反向 SSH 已删）。</p>
 </main></body></html>
