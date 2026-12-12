@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "written_at": {
-    "utc": "2026-12-12T03:43:46Z",
-    "america_new_york": "2026-12-11T22:43:46-0500"
+    "utc": "2026-12-12T03:44:01Z",
+    "america_new_york": "2026-12-11T22:44:01-0500"
   },
   "repo": {
     "branch": "main",
-    "base_head": "a28518d2b4388c987817b0074e2f896241073aef"
+    "base_head": "74b09b100749903c572f44016e2382ad5b39688b"
   },
   "freeze": {
     "active": false,
@@ -19,9 +19,9 @@
         "file": "1211-agent-rules-compact-plan.html",
         "sha": "4d116297bcd9d94051c6c2c783e6afe134c7e8d0"
       },
-      "state": "done",
-      "state_changed_at": "2026-12-11T22:43:46-0500",
-      "state_reason": "两阶段已发布，三项前置验证通过，无运行和长尾句柄。",
+      "state": "closed",
+      "state_changed_at": "2026-12-11T22:44:01-0500",
+      "state_reason": "全部验收通过，无长尾任务。规则发布于 23a4ddc，证据归档 a28518d。",
       "owner": {
         "session": "01a26829-3c63-76d2-be83-9af8f01613e4",
         "host": "Hongzes-MacBook-Pro.local"
