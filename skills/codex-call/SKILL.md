@@ -96,13 +96,13 @@ cc close --call <o>/<编号>/call.json
 
 主会话每次起 Codex，当轮就在用户的 Terminal 面板开实时视图并展开面板：桌面应用用 `mcp__terminal__run_in_terminal`，再用 `mcp__ccd_view__show_pane` 展开终端面板；没有这类工具时把命令给用户自己运行。
 
-- **非交互**（`run`、`run --detach`、build、`resume`）：起调用后（同步 `run` 放后台执行，才能在运行中开视图）在 `<out>/` 下找到本次的 `<调用编号>/` 目录，运行下面的命令。续改轮换成 `events.r<n>.jsonl`（`n` 为 `call.json` 里已有的轮数，即第一次续改是 `r1`）；`-F` 允许文件稍后才出现。
+- **非交互**（`run`、`run --detach`、build、`resume`）：同步 `run` 与 `resume` 放后台执行，才能在运行中开视图。每次调用（含并发的多个）用各自独立的 `--out` 目录，起跑后其下唯一的 `<调用编号>/` 就是本次调用目录。续改轮跟随 `events.r<n>.jsonl`：`n` 是**起 `resume` 之前** `call.json` 里 `turns` 的条数（第一次续改是 `r1`；起跑后脚本已把新一轮追加进去，再数会多一）。`-F` 允许文件稍后才出现。路径带引号：
 
   ```bash
-  tail -n +1 -F <调用目录绝对路径>/events.jsonl | jq -R -r --unbuffered -f <规则根绝对路径>/templates/codex_live_view.jq
+  tail -n +1 -F "<调用目录绝对路径>/events.jsonl" | jq -R -r --unbuffered -f "<规则根绝对路径>/templates/codex_live_view.jq"
   ```
 
-  规则根同「脚本定位」里 `scripts/` 的上一级。视图显示 Codex 的发言、命令（单行截断）、改动文件、任务清单，非零退出码与失败标红。不给原始 JSON 日志，不给 `--detach` 的 tmux 会话（输出已重定向，attach 上去是空的）。看完按 Ctrl-C 结束即可，不影响调用。
+  规则根同「脚本定位」里 `scripts/` 的上一级。视图显示 Codex 的发言、命令（单行截断）、改动文件、任务清单，命令的非零退出码与事件流里的失败标红。Codex 进程本身的退出码不在事件流里，以 `CODEX_CALL` 判定行为准；非 0 时主会话当场告诉用户。不给原始 JSON 日志，不给 `--detach` 的 tmux 会话（输出已重定向，attach 上去是空的）。看完按 Ctrl-C 结束即可，不影响调用。
 - **交互界面**（`tui`）：运行脚本打印的 `tmux attach -t '=cc-codex-<编号>'`。build 不为看界面改用交互方式（会绕过核验）。
 - 核验完成前不要手动对同一会话 `codex resume`／`codex fork`（干扰绑定）。
 - review、think、draw 的交互会话取完结果（collect 已给出判定）后用 `cc close --call <o>/<编号>/call.json` 关闭；chat、operate 留给用户，用户说结束后再 close。不要直接 `tmux kill-session`：没有 close 标记时，会话消失而退出码缺失会被判成 `exited`，已保存的 PASS 会被改写。
