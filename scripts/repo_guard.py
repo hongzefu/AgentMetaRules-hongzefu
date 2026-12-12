@@ -22,6 +22,17 @@
   ⑥ 有变化就逐个路径 ``git add`` 规则文件并提交，有 upstream 就推送。末行 ``GUARD_FIX=PASS|STOP reason=…``。
 - ``post-commit``：PostToolUse hook。从 stdin 读 hook 输入 JSON，命令匹配 ``\\bgit\\b[^|;&]*\\bcommit\\b`` 时才检查
   是否有未推送的 commit，有就输出 additionalContext 提醒；不匹配立即退出，不 fetch。
+- ``baseline``：SessionStart hook（第 29 条「规则更新后开新会话」）。从 stdin 读 session_id、cwd、source、
+  transcript_path，对规则集合（全局 CLAUDE.md、cwd 向上各级 CLAUDE.md／CLAUDE.local.md／AGENTS.md 及其 @ 引用、
+  .agentmetarules gitlink、settings.json、技能头部、正本规则正文）算指纹，写
+  ``$CLAUDE_CONFIG_DIR/state/amr-sessions/<session_id>.json``；已有同 id 基线不覆盖；resume／clear／compact
+  无基线时按 transcript 首条时间回推；顺手删 90 天前的基线。
+- ``stale-check --event prompt|tool``：UserPromptSubmit／PreToolUse（Edit|Write|NotebookEdit）hook。对比基线与当前
+  指纹，规则变过时 prompt 事件提醒（systemMessage + additionalContext），tool 事件对正本、正本 worktree、
+  交接目录以外的目标输出 permissionDecision=deny。无事输出 ``{}``。
+
+  这两个子命令总预算 3 秒；任何异常、超时、参数错误都输出合法 JSON（additionalContext 一行 GUARD_ERROR=），
+  不 deny、不出 systemMessage，退出码 0。
 
 安全约束
 ========
@@ -35,10 +46,14 @@
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import fnmatch
+import glob
+import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -660,6 +675,454 @@ def cmd_post_commit(args) -> None:
 
 
 # ---------------------------------------------------------------------------
+# baseline / stale-check（第 29 条「规则更新后开新会话」，2026-12-12 新增）
+# ---------------------------------------------------------------------------
+
+#: 两个子命令的总预算（秒；钩子 timeout 10 秒含 uv 启动）。测试可用 AMR_STALE_BUDGET 覆盖。
+STALE_BUDGET = 3.0
+STALE_BUDGET_ENV = "AMR_STALE_BUDGET"
+#: 基线保留天数（baseline 运行时删更旧的）。
+BASELINE_KEEP_DAYS = 90
+#: @ 引用递归层数上限（与 Claude Code 导入行为一致）。
+IMPORT_DEPTH = 5
+#: 找 transcript 首条 timestamp 最多读的行数。
+TRANSCRIPT_SCAN_LINES = 200
+#: cwd 向上每一级计入的规则文件。
+PROJECT_RULE_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+#: 基线文件名用的 session_id 白名单（防路径穿越）。
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$")
+#: 行首 @ 引用。
+IMPORT_RE = re.compile(r"^@(\S+)")
+#: 代码围栏（围栏内的 @ 行不算引用）。
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+#: 子命令事件 → 钩子事件名。
+HOOK_EVENTS = {"baseline": "SessionStart", "prompt": "UserPromptSubmit", "tool": "PreToolUse"}
+#: 指纹键前缀与 gitlink 键。
+SKILL_KEY = "skill-head:"
+GITLINK_KEY = "gitlink"
+#: 回推时会重读规则的 SessionStart source。
+BACKFILL_SOURCES = ("resume", "clear", "compact")
+
+
+def _stale_budget() -> float:
+    try:
+        return float(os.environ.get(STALE_BUDGET_ENV) or STALE_BUDGET)
+    except ValueError:
+        return STALE_BUDGET
+
+
+def _check_budget() -> None:
+    if _DEADLINE is not None and time.monotonic() > _DEADLINE:
+        raise subprocess.TimeoutExpired(["stale-check", "budget"], _stale_budget())
+
+
+def _config_dir() -> str:
+    return os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
+
+
+def _state_dir() -> str:
+    return os.path.join(_config_dir(), "state", "amr-sessions")
+
+
+def _handoff_dir() -> str:
+    return os.path.join(_config_dir(), "handoff")
+
+
+def _parse_imports(path: str) -> List[str]:
+    """行首 ``@<路径>`` 引用（代码围栏内的不算）；相对路径按引用文件所在目录解析，``~`` 展开。"""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    refs, fence = [], None
+    for ln in lines:
+        m = FENCE_RE.match(ln)
+        if m:
+            mark = m.group(1)
+            if fence is None:
+                fence = mark[0]
+            elif mark[0] == fence:
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        m = IMPORT_RE.match(ln)
+        if not m:
+            continue
+        ref = os.path.expanduser(m.group(1))
+        if not os.path.isabs(ref):
+            ref = os.path.join(os.path.dirname(path), ref)
+        refs.append(ref)
+    return refs
+
+
+def rule_sources(cwd: str) -> Dict[str, Tuple[str, str]]:
+    """K2 规则集合：{指纹键: (realpath, kind)}，kind 为 file 或 skill（只取头部）。gitlink 另算。"""
+    cfg = _config_dir()
+    out: Dict[str, Tuple[str, str]] = {}
+
+    def add(p: str, kind: str = "file") -> bool:
+        rp = os.path.realpath(p)
+        if not os.path.isfile(rp):
+            return False
+        key = (SKILL_KEY if kind == "skill" else "") + rp
+        if key in out:
+            return False
+        out[key] = (rp, kind)
+        return True
+
+    # ① 全局 CLAUDE.md；② cwd 向上到根每一级的三种文件；①② 的 @ 引用递归至多 5 层
+    roots = [os.path.join(cfg, "CLAUDE.md")]
+    d = os.path.abspath(cwd)
+    while True:
+        roots += [os.path.join(d, n) for n in PROJECT_RULE_NAMES]
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    queue = [(p, 0) for p in roots]
+    while queue:
+        _check_budget()
+        p, depth = queue.pop(0)
+        if not add(p) or depth >= IMPORT_DEPTH:
+            continue
+        queue += [(r, depth + 1) for r in _parse_imports(p)]
+    # ④ settings.json；⑤ 技能头部
+    add(os.path.join(cfg, "settings.json"))
+    for p in sorted(glob.glob(os.path.join(cfg, "skills", "*", "SKILL.md"))):
+        add(p, "skill")
+    # ⑥ 本机正本 clone 的规则正文
+    canon = _canon_root()
+    add(os.path.join(canon, "AGENTS.md"))
+    add(os.path.join(canon, "CLAUDE.md"))
+    for p in sorted(glob.glob(os.path.join(canon, "rules", "**", "*.md"), recursive=True)):
+        add(p)
+    return out
+
+
+def _skill_head(data: bytes) -> bytes:
+    """首个 ``---`` 行到第二个 ``---`` 行之间的文本；没有就为空。"""
+    lines = data.splitlines(keepends=True)
+    idx = [i for i, ln in enumerate(lines) if ln.strip() == b"---"][:2]
+    if len(idx) < 2:
+        return b""
+    return b"".join(lines[idx[0] + 1:idx[1]])
+
+
+def _gitlink(cwd: str) -> Optional[str]:
+    """③ 所在仓库记录的 .agentmetarules gitlink（按仓库根取；不读子模块目录）。"""
+    if not os.path.isdir(cwd):
+        return None
+    r = git(["ls-tree", "--full-tree", "HEAD", SUBMODULE_PATH], cwd)
+    if r.returncode != 0:
+        return None
+    for ln in r.stdout.splitlines():
+        meta = ln.split("\t", 1)[0].split()
+        if len(meta) == 3 and meta[0] == "160000":
+            return meta[2]
+    return None
+
+
+def fingerprint(cwd: str) -> Tuple[Dict[str, str], Dict[str, float]]:
+    """返回 (指纹 {键: sha256}, mtime {键: 秒})；gitlink 只进指纹。"""
+    fp: Dict[str, str] = {}
+    mt: Dict[str, float] = {}
+    for key, (p, kind) in rule_sources(cwd).items():
+        _check_budget()
+        try:
+            with open(p, "rb") as fh:
+                data = fh.read()
+            m = os.stat(p).st_mtime
+        except OSError:
+            continue
+        fp[key] = hashlib.sha256(_skill_head(data) if kind == "skill" else data).hexdigest()
+        mt[key] = m
+    gl = _gitlink(cwd)
+    if gl:
+        fp[GITLINK_KEY] = gl
+    return fp, mt
+
+
+_ISO_RE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$")
+
+
+def _parse_iso(ts: str) -> Optional[float]:
+    m = _ISO_RE.match(ts.strip())
+    if not m:
+        return None
+    base = _dt.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
+    tz = m.group(3)
+    if tz in (None, "Z"):
+        off = _dt.timedelta(0)
+    else:
+        sign = -1 if tz[0] == "-" else 1
+        hh, mm = int(tz[1:3]), int(tz[-2:])
+        off = sign * _dt.timedelta(hours=hh, minutes=mm)
+    frac = float(m.group(2)) if m.group(2) else 0.0
+    return base.replace(tzinfo=_dt.timezone(off)).timestamp() + frac
+
+
+def transcript_start(path: object) -> Optional[float]:
+    """transcript（JSONL）首条带 timestamp 的记录时间；读不到返回 None。"""
+    if not isinstance(path, str) or not path:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for i, ln in enumerate(fh):
+                if i >= TRANSCRIPT_SCAN_LINES:
+                    break
+                try:
+                    rec = json.loads(ln)
+                except ValueError:
+                    continue
+                ts = rec.get("timestamp") if isinstance(rec, dict) else None
+                if isinstance(ts, str):
+                    t = _parse_iso(ts)
+                    if t is not None:
+                        return t
+    except OSError:
+        return None
+    return None
+
+
+def _read_hook_input() -> Dict[str, object]:
+    raw = sys.stdin.read()
+    data = json.loads(raw) if raw.strip() else {}
+    if not isinstance(data, dict):
+        raise ValueError("hook input is not a JSON object")
+    return data
+
+
+def _session_id(data: Dict[str, object]) -> Optional[str]:
+    sid = data.get("session_id")
+    return sid if isinstance(sid, str) and SESSION_ID_RE.match(sid) else None
+
+
+def _input_cwd(data: Dict[str, object]) -> str:
+    cwd = data.get("cwd")
+    return cwd if isinstance(cwd, str) and cwd else os.getcwd()
+
+
+def _baseline_path(sid: str) -> str:
+    return os.path.join(_state_dir(), sid + ".json")
+
+
+def _write_json_atomic(path: str, obj: object) -> None:
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _write_baseline(sid: str, cwd: str, source: str, fp: Dict[str, str], basis: str,
+                    stale: Optional[List[str]] = None, stale_time: Optional[float] = None) -> None:
+    rec: Dict[str, object] = {"created": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+                              "cwd": cwd, "source": source, "basis": basis, "fp": fp}
+    if stale:
+        rec["stale_at_start"] = True
+        rec["stale_files"] = stale
+        rec["stale_time"] = stale_time
+    _write_json_atomic(_baseline_path(sid), rec)
+
+
+def _cleanup_baselines() -> None:
+    d = _state_dir()
+    cutoff = time.time() - BASELINE_KEEP_DAYS * 86400
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        p = os.path.join(d, n)
+        try:
+            if os.stat(p).st_mtime < cutoff:
+                os.unlink(p)
+        except OSError:
+            pass
+
+
+def _back_infer(transcript_path: object, mt: Dict[str, float]) -> Optional[List[str]]:
+    """时间回推：transcript 首条时间之后 mtime 变过的规则文件（列表，可能为空）；读不到 transcript 返回 None。"""
+    t0 = transcript_start(transcript_path)
+    if t0 is None:
+        return None
+    return sorted(k for k, m in mt.items() if m > t0)
+
+
+def _ctx(event: str, text: str) -> Dict[str, object]:
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+
+
+def _tilde(p: str) -> str:
+    home = os.path.expanduser("~").rstrip("/")
+    return "~" + p[len(home):] if home and (p == home or p.startswith(home + "/")) else p
+
+
+def _label(key: str) -> str:
+    if key == GITLINK_KEY:
+        return f"子模块 {SUBMODULE_PATH}（gitlink）"
+    if key.startswith(SKILL_KEY):
+        return "技能头部 " + _tilde(key[len(SKILL_KEY):])
+    return _tilde(key)
+
+
+def _fmt_time(t: Optional[float]) -> str:
+    if t is None:
+        return "本会话启动后"
+    try:
+        from zoneinfo import ZoneInfo
+        return _dt.datetime.fromtimestamp(t, ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M %Z")
+    except Exception:  # noqa: BLE001 —— 没有时区库时退回本机时间
+        return _dt.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M")
+
+
+def stale_message(changed: List[str], when: Optional[float]) -> str:
+    shown = [_label(k) for k in changed[:6]]
+    files = "、".join(shown) + (f" 等 {len(changed)} 个" if len(changed) > 6 else "")
+    return (f"规则已于 {_fmt_time(when)} 更新：{files}。本会话加载的是旧规则：可以把本次规则更新收尾"
+            f"（正本 {_tilde(_canon_root())} 内），其他改动写交接到 {_tilde(_handoff_dir())}/ 后在新会话做"
+            f"（第 29 条「规则更新后开新会话」）。")
+
+
+def _tool_target(data: Dict[str, object]) -> Optional[str]:
+    ti = data.get("tool_input")
+    if not isinstance(ti, dict):
+        return None
+    p = ti.get("file_path") or ti.get("notebook_path")
+    if not isinstance(p, str) or not p:
+        return None
+    p = os.path.expanduser(p)
+    if not os.path.isabs(p):
+        p = os.path.join(_input_cwd(data), p)
+    return os.path.realpath(p)
+
+
+def exempt_target(target: str) -> bool:
+    """K3、K4：正本、正本 .claude/worktrees、交接目录下的写入放行（realpath 判断，防 ../ 与软链逃逸）。"""
+    canon = os.path.realpath(_canon_root())
+    roots = [canon, os.path.realpath(os.path.join(canon, ".claude", "worktrees")), os.path.realpath(_handoff_dir())]
+    return _under(target, roots)
+
+
+def _baseline_body() -> Dict[str, object]:
+    data = _read_hook_input()
+    sid = _session_id(data)
+    if sid is None:
+        return {}
+    _cleanup_baselines()
+    if os.path.exists(_baseline_path(sid)):
+        return {}  # 任何 source 都不覆盖已有基线
+    cwd = _input_cwd(data)
+    source = data.get("source") if isinstance(data.get("source"), str) else "startup"
+    fp, mt = fingerprint(cwd)
+    if source in BACKFILL_SOURCES:
+        newer = _back_infer(data.get("transcript_path"), mt)
+        if newer is None:
+            return {}  # 读不到 transcript：不写基线，stale-check 时再回推或报 NO_BASELINE
+        _write_baseline(sid, cwd, source, fp, "transcript", newer, max((mt[k] for k in newer), default=None))
+    else:
+        _write_baseline(sid, cwd, source, fp, "current")
+    return {}
+
+
+def _stale_body(event: str) -> Dict[str, object]:
+    name = HOOK_EVENTS[event]
+    data = _read_hook_input()
+    sid = _session_id(data)
+    if sid is None:
+        return {}
+    bpath = _baseline_path(sid)
+    if os.path.exists(bpath):
+        with open(bpath, "r", encoding="utf-8") as fh:
+            base = json.load(fh)
+        if base.get("stale_at_start"):
+            changed = list(base.get("stale_files") or ["（启动时已判旧）"])
+            when = base.get("stale_time")
+        else:
+            fp, mt = fingerprint(base.get("cwd") or _input_cwd(data))
+            old = base.get("fp") or {}
+            changed = sorted(k for k in set(old) | set(fp) if old.get(k) != fp.get(k))
+            when = max((mt[k] for k in changed if k in mt), default=None)
+    else:
+        # 没有基线（如钩子装上前就开着的会话）：时间回推并补写基线
+        cwd = _input_cwd(data)
+        fp, mt = fingerprint(cwd)
+        newer = _back_infer(data.get("transcript_path"), mt)
+        if newer is None:
+            return _ctx(name, "STALE_CHECK=NO_BASELINE") if event == "prompt" else {}
+        when = max((mt[k] for k in newer), default=None)
+        _write_baseline(sid, cwd, "no_baseline", fp, "transcript", newer, when)
+        changed = newer
+    if not changed:
+        return {}
+    msg = stale_message(changed, when if isinstance(when, (int, float)) else None)
+    if event == "prompt":
+        return {"systemMessage": "⚠ " + msg, "hookSpecificOutput": {"hookEventName": name, "additionalContext": msg}}
+    target = _tool_target(data)
+    if target is not None and exempt_target(target):
+        return {}
+    reason = msg + f" 本次写入目标 {_tilde(target) if target else '（未知）'} 不在正本、正本 worktree 或交接目录下，已拦下。"
+    return {"hookSpecificOutput": {"hookEventName": name, "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def _guard_json(event: str, body) -> None:
+    """3 秒预算内跑 body；任何异常、超时都输出合法 JSON（additionalContext 一行 GUARD_ERROR=），K5。"""
+    global _DEADLINE
+    _DEADLINE = time.monotonic() + _stale_budget()
+    try:
+        out = body()
+    except Exception as exc:  # noqa: BLE001 —— K5：任何异常都不得阻断会话
+        out = _ctx(HOOK_EVENTS[event], _guard_error_line(exc).replace("\n", " "))
+    finally:
+        _DEADLINE = None
+    emit(json.dumps(out, ensure_ascii=False))
+
+
+def cmd_baseline(args) -> None:
+    _guard_json("baseline", _baseline_body)
+
+
+def cmd_stale_check(args) -> None:
+    _guard_json(args.event, lambda: _stale_body(args.event))
+
+
+def _hook_event_from_argv(argv: List[str]) -> Optional[str]:
+    """参数错误时推断钩子事件（K5：baseline / stale-check 的参数错误也要输出合法钩子 JSON）。"""
+    if not argv:
+        return None
+    if argv[0] == "baseline":
+        return HOOK_EVENTS["baseline"]
+    if argv[0] != "stale-check":
+        return None
+    for i, a in enumerate(argv):
+        val = argv[i + 1] if a == "--event" and i + 1 < len(argv) else (a[8:] if a.startswith("--event=") else None)
+        if val in ("prompt", "tool"):
+            return HOOK_EVENTS[val]
+    # 退而看 stdin 里的 hook_event_name（钩子总会写 stdin；手工在终端跑时不等输入）
+    try:
+        if sys.stdin is None or sys.stdin.isatty() or not select.select([sys.stdin], [], [], 0.5)[0]:
+            return ""
+        data = json.loads(sys.stdin.read() or "{}")
+        ev = data.get("hook_event_name") if isinstance(data, dict) else None
+        return ev if ev in (HOOK_EVENTS["prompt"], HOOK_EVENTS["tool"]) else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
 
@@ -676,6 +1139,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_fix)
     p = sub.add_parser("post-commit", help="PostToolUse hook：git commit 之后检查是否有未推送的 commit")
     p.set_defaults(func=cmd_post_commit)
+    p = sub.add_parser("baseline", help="SessionStart hook：记录本会话启动时的规则指纹基线（第 29 条）")
+    p.set_defaults(func=cmd_baseline)
+    p = sub.add_parser("stale-check", help="UserPromptSubmit / PreToolUse hook：规则变过时提醒或拦下 Edit/Write")
+    p.add_argument("--event", required=True, choices=("prompt", "tool"), help="prompt=UserPromptSubmit，tool=PreToolUse")
+    p.set_defaults(func=cmd_stale_check)
     return parser
 
 
@@ -689,7 +1157,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         args = build_parser().parse_args(argv)
     except SystemExit as exc:
         if exc.code not in (0, None):
-            emit("GUARD_ERROR=bad_arguments")
+            ev = _hook_event_from_argv(list(sys.argv[1:] if argv is None else argv))
+            if ev is None:
+                emit("GUARD_ERROR=bad_arguments")
+            elif ev:
+                emit(json.dumps(_ctx(ev, "GUARD_ERROR=bad_arguments"), ensure_ascii=False))
+            else:
+                # 推断不出钩子事件：输出空 JSON 放行，诊断只进 stderr（事件名填错会让宿主判钩子输出无效）
+                sys.stderr.write("GUARD_ERROR=bad_arguments\n")
+                emit("{}")
         return 0
     try:
         args.func(args)

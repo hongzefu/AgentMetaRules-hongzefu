@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""repo_guard.py ``start`` 钩子 JSON 模式（AMR_HOOK_JSON=1）的单测（只用 unittest 与本机 git）。
+"""repo_guard.py ``start`` 钩子 JSON 模式（AMR_HOOK_JSON=1）与 ``baseline``／``stale-check``（规则更新后开新会话，
+T1–T15）的单测（只用 unittest 与本机 git）。
 
 运行：``uv run --no-project python scripts/test_repo_guard.py``，末行打印
 ``REPO_GUARD_TESTS=PASS n=<用例数>`` 或 ``REPO_GUARD_TESTS=FAIL ...``。
@@ -208,6 +209,315 @@ class StartHookJsonTests(unittest.TestCase):
                 mock.patch.object(rg, "collect", side_effect=RuntimeError("boom")), contextlib.redirect_stdout(buf):
             rg.main(["start"])
         self.assertEqual(buf.getvalue(), "GUARD_ERROR=RuntimeError: boom\n")
+
+
+# ---------------------------------------------------------------------------
+# baseline / stale-check（第 29 条「规则更新后开新会话」）：T1–T15
+# ---------------------------------------------------------------------------
+
+
+def _iso(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".123Z"
+
+
+class StaleGuardTests(unittest.TestCase):
+    """每条用例独立临时目录：临时正本副本（复制本脚本，CANON_ROOT 即副本根）、临时 CLAUDE_CONFIG_DIR、临时项目。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="repo_guard_stale_", dir="/tmp"))
+        self.canon = self.tmp / "canon"
+        (self.canon / "scripts").mkdir(parents=True)
+        shutil.copy2(SCRIPT, self.canon / "scripts" / "repo_guard.py")
+        (self.canon / "AGENTS.md").write_text("canon agents\n", encoding="utf-8")
+        (self.canon / "CLAUDE.md").write_text("canon claude\n", encoding="utf-8")
+        (self.canon / "rules" / "claude").mkdir(parents=True)
+        (self.canon / "rules" / "01.md").write_text("rule 1\n", encoding="utf-8")
+        (self.canon / "rules" / "claude" / "startup.md").write_text("startup\n", encoding="utf-8")
+        self.cfg = self.tmp / "cfg"
+        (self.cfg / "skills" / "s1").mkdir(parents=True)
+        (self.cfg / "CLAUDE.md").write_text("global\n", encoding="utf-8")
+        (self.cfg / "settings.json").write_text('{"a": 1}\n', encoding="utf-8")
+        self.skill = self.cfg / "skills" / "s1" / "SKILL.md"
+        self.skill.write_text("---\nname: s1\ndescription: old\n---\nbody v1\n", encoding="utf-8")
+        self.proj = self.tmp / "proj"
+        self.script = self.canon / "scripts" / "repo_guard.py"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # 工具 ------------------------------------------------------------------
+
+    def _plain_proj(self) -> Path:
+        self.proj.mkdir()
+        (self.proj / "CLAUDE.md").write_text("proj v1\n", encoding="utf-8")
+        return self.proj
+
+    def _run(self, args, payload, extra_env=None, raw=None):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, CLAUDE_CONFIG_DIR=str(self.cfg))
+        env.pop(rg.STALE_BUDGET_ENV, None)
+        env.update(extra_env or {})
+        data = raw if raw is not None else json.dumps(payload)
+        r = subprocess.run([sys.executable, str(self.script), *args], input=data.encode("utf-8"),
+                           capture_output=True, env=env, timeout=60, cwd=str(self.tmp))
+        self.assertEqual(r.returncode, 0, r)
+        out = r.stdout.decode("utf-8")
+        self.assertEqual(len(out.strip().splitlines()), 1, out)
+        return json.loads(out)
+
+    def _baseline(self, sid, cwd, source="startup", transcript=None):
+        p = {"session_id": sid, "cwd": str(cwd), "source": source, "hook_event_name": "SessionStart"}
+        if transcript is not None:
+            p["transcript_path"] = str(transcript)
+        return self._run(["baseline"], p)
+
+    def _prompt(self, sid, cwd, transcript=None, **kw):
+        p = {"session_id": sid, "cwd": str(cwd), "hook_event_name": "UserPromptSubmit", "prompt": "hi"}
+        if transcript is not None:
+            p["transcript_path"] = str(transcript)
+        return self._run(["stale-check", "--event", "prompt"], p, **kw)
+
+    def _tool(self, sid, cwd, target, tool="Edit", transcript=None, **kw):
+        key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+        p = {"session_id": sid, "cwd": str(cwd), "hook_event_name": "PreToolUse", "tool_name": tool,
+             "tool_input": {key: str(target)}}
+        if transcript is not None:
+            p["transcript_path"] = str(transcript)
+        return self._run(["stale-check", "--event", "tool"], p, **kw)
+
+    def _bfile(self, sid) -> Path:
+        return self.cfg / "state" / "amr-sessions" / f"{sid}.json"
+
+    def assertStale(self, out, needle=None):
+        self.assertIn("systemMessage", out, out)
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        self.assertIn("规则已于", ctx)
+        self.assertIn("handoff/", ctx)
+        if needle:
+            self.assertIn(needle, ctx)
+
+    def assertDeny(self, out):
+        hs = out.get("hookSpecificOutput", {})
+        self.assertEqual(hs.get("hookEventName"), "PreToolUse", out)
+        self.assertEqual(hs.get("permissionDecision"), "deny", out)
+        self.assertIn("规则已于", hs.get("permissionDecisionReason", ""))
+
+    def _age_all(self, seconds=3600):
+        t = time.time() - seconds
+        for root in (self.canon, self.cfg, self.proj):
+            for dp, _dn, fn in os.walk(root):
+                for f in fn:
+                    os.utime(os.path.join(dp, f), (t, t))
+
+    def _transcript(self, t0: float, name="t.jsonl") -> Path:
+        p = self.tmp / name
+        p.write_text(json.dumps({"type": "summary"}) + "\n"
+                     + json.dumps({"type": "user", "timestamp": _iso(t0)}) + "\n", encoding="utf-8")
+        return p
+
+    def _gitlink_repo(self, sha: str) -> Path:
+        repo = _init_repo(self.proj)
+        (repo / "CLAUDE.md").write_text("proj v1\n", encoding="utf-8")
+        _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{sha},{rg.SUBMODULE_PATH}")
+        _git(repo, "commit", "-q", "-m", "gitlink")
+        return repo
+
+    # 用例 ------------------------------------------------------------------
+
+    def test_t01_startup_writes_baseline_not_overwritten(self):
+        proj = self._plain_proj()
+        self.assertEqual(self._baseline("s1", proj), {})
+        before = self._bfile("s1").read_bytes()
+        rec = json.loads(before)
+        self.assertEqual(rec["cwd"], str(proj))
+        self.assertIn(os.path.realpath(proj / "CLAUDE.md"), rec["fp"])
+        self.assertEqual(self._prompt("s1", proj), {})
+        (proj / "CLAUDE.md").write_text("proj v2\n", encoding="utf-8")
+        self.assertEqual(self._baseline("s1", proj), {})
+        self.assertEqual(self._bfile("s1").read_bytes(), before)
+        self.assertStale(self._prompt("s1", proj))
+
+    def test_t02_cwd_claude_md_change_prompt_and_deny(self):
+        repo = _init_repo(self.proj)
+        (repo / "CLAUDE.md").write_text("proj v1\n", encoding="utf-8")
+        self._baseline("s2", repo)
+        self.assertEqual(self._tool("s2", repo, repo / "f.txt"), {})
+        (repo / "CLAUDE.md").write_text("proj v2\n", encoding="utf-8")
+        self.assertStale(self._prompt("s2", repo), "CLAUDE.md")
+        for tool in ("Edit", "Write", "NotebookEdit"):
+            self.assertDeny(self._tool("s2", repo, repo / "f.txt", tool=tool))
+        # 相对路径按 cwd 解析
+        self.assertDeny(self._tool("s2", repo, "f.txt"))
+
+    def test_t03_nested_import_change(self):
+        proj = self._plain_proj()
+        (proj / "CLAUDE.md").write_text("x\n@docs/a.md\n```\n@docs/fenced.md\n```\n", encoding="utf-8")
+        (proj / "docs").mkdir()
+        (proj / "docs" / "a.md").write_text("@b.md\n", encoding="utf-8")
+        (proj / "docs" / "b.md").write_text("b v1\n", encoding="utf-8")
+        (proj / "docs" / "fenced.md").write_text("f v1\n", encoding="utf-8")
+        self._baseline("s3", proj)
+        (proj / "docs" / "fenced.md").write_text("f v2\n", encoding="utf-8")
+        self.assertEqual(self._prompt("s3", proj), {})
+        (proj / "docs" / "b.md").write_text("b v2\n", encoding="utf-8")
+        self.assertStale(self._prompt("s3", proj), "b.md")
+
+    def test_t04_settings_change(self):
+        proj = self._plain_proj()
+        self._baseline("s4", proj)
+        (self.cfg / "settings.json").write_text('{"a": 2}\n', encoding="utf-8")
+        self.assertStale(self._prompt("s4", proj), "settings.json")
+
+    def test_t05_skill_body_vs_head(self):
+        proj = self._plain_proj()
+        self._baseline("s5", proj)
+        self.skill.write_text("---\nname: s1\ndescription: old\n---\nbody v2 changed\n", encoding="utf-8")
+        self.assertEqual(self._prompt("s5", proj), {})
+        self.skill.write_text("---\nname: s1\ndescription: new\n---\nbody v2 changed\n", encoding="utf-8")
+        self.assertStale(self._prompt("s5", proj), "技能头部")
+
+    def test_t06_gitlink_change_from_subdir(self):
+        repo = self._gitlink_repo("1" * 40)
+        sub = repo / "pkg" / "deep"
+        sub.mkdir(parents=True)
+        self._baseline("s6", sub)
+        rec = json.loads(self._bfile("s6").read_text(encoding="utf-8"))
+        self.assertEqual(rec["fp"].get(rg.GITLINK_KEY), "1" * 40)  # 子模块目录不存在（未初始化）也按 gitlink 取
+        self.assertFalse((repo / rg.SUBMODULE_PATH / ".git").exists())
+        self.assertEqual(self._prompt("s6", sub), {})
+        _git(repo, "update-index", "--cacheinfo", f"160000,{'2' * 40},{rg.SUBMODULE_PATH}")
+        _git(repo, "commit", "-q", "-m", "bump")
+        self.assertStale(self._prompt("s6", sub), "gitlink")
+
+    def test_t07_canon_rule_detail_change(self):
+        proj = self._plain_proj()
+        self._baseline("s7", proj)
+        (self.canon / "rules" / "claude" / "startup.md").write_text("startup v2\n", encoding="utf-8")
+        self.assertStale(self._prompt("s7", proj), "startup.md")
+
+    def test_t08_deny_exemptions(self):
+        proj = self._plain_proj()
+        self._baseline("s8", proj)
+        (proj / "CLAUDE.md").write_text("proj v2\n", encoding="utf-8")
+        (self.cfg / "handoff").mkdir()
+        os.symlink(proj, self.cfg / "handoff" / "escape")
+        for ok in (self.canon / "rules" / "01.md", self.canon / ".claude" / "worktrees" / "w1" / "x.py",
+                   self.cfg / "handoff" / "0101-0000-t.md"):
+            self.assertEqual(self._tool("s8", proj, ok), {}, ok)
+        for bad in (proj / "f.txt", str(self.cfg / "handoff") + "/../evil.md",
+                    self.cfg / "handoff" / "escape" / "f.txt", str(self.canon) + "-other/x.md"):
+            self.assertDeny(self._tool("s8", proj, bad))
+
+    def test_t09_no_baseline_backfill(self):
+        proj = self._plain_proj()
+        self._age_all(3600)
+        later = self._transcript(time.time() - 1800, "later.jsonl")
+        self.assertEqual(self._prompt("s9a", proj, transcript=later), {})
+        rec = json.loads(self._bfile("s9a").read_text(encoding="utf-8"))
+        self.assertNotIn("stale_at_start", rec)
+        (proj / "CLAUDE.md").write_text("proj v2\n", encoding="utf-8")  # 补写基线后再改 → 判旧
+        self.assertStale(self._prompt("s9a", proj, transcript=later))
+        earlier = self._transcript(time.time() - 7200, "earlier.jsonl")
+        self.assertDeny(self._tool("s9b", proj, proj / "f.txt", transcript=earlier))
+        rec = json.loads(self._bfile("s9b").read_text(encoding="utf-8"))
+        self.assertTrue(rec["stale_at_start"])
+        self.assertStale(self._prompt("s9b", proj, transcript=earlier))
+        # 读不到 transcript：放行，仅 prompt 报 NO_BASELINE，不写基线
+        self.assertEqual(self._prompt("s9c", proj),
+                         {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                 "additionalContext": "STALE_CHECK=NO_BASELINE"}})
+        self.assertEqual(self._tool("s9c", proj, proj / "f.txt", transcript=self.tmp / "missing.jsonl"), {})
+        self.assertFalse(self._bfile("s9c").exists())
+
+    def test_t10_resume_and_compact_clear(self):
+        proj = self._plain_proj()
+        self._baseline("s10", proj)
+        before = self._bfile("s10").read_bytes()
+        (proj / "CLAUDE.md").write_text("proj v2\n", encoding="utf-8")
+        self._baseline("s10", proj, source="resume", transcript=self._transcript(time.time() + 3600))
+        self.assertEqual(self._bfile("s10").read_bytes(), before)
+        self.assertStale(self._prompt("s10", proj))
+        # compact / clear 无基线：时间回推
+        self._age_all(3600)
+        t_mid = self._transcript(time.time() - 1800, "mid.jsonl")
+        self._baseline("s10c", proj, source="compact", transcript=t_mid)
+        self.assertNotIn("stale_at_start", json.loads(self._bfile("s10c").read_text(encoding="utf-8")))
+        self.assertEqual(self._prompt("s10c", proj), {})
+        (self.canon / "rules" / "01.md").write_text("rule 1 v2\n", encoding="utf-8")
+        self._baseline("s10d", proj, source="clear", transcript=t_mid)
+        self.assertTrue(json.loads(self._bfile("s10d").read_text(encoding="utf-8"))["stale_at_start"])
+        self.assertStale(self._prompt("s10d", proj), "01.md")
+        # resume 无基线且读不到 transcript：不写基线
+        self._baseline("s10e", proj, source="resume")
+        self.assertFalse(self._bfile("s10e").exists())
+
+    def test_t11_bad_stdin_and_args(self):
+        for args, ev in ((["baseline"], "SessionStart"), (["stale-check", "--event", "prompt"], "UserPromptSubmit"),
+                         (["stale-check", "--event", "tool"], "PreToolUse")):
+            out = self._run(args, None, raw="{not json")
+            self.assertNotIn("systemMessage", out)
+            hs = out["hookSpecificOutput"]
+            self.assertEqual(hs["hookEventName"], ev)
+            self.assertNotIn("permissionDecision", hs)
+            self.assertTrue(hs["additionalContext"].startswith("GUARD_ERROR="), out)
+            self.assertEqual(len(hs["additionalContext"].splitlines()), 1)
+        out = self._run(["stale-check", "--event", "tool", "--bogus"], None, raw="{}")
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "GUARD_ERROR=bad_arguments")
+        out = self._run(["stale-check", "--bogus"], None, raw='{"hook_event_name": "UserPromptSubmit"}')
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        self.assertEqual(self._run(["stale-check", "--event", "nope"], None, raw=""), {})
+
+    def test_t12_budget_timeout(self):
+        proj = self._plain_proj()
+        real = shutil.which("git")
+        bindir = self.tmp / "fakebin"
+        bindir.mkdir()
+        (bindir / "git").write_text(f'#!/bin/sh\nsleep 30\nexec "{real}" "$@"\n', encoding="utf-8")
+        (bindir / "git").chmod(0o755)
+        env = {"PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        for args in (["stale-check", "--event", "prompt"], ["stale-check", "--event", "tool"], ["baseline"]):
+            t0 = time.monotonic()
+            out = self._run(args, {"session_id": "s12", "cwd": str(proj), "tool_input": {"file_path": "/x"}},
+                            extra_env=env)
+            self.assertLess(time.monotonic() - t0, 3 + 2.5, out)
+            hs = out["hookSpecificOutput"]
+            self.assertTrue(hs["additionalContext"].startswith("GUARD_ERROR=timeout"), out)
+            self.assertNotIn("permissionDecision", hs)
+            self.assertNotIn("systemMessage", out)
+
+    def test_t13_non_git_dir(self):
+        proj = self._plain_proj()
+        self._baseline("s13", proj)
+        self.assertNotIn(rg.GITLINK_KEY, json.loads(self._bfile("s13").read_text(encoding="utf-8"))["fp"])
+        (proj / "CLAUDE.local.md").write_text("new local\n", encoding="utf-8")
+        self.assertStale(self._prompt("s13", proj), "CLAUDE.local.md")
+        self.assertDeny(self._tool("s13", proj, proj / "f.txt"))
+
+    def test_t14_missing_session_id(self):
+        proj = self._plain_proj()
+        self.assertEqual(self._baseline("", proj), {})
+        p = {"cwd": str(proj), "tool_input": {"file_path": str(proj / "f.txt")}}
+        self.assertEqual(self._run(["baseline"], p), {})
+        self.assertEqual(self._run(["stale-check", "--event", "prompt"], p), {})
+        self.assertEqual(self._run(["stale-check", "--event", "tool"], p), {})
+        self.assertEqual(self._run(["stale-check", "--event", "tool"], {}), {})
+        self.assertEqual(self._run(["stale-check", "--event", "tool"], {"session_id": "../../x", "cwd": str(proj)}),
+                         {})
+        self.assertFalse((self.cfg / "state").exists())
+
+    def test_t15_old_baselines_cleaned(self):
+        proj = self._plain_proj()
+        d = self.cfg / "state" / "amr-sessions"
+        d.mkdir(parents=True)
+        old, recent = d / "old.json", d / "recent.json"
+        for p, days in ((old, 91), (recent, 10)):
+            p.write_text("{}", encoding="utf-8")
+            t = time.time() - days * 86400
+            os.utime(p, (t, t))
+        self._baseline("s15", proj)
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(self._bfile("s15").exists())
 
 
 if __name__ == "__main__":
