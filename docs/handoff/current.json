@@ -1,7 +1,82 @@
 {
   "schema_version": 1,
-  "written_at": {"utc": "2026-10-15T03:45:22Z", "america_new_york": "2026-10-14T23:45:22-0400"},
-  "repo": {"branch": "main", "base_head": "942efa027c922edc20c4f272cc419580a5408dec"},
-  "freeze": {"active": false, "main_path": null, "frozen_head": null},
-  "tasks": {}
+  "written_at": {
+    "utc": "2026-12-12T03:21:01Z",
+    "america_new_york": "2026-12-11T22:21:01-0500"
+  },
+  "repo": {
+    "branch": "main",
+    "base_head": "d8bc16d775c3a7002654ead5cc43bdd05ea27772"
+  },
+  "freeze": {
+    "active": false,
+    "main_path": null,
+    "frozen_head": null
+  },
+  "tasks": {
+    "amr-1211-compact": {
+      "plan": {
+        "file": "1211-agent-rules-compact-plan.html",
+        "sha": "4d116297bcd9d94051c6c2c783e6afe134c7e8d0"
+      },
+      "state": "running",
+      "state_changed_at": "2026-12-11T22:21:01-0500",
+      "state_reason": "隔离制作细则与入口，按验收结果推进。",
+      "owner": {
+        "session": "01a26829-3c63-76d2-be83-9af8f01613e4",
+        "host": "Hongzes-MacBook-Pro.local"
+      },
+      "depends_on": [],
+      "pre_handoff": [
+        {
+          "what": "条文覆盖、体积、同步与恢复",
+          "evidence": "待实施",
+          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/",
+          "status": "pending"
+        },
+        {
+          "what": "两端入口、按需读取与行为验证",
+          "evidence": "待实施",
+          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/",
+          "status": "pending"
+        },
+        {
+          "what": "获准范围内的实机试点、发布及新会话复核",
+          "evidence": "待授权",
+          "where": "/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/",
+          "status": "pending"
+        }
+      ],
+      "long_tail": [],
+      "running_handles": [],
+      "authorizations": [
+        {
+          "kind": "register",
+          "date": "2026-12-11",
+          "quote": "登记为已规划",
+          "scope": "只登记 planned，不构成开工令"
+        },
+        {
+          "kind": "go",
+          "date": "2026-12-11",
+          "quote": "好的启动",
+          "scope": "固定计划的隔离实施与验证"
+        },
+        {
+          "kind": "pilot-release",
+          "date": "2026-12-11",
+          "quote": "授权上述试点、恢复和两阶段发布",
+          "scope": "隔离通过后推 P。Mac Codex 软链与 Aspen Claude 通用块及正本路径行试点后恢复，通过才推 Q 并正式切换这两处，同步论文仓库通用块。保留钩子、并发、权限。"
+        }
+      ],
+      "pending_decisions": [],
+      "next_steps": [
+        {
+          "what": "隔离制作、验证、按序试点和发布",
+          "command": "git show 4d116297bcd9d94051c6c2c783e6afe134c7e8d0:1211-agent-rules-compact-plan.html",
+          "verdict_line": "LIVE=PASS"
+        }
+      ]
+    }
+  }
 }

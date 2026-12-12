@@ -1,0 +1,15 @@
+# Claude Code · 技能和工具
+
+## Skill 调用
+
+- **有集群访问的环境**：查集群账户占用（GPU / 内存 / CPU 配额余量、谁在用、我的 job、PENDING、分区全局 GPU 占用）**一律先调全局 skill `greatlakes-usage`**（本仓库 [`skills/greatlakes-usage/`](../../skills/greatlakes-usage/) 为其正本，安装到 `~/.claude/skills/`），不要手搓 `ssh` + `squeue` / `sacctmgr` 拼答案。
+- **无集群访问的环境**：没有集群账户可查，**禁止调用 `greatlakes-usage`**，也不得手搓 `ssh` + `squeue` / `sacctmgr` 去试探连接（`~/.ssh/config` 不存在，只会挂住或超时）；其余禁令见 `AGENTS.md` 第 8 条。用户问到集群时先说明当前环境无集群访问。工具不可用时如实说明，后续操作仍须在该任务授权与宿主权限内。
+- 提交作业、占位 job、建 ControlMaster、Okta 验证方式等一切集群操作细节，按 `AGENTS.md` 第 8 条以 [`greatlakes.md`](../../greatlakes.md) 为权威源，本文件不复述。
+- **发起 ssh 登录前必须先问用户用哪种验证方式**（6 位 TOTP 码填 `Okta passcode` prompt，或留空触发 push + 数字匹配），不要默认或复用上次选择。但先跑 `ssh -O check <SSH_HOST>`：ControlMaster 存活时直接复用、零认证，不必问。
+
+## 浏览器与跨工具
+
+- [第 26 条](../26.md)的电脑操作规则适用。先用已有连接器。需浏览时默认 Claude in Chrome，导航、开标签、点击及输入统一交独立 Opus。主会话可只读当前页。内置浏览器限用户点名或本项目 localhost，Chrome 不可用则报告并询问。电脑操作模型、权限及外发硬限制见[第 26 条](../26.md)及[第 30 条](../30.md)。
+- 经 Claude 调用 Codex 先读[第 39 条](../39.md)，AWS 上拒绝调用。使用已安装技能前按[第 29 条](../29.md)核同版源，禁止据旧技能触发旧流程。需要使用集群时，`greatlakes.md` 指适用项目根的对应文件，项目明确禁集群的环境不开探测。
+
+[迁移依据与历史记录](../../docs/decisions/legacy.md#claude-宿主专节)。
