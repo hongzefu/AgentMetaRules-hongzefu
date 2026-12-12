@@ -222,4 +222,35 @@ tmux new-session -d -s cc-staletest-2 … 同仓库，核对新基线为改后�
 
 <h2>七、留档与 commit 纪律</h2>
 <p>第 1 版 commitV1.73（<code>c2e62ae</code>）、第 2 版 commitV1.74（<code>f0b5ce5</code>）、第 3 版 commitV1.75（<code>dc50431</code>）、本版 commitV1.76。W1 子分支提交 <code>sub/SRF-1212: …</code>；合并提交 commitV1.77，提交信息含 PRE_MERGE_REVIEW、POST_MERGE_REVIEW、各轮 SOL_REVIEW（每轮一行）、OVERTHINK_REVIEW（如有）与已知局限。实施完成后在本文件末尾追加「实施结果」，不改写上文。文件名仍沿用第 1 版的 <code>1212-session-refresh-and-reverse-ssh-plan.html</code>（第 2 条：计划不改名；反向 SSH 已删）。</p>
+
+<h2 id="adjust">八、实施中调整（2026-12-12，开工后追加，不改写上文）</h2>
+<div class="warn"><b>⚠ 以下旧写法全部作废，以本节为准：</b>第一部分 A2 末段「钩子 timeout 10 秒，含 uv 启动」；第一部分五、验收表 STALE_LIVE 行「读回会话记录与屏幕」；第二部分一末尾的「三个钩子的完整配置」代码块（uv 写法）；第二部分四、runbook 的两个「# 4」代码块（「先快进正本并核对子命令」与「装钩子」，均为 uv 写法）。</div>
+<h3>1. 钩子命令（与合入后 rules/claude/startup.md 第 40–46 行逐字一致，&lt;CANON&gt; = 本机正本 clone 绝对路径）</h3>
+<pre>"SessionStart":  在现有项后追加一项（不替换现有 start 项）
+  {"hooks": [{"type": "command", "timeout": 10,
+    "command": "python3 &lt;CANON&gt;/scripts/repo_guard.py baseline || true"}]}
+"UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 10,
+    "command": "python3 &lt;CANON&gt;/scripts/repo_guard.py stale-check --event prompt || true"}]}]
+"PreToolUse": [{"matcher": "Edit|Write|NotebookEdit", "hooks": [{"type": "command", "timeout": 10,
+    "command": "python3 &lt;CANON&gt;/scripts/repo_guard.py stale-check --event tool || true"}]}]</pre>
+<p>理由：<code>uv</code> 启动失败（缓存锁、临时文件）退出 2，<code>UserPromptSubmit</code> 退出 2 会拦用户消息；脚本只用标准库，直接用 <code>python3</code>，<code>|| true</code> 保证启动器失败也退出 0。钩子 <code>timeout</code> 10 秒只含 <code>python3</code> 启动与脚本本身。依据：W1 合并前审查第一轮 blocking；第 40 条判定 must_fix。</p>
+<h3>2. 装前核对与读回</h3>
+<pre>git -C &lt;CANON&gt; pull --ff-only origin main
+python3 --version                                   # ≥ 3.10，且在钩子环境 PATH 上
+python3 &lt;CANON&gt;/scripts/repo_guard.py baseline -h &gt;/dev/null &amp;&amp; python3 &lt;CANON&gt;/scripts/repo_guard.py stale-check -h &gt;/dev/null &amp;&amp; echo SUBCMD_OK
+# 装后读回：SessionStart 2 项（原 start + baseline）、PostToolUse 1 项、UserPromptSubmit 1 项、PreToolUse 1 项；
+# 逐项核对 command 与上面逐字一致、PreToolUse matcher = Edit|Write|NotebookEdit、timeout = 10</pre>
+<h3>3. STALE_LIVE 取证</h3>
+<p>验收会话用 <code>claude --debug-file &lt;路径&gt;</code> 启动；<code>ctx</code> 以调试日志中该轮 <code>UserPromptSubmit</code> 的注入记录为准；<code>user_msg</code> 看屏幕；<code>deny</code> 看该次 Edit 的工具结果。注入的 additionalContext 不一定出现在会话记录与屏幕。</p>
+<h3>4. 其他</h3>
+<p>合并编号由 commitV1.77 顺延为 commitV1.78（<code>f34e8a3</code>）：另一会话已合入 commitV1.77（<code>899e487</code>，与本计划文件无交集）。W1-0 实测：<code>SUBAGENT_ID=same transcript=parent</code>（子代理钩子输入沿用父会话 session_id 与 transcript_path，另有 agent_id 字段），按 A2 陷阱③无需停下。</p>
+<h3>5. 审查判定与已知局限（W1）</h3>
+<pre>PRE_MERGE_REVIEW：SOL_REVIEW=FAIL findings=5 blocking=1 call=review-1212171048-2b88
+                  SOL_REVIEW=FAIL findings=6 blocking=1 call=review-1212171048-2b88.r1
+                  OVERTHINK_REVIEW=DONE round=0 must_fix=1 extreme=5 logic=0 judge=opus
+POST_MERGE_REVIEW：SOL_REVIEW=FAIL findings=2 blocking=1 call=review-1212172112-1500（即本节 1–3 与本判定流程）
+                  SONNET_REVIEW=FAIL findings=3 blocking=2（复审「八」初稿）→ SONNET_REVIEW=PASS findings=0 blocking=0（复审补全稿）
+                  OVERTHINK_REVIEW=DONE round=1 must_fix=0 extreme=0 logic=0 judge=opus
+                  base=899e487 tip=fe5f2c1 merge=f34e8a3 diff(tip,merge)=empty files=7(+1027/-3)</pre>
+<p>已知局限（round=0 判为极端，不修）：① 钩子环境 PATH 无 <code>python3</code> 时只放行、不出 GUARD_ERROR；② 正本 <code>rules/</code> 或 <code>skills/</code> 目录整体不可枚举、或仓库 HEAD 解析为非树对象时可能误判旧并拦 Edit（可恢复：开新会话或用 Bash）；③ 本地 <code>open</code>/<code>read</code> 阻塞时 3 秒预算管不住，由宿主 10 秒超时与 <code>|| true</code> 兜底放行；④ transcript 首条时间戳前超过 1 MB 时一直 <code>NO_BASELINE</code> 放行（本机 180 个 transcript 最多 2149 字节）；⑤ <code>@</code> 引用文件存在但不可读时每轮 GUARD_ERROR 放行、不判旧。</p>
 </main></body></html>
