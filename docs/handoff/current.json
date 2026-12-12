@@ -1,7 +1,26 @@
 {
   "schema_version": 1,
-  "written_at": {"utc": "2026-10-15T03:45:22Z", "america_new_york": "2026-10-14T23:45:22-0400"},
-  "repo": {"branch": "main", "base_head": "942efa027c922edc20c4f272cc419580a5408dec"},
+  "written_at": {"utc": "2026-12-12T03:11:18Z", "america_new_york": "2026-12-11T22:11:18-0500"},
+  "repo": {"branch": "main", "base_head": "f9a77600de97c3a160f862373a1f4c032e7c4089"},
   "freeze": {"active": false, "main_path": null, "frozen_head": null},
-  "tasks": {}
+  "tasks": {
+    "amr-1211-compact": {
+      "plan": {"file": "1211-agent-rules-compact-plan.html", "sha": null},
+      "state": "planned",
+      "state_changed_at": "2026-12-11T22:11:18-0500",
+      "state_reason": "仅登记精简方案。未授权实施，未安装候选规则。",
+      "owner": {"session": "", "host": "Hongzes-MacBook-Pro.local"},
+      "depends_on": [],
+      "pre_handoff": [
+        {"what":"条文覆盖、体积、同步与恢复","evidence":"待实施","where":"/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/","status":"pending"},
+        {"what":"两端入口、按需读取与行为验证","evidence":"待实施","where":"/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/","status":"pending"},
+        {"what":"获准范围内的实机试点、发布及新会话复核","evidence":"待授权","where":"/Users/hongzefu/code/AgentMetaRules-hongzefu/docs/1211-rule-compaction/","status":"pending"}
+      ],
+      "long_tail": [],
+      "running_handles": [],
+      "authorizations": [{"kind":"register","date":"2026-12-11","quote":"登记为已规划","scope":"只登记 planned，不构成开工令"}],
+      "pending_decisions": ["是否认可完整方案并授权实施，试点、恢复和发布范围须另行明确"],
+      "next_steps": [{"what":"收到开工令后固定获批计划提交，先独立审查","command":"git log -1 --format=%H -- 1211-agent-rules-compact-plan.html","verdict_line":"PLAN_CONSISTENCY_REVIEW=PASS"}]
+    }
+  }
 }
