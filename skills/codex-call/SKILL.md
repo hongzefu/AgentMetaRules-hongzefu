@@ -80,8 +80,10 @@ cc run --role build --prompt <任务文件> --cwd <worktree 绝对路径> --out 
 cc run --role build --prompt <p> --cwd <worktree> --out <o> --detach   # 之后 cc collect，同样报 BUILD_SCOPE
 # build 审查不过：续接同一会话续改（新提示词写审查 finding 与旧 TIP）
 cc resume --call <o>/<编号>/call.json --prompt <修改意见文件>
-# 事后复核（build 报已存的 BUILD_SCOPE）
-cc verify --call <o>/<编号>/call.json [--turn n]
+# 复核续改轮：判定行里的 <编号>.r<n> 对应 --turn n；省略 --turn 时只复核首轮（第 0 轮）
+cc verify --call <o>/<编号>/call.json --turn <n>
+# 事后复核首轮（build 报已存的 BUILD_SCOPE）
+cc verify --call <o>/<编号>/call.json
 # 交互界面取完结果后关会话（不要直接 tmux kill-session）
 cc close --call <o>/<编号>/call.json
 ```
