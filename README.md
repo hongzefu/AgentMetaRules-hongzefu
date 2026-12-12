@@ -31,6 +31,7 @@ hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具
 | [`templates/CLAUDE.global.md`](templates/CLAUDE.global.md) | 新机器全局 `CLAUDE.md` 骨架（2026-10-16）：「本机专属」占位清单 + `common-global` 空标记块；复制到 `$CLAUDE_CONFIG_DIR/CLAUDE.md`，填本机专属后 `apply --repo global-claude` |
 | [`templates/CLAUDE.global.macbook.md`](templates/CLAUDE.global.macbook.md) | MacBook 全局 `~/.claude/CLAUDE.md` 骨架：macOS 单机、无集群、`brew install tmux` 等本机专属 + `common-global` 空标记块（2026-10-16 改为标记块接入；此前自包含抄录的 uv / tmux / Monitor 三块已并入 `CLAUDE.global.md`） |
 | [`templates/review_scope.md`](templates/review_scope.md) | 审查范围声明（`AGENTS.md` 第 41 条，2026-12-06）：派任何审查者时原样附在提示词末尾 |
+| [`templates/codex_call_header_build.md`](templates/codex_call_header_build.md) | `scripts/codex_call.py` build 角色的固定头（`AGENTS.md` 第 39 条，2026-12-11）：Sol 以 Auto Mode 在独立 worktree 里写代码、短测、`sub/` 提交，不 push 不合并；交付格式末行 `DEV_ACCEPT=PASS\|FAIL` |
 | [`docs/sources.md`](docs/sources.md) | 溯源：每条规则来自哪个仓库的哪一节；日期沿革表 |
 | [`docs/merge-decisions.md`](docs/merge-decisions.md) | 四仓库版本冲突与机制取舍（A–R）与口径统一清单 |
 | [`docs/excluded.md`](docs/excluded.md) | 明确不收的项目专属内容（按仓库列） |
@@ -74,7 +75,7 @@ hongzefu 名下所有仓库通用 agent 工作规则的**单一真源**。与具
 2. 复制 [`templates/CLAUDE.global.md`](templates/CLAUDE.global.md)（MacBook 用 [`templates/CLAUDE.global.macbook.md`](templates/CLAUDE.global.macbook.md)）到 `$CLAUDE_CONFIG_DIR/CLAUDE.md`，填「本机专属」；已有全局文件则把原内容整理进「本机专属」、追加空标记块。然后 `uv run --no-project python scripts/sync_rules.py apply --repo global-claude`，再 `check --repo global-claude` 看 `SYNC_SUMMARY=PASS`。
 3. 全局 `settings.json` 按 [`CLAUDE.md`](CLAUDE.md)「Workflow」节写入两个并发变量与 `worktree.baseRef: "head"`，按「hook 配置」节只合并 `hooks` 段、挂 `SessionStart`／`PostToolUse` 两个 hook（命令里的 `<本机正本 clone>` 改成本机 clone 路径），写后读回校验 JSON；2026-10-19 起不再挂 15 分钟统计 hook；有集群访问的机器再装 `skills/greatlakes-usage/`。
 4. 安装全局 skill `codex-call`（`AGENTS.md` 第 39 条；第 35 条允许把正本 `skills/` 装到全局 skills 目录）：`G="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/codex-call"; install -d "$G" && install -m 0644 skills/codex-call/SKILL.md "$G/SKILL.md" && cmp skills/codex-call/SKILL.md "$G/SKILL.md"`，`cmp` 无输出即一致；正本更新 skill 后重新安装。AWS 机器（`sync-targets.json` 本机条目带 `"_env": "aws"`）不装、不用。
-5. 非 AWS 机器上跑一次 `uv run --no-project python scripts/codex_call.py models`，看 `CODEX_MODELS=PASS sol=<m> astra=<m> luna=<m> cli=<版本>`；再按 [`docs/claude-calls-codex.md`](docs/claude-calls-codex.md) 对 review、think、explore、draw、chat、operate 六个角色各跑一次最小任务冒烟，每个角色都要有 `CODEX_CALL=PASS`（交互界面角色经 `collect` 得 `CODEX_COLLECT=PASS`）后才在该机器启用第 39 条。
+5. 非 AWS 机器上跑一次 `uv run --no-project python scripts/codex_call.py models`，看 `CODEX_MODELS=PASS sol=<m> astra=<m> luna=<m> cli=<版本>`；再按 [`docs/claude-calls-codex.md`](docs/claude-calls-codex.md) 对 review、think、explore、draw、chat、operate、build 七个角色各跑一次最小任务冒烟（build 在临时仓库的独立 worktree 里跑，另须 `BUILD_SCOPE=PASS`），每个角色都要有 `CODEX_CALL=PASS`（交互界面角色经 `collect` 得 `CODEX_COLLECT=PASS`）后才在该机器启用第 39 条。
 
 ## 维护规则
 

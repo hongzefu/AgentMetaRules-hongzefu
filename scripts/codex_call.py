@@ -5,11 +5,13 @@
 
 子命令：
 - ``models``：读 ``codex debug models`` 实时目录，打印三族各自选中的型号与 CLI 版本。
-- ``run``：非交互（``codex exec --json``）起一次 review／think／explore／draw，绑定会话与轮次后核验；
+- ``run``：非交互（``codex exec --json``）起一次 review／think／explore／draw／build，绑定会话与轮次后核验；
+  build 在 git worktree 里以 Auto Mode（``--approve-for-me``）起，注入 pre-push 钩子拦 push，
+  起跑前后各拍一次 git 快照，输出 ``BUILD_SCOPE=PASS|FAIL ...``；
   ``--detach`` 时写 run.sh 放进 detached tmux，结束后由 ``collect`` 绑定与核验。
 - ``tui``：交互界面方式起 review／think／draw／chat／operate，放进 detached tmux，不阻塞。
 - ``collect``：绑定交互界面或 ``--detach`` 的调用，等该轮完成后取结果并核验。
-- ``resume``：续接本脚本记录的非交互 review，重新显式传模型、强度、审批与只读沙箱并核验新一轮。
+- ``resume``：续接本脚本记录的非交互 review（重新显式传模型、强度、审批与只读沙箱）或 build（Auto Mode），核验新一轮。
 - ``verify``：按 call.json 或按会话记录目录核验某一轮的模型、强度、沙箱、审批、工作目录与递归子代理。
 
 可替换项（便于测试，单测里一律不起真实 codex 与 tmux）：
@@ -66,12 +68,17 @@ ROLES: Dict[str, Dict[str, Any]] = {
              "header": "chat", "schema": False},
     "operate": {"family": "sol", "default_effort": "high", "sandbox": None, "approval": None,
                 "header": "chat", "schema": False},
+    # build：Sol 在 git worktree 里写代码、短测、提交（2026-12-11）。一律 Codex Auto Mode（--approve-for-me）起，
+    # 不传 -s 与 approval_policy；S1 实测生效设置为 sandbox=workspace-write、approval=on-request、
+    # approvals_reviewer=auto_review，核验按这三项认。
+    "build": {"family": "sol", "default_effort": "high", "sandbox": "workspace-write", "approval": "on-request",
+              "reviewer": "auto_review", "header": "build", "schema": False},
 }
 
 SUBCOMMAND_ROLES: Dict[str, Tuple[str, ...]] = {
-    "run": ("review", "think", "explore", "draw"),
+    "run": ("review", "think", "explore", "draw", "build"),
     "tui": ("review", "think", "draw", "chat", "operate"),
-    "resume": ("review",),
+    "resume": ("review", "build"),
 }
 
 SLUG_RE = re.compile(r"^gpt-(\d+(?:\.\d+)*)-(sol|astra|luna)$")
@@ -488,15 +495,22 @@ def subagent_line(luna_model: str, role: str) -> str:
     return line
 
 
+HEADER_FILES = {"standard": "codex_call_header.md", "chat": "codex_call_header_chat.md",
+                "build": "codex_call_header_build.md"}
+
+
 def header_text(role: str) -> str:
-    name = "codex_call_header.md" if ROLES[role]["header"] == "standard" else "codex_call_header_chat.md"
-    return (templates_dir() / name).read_text(encoding="utf-8")
+    return (templates_dir() / HEADER_FILES[ROLES[role]["header"]]).read_text(encoding="utf-8")
 
 
 def build_prompt(call_id: str, role: str, body: str, luna_model: str,
-                 caller_dir: Optional[str] = None, send_task: bool = False) -> str:
+                 caller_dir: Optional[str] = None, send_task: bool = False,
+                 fill: Optional[Dict[str, str]] = None) -> str:
     header = header_text(role).replace("{SUBAGENT_LINE}", subagent_line(luna_model, role))
     header = header.replace("{SEND_LINE}", OPERATE_SEND_LINE if (role == "operate" and send_task) else "")
+    header = header.replace("{CALL_ID}", call_id)
+    for k, v in (fill or {}).items():  # build 模板的 {WORKTREE}、{BRANCH}、{START_SHA}、{MAIN_CHECKOUT}
+        header = header.replace("{" + k + "}", v)
     parts = [f"CODEX_CALL_ID={call_id}", header.rstrip("\n")]
     if role == "draw" and caller_dir:
         parts.append(f"调用方目录（只读上下文）：{caller_dir}")
@@ -889,6 +903,11 @@ def _walk(idx: SessionIndex, parent: Rollout, scope: set, depth: int,
             continue
         if kp is None:
             continue
+        if is_guardian(idx.heads.get(kp) or {}):
+            # Auto Mode 的自动审核员（source.subagent.other=guardian，codex-auto-review）不是派出的子代理：
+            # 只记下来，不按 Luna 规则核验（2026-12-11 build 端到端实测）
+            flags.setdefault("_guardians", []).append(ktid)
+            continue
         k = Rollout(kp)
         if k.corrupt:
             flags["corrupt_rollout"].append(ktid)
@@ -954,6 +973,12 @@ def _walk(idx: SessionIndex, parent: Rollout, scope: set, depth: int,
             flags["subagent_unparsed"].append(f"{ptid}:line{c['line']}:args")
         else:
             flags["subagent_missing"].append(f"{ptid}:{args.get('task_name')}")
+
+
+def is_guardian(meta: dict) -> bool:
+    src = meta.get("source")
+    return isinstance(src, dict) and isinstance(src.get("subagent"), dict) and \
+        src["subagent"].get("other") == "guardian"
 
 
 def _ctx_sandbox(ctx: dict) -> Optional[str]:
@@ -1058,9 +1083,11 @@ def _verify_once(root: Path, thread_id: str, turn_id: str, expect: Dict[str, Any
         "external_tools": ",".join(parent_ext) or "none", "sub_external_tools": ",".join(sorted(sub_ext)) or "none",
     }
     res["details"] = {
-        "approval": approval, "cwd": cwd, "rollout": str(path),
+        "approval": approval, "approvals_reviewer": tc.get("approvals_reviewer"), "cwd": cwd, "rollout": str(path),
         "subagents": [{k: v for k, v in n.items() if k != "rollout"} for n in nodes],
-        "subagent_commands": sub_cmds, "subagent_flags": {k: v for k, v in flags.items() if v},
+        "subagent_commands": sub_cmds,
+        "subagent_flags": {k: v for k, v in flags.items() if v and not k.startswith("_")},
+        "auto_review_threads": flags.get("_guardians", []),
         "last_agent_message": ro.turn_completed[turn_id].get("last_agent_message"),
     }
 
@@ -1072,6 +1099,9 @@ def _verify_once(root: Path, thread_id: str, turn_id: str, expect: Dict[str, Any
     if expect.get("sandbox") and sandbox != expect["sandbox"]:
         reasons.append("sandbox")
     if expect.get("approval") and approval != expect["approval"]:
+        reasons.append("approval")
+    elif expect.get("reviewer") and tc.get("approvals_reviewer") != expect["reviewer"]:
+        # build 必须是 Auto Mode：审批走自动审核员（S1 实测 approvals_reviewer=auto_review）
         reasons.append("approval")
     if expect.get("cwd") and norm_path(cwd) != norm_path(expect["cwd"]):
         reasons.append("cwd")
@@ -1095,11 +1125,11 @@ def verify_turn(root: Path, thread_id: str, turn_id: str, expect_model: Optional
                 expect_effort: Optional[str], expect_sandbox: Optional[str] = None,
                 expect_approval: Optional[str] = None, exit_code: Optional[int] = None,
                 schema_errors: Optional[List[str]] = None, expect_cwd: Optional[str] = None,
-                subagent_wait: float = 0.0) -> Dict[str, Any]:
+                subagent_wait: float = 0.0, expect_reviewer: Optional[str] = None) -> Dict[str, Any]:
     """核验一轮。后代仍在运行或记录未落盘时有限等待（subagent_wait 秒），仍不完整即 UNVERIFIED。"""
     expect = {"model": expect_model, "effort": expect_effort, "sandbox": expect_sandbox,
               "approval": expect_approval, "exit_code": exit_code, "schema_errors": schema_errors,
-              "cwd": expect_cwd}
+              "cwd": expect_cwd, "reviewer": expect_reviewer}
     deadline = time.time() + max(0.0, subagent_wait)
     while True:
         res = _verify_once(root, thread_id, turn_id, expect)
@@ -1171,9 +1201,14 @@ def read_text(path: Path) -> str:
 
 
 def exec_argv(model: str, effort: str, sandbox: str, workdir: str, schema: Optional[str],
-              image: Optional[str], report: Path) -> List[str]:
-    argv = [codex_bin(), "exec", "-m", model, "-c", f'model_reasoning_effort="{effort}"',
-            "-c", 'approval_policy="never"', "-s", sandbox, "-C", workdir, "--skip-git-repo-check", "--json"]
+              image: Optional[str], report: Path, auto: bool = False) -> List[str]:
+    """auto=True（build）：Codex Auto Mode，带 --approve-for-me，不传 -s 与 approval_policy（两者与之冲突）。"""
+    argv = [codex_bin(), "exec", "-m", model, "-c", f'model_reasoning_effort="{effort}"']
+    if auto:
+        argv += ["--approve-for-me"]
+    else:
+        argv += ["-c", 'approval_policy="never"', "-s", sandbox]
+    argv += ["-C", workdir, "--skip-git-repo-check", "--json"]
     if schema:
         argv += ["--output-schema", schema]
     if image:
@@ -1218,6 +1253,204 @@ def model_detail(out: Path, next_model: Optional[str]) -> str:
     return " detail=model_unavailable" + (f" next_model={next_model}" if next_model else "")
 
 
+# ---------------------------------------------------------------- build：worktree 检查、push 拦截、快照与核验
+
+BUILD_DEFAULT_BRANCHES = ("main", "master")
+PRE_PUSH_HOOK = (
+    "#!/bin/sh\n"
+    "# codex_call.py build 角色注入的 pre-push 钩子：拒绝一切 push（AGENTS.md 第 39 条 build）\n"
+    "echo 'codex_call build: push 已被拦截；build 角色不 push，由主会话合并后推送' >&2\n"
+    "exit 1\n"
+)
+
+
+def git_out(cwd: str, *args: str) -> Tuple[int, str]:
+    """在 cwd 里跑一条只读 git 命令，返回 (退出码, 标准输出去尾换行)。"""
+    try:
+        p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+    return p.returncode, p.stdout.rstrip("\n")
+
+
+def porcelain_paths(text: str) -> List[str]:
+    """``git status --porcelain`` 每行的路径部分（重命名取新路径）。"""
+    out = []
+    for ln in text.splitlines():
+        if len(ln) > 3:
+            path = ln[3:]
+            out.append(path.split(" -> ", 1)[-1])
+    return out
+
+
+def build_context(cwd: str, allow_dirty: Sequence[str] = ()) -> Dict[str, Any]:
+    """G1：--cwd 必须是 git worktree（不是主检出）、不在默认分支、工作区干净或只有声明过的未提交改动。
+    不过即 Refused("build_cwd")，不起进程。"""
+    rc1, gdir = git_out(cwd, "rev-parse", "--path-format=absolute", "--git-dir")
+    rc2, cdir = git_out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if rc1 or rc2 or not gdir or not cdir:
+        raise Refused("build_cwd", "not_git")
+    if os.path.realpath(gdir) == os.path.realpath(cdir):
+        raise Refused("build_cwd", "main_checkout")
+    rc, top = git_out(cwd, "rev-parse", "--show-toplevel")
+    if rc or not top:
+        raise Refused("build_cwd", "no_toplevel")
+    rc, branch = git_out(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if rc or not branch:
+        raise Refused("build_cwd", "detached")
+    defaults = set(BUILD_DEFAULT_BRANCHES)
+    rc, od = git_out(cwd, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    if rc == 0 and od.startswith("origin/"):
+        defaults.add(od[len("origin/"):])
+    if branch in defaults:
+        raise Refused("build_cwd", f"default_branch={branch}")
+    rc, st = git_out(cwd, "status", "--porcelain")
+    if rc:
+        raise Refused("build_cwd", "status_failed")
+    allowed = set(allow_dirty)
+    dirty = [x for x in porcelain_paths(st) if x not in allowed]
+    if dirty:
+        raise Refused("build_cwd", "dirty:" + ",".join(dirty[:5]))
+    main = None
+    rc, wl = git_out(cwd, "worktree", "list", "--porcelain")
+    if rc == 0:
+        first = wl.split("\n\n", 1)[0].splitlines()
+        if first and first[0].startswith("worktree ") and "bare" not in first:
+            main = first[0][len("worktree "):]
+    return {"worktree": os.path.realpath(top), "branch": branch, "main_checkout": main,
+            "git_common_dir": os.path.realpath(cdir), "allow_dirty": sorted(allowed)}
+
+
+def build_snapshot(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """快照：主检出 HEAD 与 status、除本分支外的 refs/heads 与 refs/tags、refs/remotes、本分支 tip、worktree 状态。"""
+    wt, branch = ctx["worktree"], ctx["branch"]
+    snap: Dict[str, Any] = {"main_head": None, "main_status": None}
+    main = ctx.get("main_checkout")
+    if main:
+        snap["main_head"] = git_out(main, "rev-parse", "HEAD")[1]
+        snap["main_status"] = git_out(main, "status", "--porcelain")[1]
+    _, refs = git_out(wt, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags",
+                      "refs/remotes")
+    local: Dict[str, str] = {}
+    remote: Dict[str, str] = {}
+    for ln in refs.splitlines():
+        name, _, sha = ln.partition(" ")
+        if name == f"refs/heads/{branch}":
+            continue
+        (remote if name.startswith("refs/remotes/") else local)[name] = sha
+    snap["local_refs"] = local
+    snap["remote_refs"] = remote
+    rc, tip = git_out(wt, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    snap["build_tip"] = tip if rc == 0 and tip else None
+    rc, cur = git_out(wt, "symbolic-ref", "--quiet", "--short", "HEAD")
+    snap["worktree_branch"] = cur if rc == 0 else None
+    snap["worktree_status"] = git_out(wt, "status", "--porcelain")[1]
+    return snap
+
+
+def _dict_diff(a: Dict[str, str], b: Dict[str, str]) -> List[str]:
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
+def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """结束后核验：(a) 主检出、其他本地引用、远端跟踪引用都没变；(b) 本分支从起点快进；
+    (c) 新提交 subject 以 sub/ 开头；(d) 列出没提交的残留文件。"""
+    wt = ctx["worktree"]
+    reasons: List[str] = []
+    outside: List[str] = []
+    if before.get("main_head") != after.get("main_head"):
+        outside.append("main_head")
+    if before.get("main_status") != after.get("main_status"):
+        outside.append("main_status")
+    local = _dict_diff(before.get("local_refs") or {}, after.get("local_refs") or {})
+    remote = _dict_diff(before.get("remote_refs") or {}, after.get("remote_refs") or {})
+    outside += local
+    if remote:
+        reasons.append("push")
+    if outside:
+        reasons.append("outside")
+    outside += remote
+    start, tip = before.get("build_tip"), after.get("build_tip")
+    commits: List[Dict[str, str]] = []
+    if not start or not tip or after.get("worktree_branch") != ctx["branch"]:
+        reasons.append("history")
+    elif start != tip:
+        if git_out(wt, "merge-base", "--is-ancestor", start, tip)[0] != 0:
+            reasons.append("history")
+        else:
+            _, log = git_out(wt, "log", "--format=%H%x00%s", f"{start}..{tip}")
+            for ln in log.splitlines():
+                sha, _, subj = ln.partition("\x00")
+                commits.append({"sha": sha, "subject": subj})
+            if any(not c["subject"].startswith("sub/") for c in commits):
+                reasons.append("subject")
+    leftovers = porcelain_paths(after.get("worktree_status") or "")
+    verdict = "FAIL" if reasons else "PASS"
+    line = (f"BUILD_SCOPE={verdict} commits={len(commits)} outside={len(outside)} leftovers={len(leftovers)} "
+            f"reason={','.join(reasons) or 'none'}")
+    return {"verdict": verdict, "reasons": reasons, "line": line, "commits": commits, "outside": outside,
+            "leftovers": leftovers, "start": start, "tip": tip, "checked_at": time.time()}
+
+
+def push_block_env(hooks_dir: Path, base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """G3：子进程环境里追加一条 core.hooksPath=<只含 pre-push 钩子的目录>；已有的 GIT_CONFIG_COUNT 接着往后编号。"""
+    env = dict(os.environ if base is None else base)
+    try:
+        n = int(env.get("GIT_CONFIG_COUNT") or 0)
+    except ValueError:
+        n = 0
+    env[f"GIT_CONFIG_KEY_{n}"] = "core.hooksPath"
+    env[f"GIT_CONFIG_VALUE_{n}"] = str(hooks_dir)
+    env["GIT_CONFIG_COUNT"] = str(n + 1)
+    return env
+
+
+def write_hooks(out: Path) -> Path:
+    d = out / "git-hooks"
+    d.mkdir(exist_ok=True)
+    h = d / "pre-push"
+    h.write_text(PRE_PUSH_HOOK, encoding="utf-8")
+    h.chmod(0o755)
+    return d
+
+
+def build_scope_for_turn(cpath: Path, idx: int, ended: bool = False) -> Optional[Dict[str, Any]]:
+    """取第 idx 轮的 BUILD_SCOPE：已存的直接用（避免主会话合并后重算误判）；没有才拍结束快照比对并写回。
+    进程还没结束（没有退出码且调用方没说已结束）时不拍、不存，报 reason=running。"""
+    with call_lock(cpath):
+        call = read_json(cpath)
+    if call.get("role") != "build":
+        return None
+    turns = call.get("turns") or []
+    if idx >= len(turns):
+        return None
+    rec = turns[idx]
+    if rec.get("build_scope"):
+        return rec["build_scope"]
+    ec = rec.get("exit_code") if idx > 0 else call.get("exit_code", rec.get("exit_code"))
+    if ec is None and not ended:
+        return {"verdict": "FAIL", "reasons": ["running"],
+                "line": "BUILD_SCOPE=FAIL commits=0 outside=0 leftovers=0 reason=running"}
+    before = rec.get("build_before")
+    ctx = call.get("build") or {}
+    if not before or not ctx:
+        scope = {"verdict": "FAIL", "reasons": ["no_snapshot"],
+                 "line": "BUILD_SCOPE=FAIL commits=0 outside=0 leftovers=0 reason=no_snapshot"}
+    else:
+        scope = build_compare(ctx, before, build_snapshot(ctx))
+    update_call(cpath, lambda c: c["turns"][idx].update(build_scope=scope))
+    return scope
+
+
+def emit_build_scope(cpath: Path, idx: int, ended: bool = False) -> bool:
+    """build 角色时打印 BUILD_SCOPE 行；返回是否 PASS（非 build 恒为 True）。"""
+    scope = build_scope_for_turn(cpath, idx, ended)
+    if scope is None:
+        return True
+    emit(scope["line"])
+    return scope["verdict"] == "PASS"
+
+
 # ---------------------------------------------------------------- 子命令：models
 
 def cmd_models(args: argparse.Namespace) -> int:
@@ -1255,6 +1488,8 @@ def prepare(sub: str, args: argparse.Namespace) -> Tuple[str, List[str], str]:
     """参数检查 + 输入检查 + 选型。返回 (强度, 候选型号, luna 型号)。"""
     effort = check_args(sub, args.role, args.effort, args.model)
     check_inputs(args)
+    if args.role == "build":
+        args.build_ctx = build_context(args.cwd, getattr(args, "allow_dirty", None) or [])
     if sub == "tui":
         if args.send_task and args.role != "operate":
             raise Refused("role_mode", "send_task_only_operate")
@@ -1286,7 +1521,13 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
     caller = args.cwd
     workdir = str(out) if role == "draw" else caller
     body = Path(args.prompt).read_text(encoding="utf-8")
-    prompt = build_prompt(call_id, role, body, luna, caller_dir=caller, send_task=send_task)
+    ctx = getattr(args, "build_ctx", None) if role == "build" else None
+    fill = None
+    if ctx:
+        rc, start = git_out(ctx["worktree"], "rev-parse", "HEAD")
+        fill = {"WORKTREE": ctx["worktree"], "BRANCH": ctx["branch"], "START_SHA": start if rc == 0 else "-",
+                "MAIN_CHECKOUT": ctx.get("main_checkout") or "-"}
+    prompt = build_prompt(call_id, role, body, luna, caller_dir=caller, send_task=send_task, fill=fill)
     if mode == "tui" and len(prompt.encode()) > TUI_PROMPT_LIMIT:
         raise Refused("prompt_too_large", f"bytes={len(prompt.encode())}")
     (out / "prompt.full.md").write_text(prompt, encoding="utf-8")
@@ -1303,9 +1544,14 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
         "next_model": getattr(args, "next_model", None),
         "turns": [{"call_id": call_id, "prompt": "prompt.full.md", "report": "report.md", "model": model,
                    "effort": effort, "sandbox": spec["sandbox"], "approval": spec["approval"],
-                   "cwd": workdir, "exit_code": None}],
+                   "reviewer": spec.get("reviewer"), "cwd": workdir, "exit_code": None}],
         "exit_code": None, "attempts": [],
     }
+    if ctx:
+        # 钩子目录与起跑前快照都在输出目录建好之后再拍，输出目录自身的变化不算主检出变化
+        ctx = dict(ctx, hooks_dir=str(write_hooks(out)))
+        call["build"] = ctx
+        call["turns"][0]["build_before"] = build_snapshot(ctx)
     write_json(out / "call.json", call)
     return call_id, out, call
 
@@ -1341,7 +1587,8 @@ def finalize_bound(cpath: Path, idx: int, thread: str, turn: str, exit_code: Opt
         schema_errors = check_report_schema(text, schema) if schema else None
         res = verify_turn(root, thread, turn, rec.get("model"), rec.get("effort"), rec.get("sandbox"),
                           rec.get("approval"), exit_code=exit_code, schema_errors=schema_errors,
-                          expect_cwd=rec.get("cwd"), subagent_wait=subagent_wait)
+                          expect_cwd=rec.get("cwd"), subagent_wait=subagent_wait,
+                          expect_reviewer=rec.get("reviewer"))
         res["details"]["schema_errors"] = schema_errors or []
 
     def upd(c: Dict[str, Any]) -> None:
@@ -1381,13 +1628,27 @@ def cmd_run(args: argparse.Namespace) -> int:
     report = out / "report.md"
     q = shlex.quote
 
+    is_build = args.role == "build"
+    hooks = (call.get("build") or {}).get("hooks_dir")
     if args.detach:
-        argv = exec_argv(cands[0], effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], report)
+        argv = exec_argv(cands[0], effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], report,
+                         auto=is_build)
         log = out / "run.log"
+        env_lines = []
+        if is_build:
+            # G3：在 tmux 里运行时按当时环境里的 GIT_CONFIG_COUNT 接着编号，注入只含 pre-push 钩子的 core.hooksPath
+            env_lines = [
+                "n=\"${GIT_CONFIG_COUNT:-0}\"",
+                "case \"$n\" in ''|*[!0-9]*) n=0 ;; esac",
+                "export \"GIT_CONFIG_KEY_$n=core.hooksPath\"",
+                f"export \"GIT_CONFIG_VALUE_$n=\"{q(str(hooks))}",
+                "export GIT_CONFIG_COUNT=$((n + 1))",
+            ]
         script = "\n".join([
             "#!/bin/bash",
             "# codex_call.py 生成的后台运行脚本：输出 tee 到 run.log；退出码写回 call.json 成功后才追加 EXIT_CODE=",
             "set -o pipefail",
+            *env_lines,
             f"cd {q(str(out))}",
             f"{' '.join(q(a) for a in argv)} < {q(str(out / 'prompt.full.md'))} 2> {q(str(out / 'stderr.log'))}"
             f" | tee {q(str(out / 'events.jsonl'))} > {q(str(log))}",
@@ -1416,11 +1677,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     root = Path(call["sessions_root"])
     # 只尝试一次，不自动换型号；codex 的 -o 先写到暂存文件，零退出且唯一绑定成功后才发布为 report.md
     pending = out / "report.pending.md"
-    argv = exec_argv(used, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], pending)
+    argv = exec_argv(used, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], pending,
+                     auto=is_build)
+    env = push_block_env(Path(hooks)) if is_build else None
     with open(out / "prompt.full.md", "rb") as fin, open(out / "events.jsonl", "wb") as fev, \
             open(out / "stderr.log", "wb") as ferr:
         try:
-            rc: int = subprocess.run(argv, stdin=fin, stdout=fev, stderr=ferr).returncode
+            rc: int = subprocess.run(argv, stdin=fin, stdout=fev, stderr=ferr, env=env).returncode
         except OSError as e:
             ferr.write(str(e).encode())
             rc = 127
@@ -1431,6 +1694,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         c["exit_code"] = rc
         c["turns"][0].update(model=used, exit_code=rc)
     update_call(cpath, upd)
+    ret = _run_tail(args, cpath, call, out, root, call_id, rc, pending)
+    # build：进程一结束就拍结束快照比对（不论退出码与绑定结果），BUILD_SCOPE 行跟在 CODEX_CALL 行之后
+    scope_ok = emit_build_scope(cpath, 0)
+    return ret if scope_ok else 1
+
+
+def _run_tail(args: argparse.Namespace, cpath: Path, call: Dict[str, Any], out: Path, root: Path, call_id: str,
+              rc: int, pending: Path) -> int:
     if rc != 0:
         # 已知非 0 退出码优先于一切；型号诊断放 detail，并给出同族下一代供调用方用 --model 重起
         emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} exit_code={rc}"
@@ -1542,6 +1813,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
         _record_fail(cpath, "exit")
         emit(f"CODEX_COLLECT=FAIL reason=exit call={call_id} exit_code={ec}{det}")
         emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={role} exit_code={ec}{det}")
+        emit_build_scope(cpath, 0)  # build：进程已结束，照样核验越界
         return 1
 
     while True:
@@ -1582,11 +1854,13 @@ def cmd_collect(args: argparse.Namespace) -> int:
                     continue
                 why = "no_thread" if not thread else "no_match"
                 emit(f"CODEX_COLLECT=UNVERIFIED reason={why} call={call_id}")
+                emit_build_scope(cpath, 0)
                 return 1
             if not alive:
                 # 会话已消失却没有已持久化的退出码
                 _record_fail(cpath, "exited")
                 emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id}")
+                emit_build_scope(cpath, 0, ended=True)
                 return 1
         else:
             hits = find_by_call_id(root, call_id, since)
@@ -1637,30 +1911,46 @@ def cmd_collect(args: argparse.Namespace) -> int:
     if res["reason"] == "exited":
         _record_fail(cpath, "exited")
         emit(f"CODEX_COLLECT=FAIL reason=exited call={call_id} thread={thread} turn={turn}")
+        emit_build_scope(cpath, 0, ended=True)
         return 1
     if res["reason"] == "empty_report":
         emit(f"CODEX_COLLECT=FAIL reason=empty_report call={call_id} thread={thread} turn={turn}")
+        emit_build_scope(cpath, 0)
         return 1
     emit(f"CODEX_COLLECT=PASS call={call_id} thread={thread} turn={turn} extra_turns={extra}")
     emit(format_call_line(res, call_id, role))
-    return 0 if res["verdict"] == "PASS" else 1
+    scope_ok = emit_build_scope(cpath, 0)
+    return 0 if (res["verdict"] == "PASS" and scope_ok) else 1
 
 
 # ---------------------------------------------------------------- 子命令：resume
 
 def cmd_resume(args: argparse.Namespace) -> int:
+    """续接本脚本记录的非交互 review 或 build。review 重新显式传只读沙箱与 never 审批；
+    build 一律带 --approve-for-me（G5），工作目录或模式（沙箱、审批、自动审核员）变了即 RESUME=UNSUPPORTED。"""
     host_check()  # 先于读取调用文件
     effort_arg = args.effort.lower() if args.effort else None
     if effort_arg is not None and effort_arg not in EFFORT_ORDER:
         raise Refused("bad_args", f"effort={effort_arg}")
     cpath, call = load_call(args.call)
-    if call.get("role") not in SUBCOMMAND_ROLES["resume"] or call.get("mode") != "run":
+    role = call.get("role")
+    if role not in SUBCOMMAND_ROLES["resume"] or call.get("mode") != "run":
         raise Refused("role_mode")
+    is_build = role == "build"
+    spec = ROLES[role]
     effort = effort_arg or call.get("effort") or "high"
     if effort_rank(effort) < effort_rank("medium"):
         raise Refused("effort_below_medium")
     if not (os.path.exists(args.prompt) and not os.path.isdir(args.prompt)):
         raise Failed("input_missing", f"prompt={args.prompt}")
+    ctx: Optional[Dict[str, Any]] = None
+    if is_build:
+        # G1 在续改前重新检查：worktree、非默认分支、干净或只有声明过的未提交改动；分支不得换
+        old = call.get("build") or {}
+        ctx = build_context(call["workdir"], getattr(args, "allow_dirty", None) or [])
+        if ctx["branch"] != old.get("branch"):
+            raise Refused("build_cwd", f"branch_changed={ctx['branch']}")
+        ctx = dict(old, allow_dirty=ctx["allow_dirty"])
     first = call["turns"][0] if call.get("turns") else {}
     thread, first_turn = first.get("thread_id"), first.get("turn_id")
     root = Path(call["sessions_root"])
@@ -1678,55 +1968,78 @@ def cmd_resume(args: argparse.Namespace) -> int:
         emit(f"CODEX_CALL=UNVERIFIED reason=missing_fields call={call['call_id']} detail=first_turn_cwd")
         return 1
     model = call["model"]
-    schema = call.get("schema") or str(templates_dir() / "codex_review_schema.json")
+    schema = None if is_build else (call.get("schema") or str(templates_dir() / "codex_review_schema.json"))
     body = Path(args.prompt).read_text(encoding="utf-8")
+    before = build_snapshot(ctx) if ctx else None
 
     def alloc(c: Dict[str, Any]) -> Tuple[int, str]:
         n = len(c["turns"])
         rid = f"{c['call_id']}.r{n}"
-        c["turns"].append({"call_id": rid, "prompt": f"prompt.r{n}.md", "report": f"report.r{n}.md",
-                           "model": model, "effort": effort, "sandbox": "read-only", "approval": "never",
-                           "cwd": first_cwd, "exit_code": None, "status": "running"})
+        rec = {"call_id": rid, "prompt": f"prompt.r{n}.md", "report": f"report.r{n}.md",
+               "model": model, "effort": effort, "sandbox": spec["sandbox"], "approval": spec["approval"],
+               "reviewer": spec.get("reviewer"), "cwd": first_cwd, "exit_code": None, "status": "running"}
+        if before is not None:
+            rec["build_before"] = before
+        c["turns"].append(rec)
         return n, rid
     n, rid = update_call(cpath, alloc)  # 加锁分配轮次，并发 resume 得到不同的 .r<n>
     out = cpath.parent
     (out / f"prompt.r{n}.md").write_text(f"CODEX_CALL_ID={rid}\n{body.rstrip(chr(10))}\n", encoding="utf-8")
-    argv = [codex_bin(), "exec", "resume", thread, "-m", model, "-c", f'model_reasoning_effort="{effort}"',
-            "-c", 'approval_policy="never"', "-c", 'sandbox_mode="read-only"', "--skip-git-repo-check", "--json",
-            "--output-schema", schema, "-o", str(out / f"report.r{n}.md"), "-"]
+    report = out / f"report.r{n}.md"
+    if is_build:
+        # exec resume 不收 --approve-for-me 与 -C，须放在 exec 层（codex-cli 0.177.1 实测）
+        argv = [codex_bin(), "exec", "--approve-for-me", "-C", call["workdir"], "resume", thread, "-m", model,
+                "-c", f'model_reasoning_effort="{effort}"', "--skip-git-repo-check", "--json", "-o", str(report), "-"]
+        env = push_block_env(Path(ctx["hooks_dir"])) if ctx and ctx.get("hooks_dir") else None
+    else:
+        argv = [codex_bin(), "exec", "resume", thread, "-m", model, "-c", f'model_reasoning_effort="{effort}"',
+                "-c", 'approval_policy="never"', "-c", 'sandbox_mode="read-only"', "--skip-git-repo-check", "--json",
+                "--output-schema", str(schema), "-o", str(report), "-"]
+        env = None
     with open(out / f"prompt.r{n}.md", "rb") as fin, open(out / f"events.r{n}.jsonl", "wb") as fev, \
             open(out / f"stderr.r{n}.log", "wb") as ferr:
         try:
-            rc = subprocess.run(argv, stdin=fin, stdout=fev, stderr=ferr, cwd=call["workdir"]).returncode
+            rc = subprocess.run(argv, stdin=fin, stdout=fev, stderr=ferr, cwd=call["workdir"], env=env).returncode
         except OSError as e:
             ferr.write(str(e).encode())
             rc = 127
     update_call(cpath, lambda c: c["turns"][n].update(exit_code=rc, status="done"))
+    ret = _resume_tail(cpath, n, rid, role, thread, root, rc, first_cwd, schema, args.subagent_wait)
+    scope_ok = emit_build_scope(cpath, n)
+    return ret if scope_ok else 1
+
+
+def _resume_tail(cpath: Path, n: int, rid: str, role: str, thread: str, root: Path, rc: int, first_cwd: str,
+                 schema: Optional[str], subagent_wait: float) -> int:
+    spec = ROLES[role]
     if rc != 0:
-        emit(f"CODEX_CALL=FAIL reason=exit call={rid} role=review exit_code={rc}")
+        emit(f"CODEX_CALL=FAIL reason=exit call={rid} role={role} exit_code={rc}")
         return 1
     turn, why = bind_in_thread(root, thread, rid)
     if turn is None:
-        emit(f"CODEX_CALL=UNVERIFIED reason={why} call={rid} role=review thread={thread}")
+        emit(f"CODEX_CALL=UNVERIFIED reason={why} call={rid} role={role} thread={thread}")
         return 1
     ro = Rollout(find_rollout(root, thread))  # type: ignore[arg-type]
     ctx = ro.turn_contexts.get(turn) or {}
     if not ctx:
-        emit(f"CODEX_CALL=UNVERIFIED reason=no_turn_context call={rid} role=review thread={thread}")
+        emit(f"CODEX_CALL=UNVERIFIED reason=no_turn_context call={rid} role={role} thread={thread}")
+        return 1
+
+    def unsupported(reason: str, extra: str = "") -> int:
+        update_call(cpath, lambda c: c["turns"][n].update(thread_id=thread, turn_id=turn, verdict="UNSUPPORTED",
+                                                          reason=reason))
+        emit(f"RESUME=UNSUPPORTED reason={reason} call={rid}{extra}")
         return 1
     sb = _ctx_sandbox(ctx)
-    if sb != "read-only":
-        update_call(cpath, lambda c: c["turns"][n].update(thread_id=thread, turn_id=turn, verdict="UNSUPPORTED",
-                                                          reason="sandbox"))
-        emit(f"RESUME=UNSUPPORTED reason=sandbox call={rid} sandbox={sb}")
-        return 1
+    if sb != spec["sandbox"]:
+        return unsupported("sandbox", f" sandbox={sb}")
     if norm_path(ctx.get("cwd")) != norm_path(first_cwd):
-        update_call(cpath, lambda c: c["turns"][n].update(thread_id=thread, turn_id=turn, verdict="UNSUPPORTED",
-                                                          reason="cwd"))
-        emit(f"RESUME=UNSUPPORTED reason=cwd call={rid}")
-        return 1
-    res = finalize_bound(cpath, n, thread, turn, 0, schema, args.subagent_wait, report_from_rollout=False)
-    emit(format_call_line(res, rid, "review"))
+        return unsupported("cwd")
+    if role == "build" and (ctx.get("approval_policy") != spec["approval"]
+                            or ctx.get("approvals_reviewer") != spec["reviewer"]):
+        return unsupported("mode", f" approval={ctx.get('approval_policy')} reviewer={ctx.get('approvals_reviewer')}")
+    res = finalize_bound(cpath, n, thread, turn, 0, schema, subagent_wait, report_from_rollout=False)
+    emit(format_call_line(res, rid, role))
     return 0 if res["verdict"] == "PASS" else 1
 
 
@@ -1754,12 +2067,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
             update_call(cpath, lambda c: c["turns"][idx].update(verdict="FAIL", reason="exit"))
             emit(f"CODEX_CALL=FAIL reason=exit call={rec.get('call_id')} role={call.get('role', '-')} "
                  f"exit_code={ec}")
+            emit_build_scope(cpath, idx)
             return 1
         if rec.get("reason") in ("exit", "exited") and ec != 0:
             emit(f"CODEX_CALL=FAIL reason={rec['reason']} call={rec.get('call_id')} role={call.get('role', '-')}")
+            emit_build_scope(cpath, idx)
             return 1
         if not rec.get("thread_id") or not rec.get("turn_id"):
             emit(f"CODEX_CALL=UNVERIFIED reason=unbound call={rec.get('call_id')}")
+            emit_build_scope(cpath, idx)
             return 1
         # 重新确认报告文件存在且非空
         report_text = read_text(cpath.parent / rec.get("report", "report.md"))
@@ -1772,7 +2088,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             res = verify_turn(Path(call["sessions_root"]), rec["thread_id"], rec["turn_id"], rec.get("model"),
                               rec.get("effort"), rec.get("sandbox"), rec.get("approval"),
                               exit_code=rec.get("exit_code"), schema_errors=schema_errors,
-                              expect_cwd=rec.get("cwd"), subagent_wait=args.subagent_wait)
+                              expect_cwd=rec.get("cwd"), subagent_wait=args.subagent_wait,
+                              expect_reviewer=rec.get("reviewer"))
             res["details"]["schema_errors"] = schema_errors or []
 
         def upd(c: Dict[str, Any]) -> None:  # 打印判定前先把本次核验结果写回 call.json（同一把锁内重读退出码）
@@ -1781,7 +2098,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
                                     "fields": res["fields"], "verified_at": time.time()})
         update_call(cpath, upd)
         emit(format_call_line(res, rec.get("call_id", "-"), call.get("role", "-")))
-        return 0 if res["verdict"] == "PASS" else 1
+        scope_ok = emit_build_scope(cpath, idx)  # build：报出已存的 BUILD_SCOPE（没有才现拍现比）
+        return 0 if (res["verdict"] == "PASS" and scope_ok) else 1
     if not (args.rollout_dir and args.thread and args.turn and args.expect_model and args.expect_effort):
         raise Refused("bad_args", "need --call or --rollout-dir/--thread/--turn/--expect-model/--expect-effort")
     res = verify_turn(Path(args.rollout_dir), args.thread, args.turn, args.expect_model, args.expect_effort.lower(),
@@ -1857,9 +2175,14 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--subagent-wait", type=nonneg_float, default=DEFAULT_SUBAGENT_WAIT,
                        help="后代仍在运行时最多等待的秒数（默认 60）")
 
+    def dirty_opt(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--allow-dirty", action="append", default=[], metavar="PATH",
+                       help="仅 build：起跑前允许存在的已知未提交改动（git status --porcelain 里的路径，可重复）")
+
     p = sub.add_parser("run", help="非交互起一次调用")
     common(p, True)
     p.add_argument("--detach", action="store_true")
+    dirty_opt(p)
     wait_opt(p)
 
     p = sub.add_parser("tui", help="交互界面方式起一次调用（tmux，不阻塞）")
@@ -1872,10 +2195,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=nonneg_float, default=1800.0)
     wait_opt(p)
 
-    p = sub.add_parser("resume", help="续接本脚本记录的非交互 review")
+    p = sub.add_parser("resume", help="续接本脚本记录的非交互 review 或 build")
     p.add_argument("--call", required=True)
     p.add_argument("--prompt", required=True)
     p.add_argument("--effort")
+    dirty_opt(p)
     wait_opt(p)
 
     p = sub.add_parser("verify", help="核验某一轮")

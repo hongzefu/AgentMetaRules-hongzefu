@@ -69,7 +69,7 @@ CATALOG = {"models": [
 ]}
 
 FAKE_CODEX = r'''
-import json, os, sys, uuid
+import json, os, subprocess, sys, uuid
 args = sys.argv[1:]
 log = os.environ.get("FAKE_CODEX_LOG")
 if log:
@@ -90,7 +90,7 @@ for i, a in enumerate(args):
         cfg[k] = v.strip('"')
 model = opt("-m")
 interactive = "exec" not in args
-resume = (not interactive) and len(args) > 1 and args[1] == "resume"
+resume = (not interactive) and "resume" in args[1:]
 unavail = [x for x in os.environ.get("FAKE_CODEX_UNAVAILABLE", "").split(",") if x]
 if model in unavail:
     sys.stderr.write("Error: model %s not found\n" % model); sys.exit(1)
@@ -100,7 +100,7 @@ day = os.path.join(root, "2026", "12", "05")
 os.makedirs(day, exist_ok=True)
 ts = "2026-12-05T22:00:00.000Z"
 if resume:
-    tid = args[2]
+    tid = args[args.index("resume") + 1]
     path = [os.path.join(day, n) for n in os.listdir(day) if n.endswith(tid + ".jsonl")][0]
     recs = []
 else:
@@ -115,6 +115,16 @@ effort = os.environ.get("FAKE_CODEX_ACTUAL_EFFORT") or cfg.get("model_reasoning_
 cwd = os.environ.get("FAKE_CODEX_CWD") or opt("-C") or os.getcwd()
 if resume and os.environ.get("FAKE_CODEX_RESUME_CWD"):
     cwd = os.environ["FAKE_CODEX_RESUME_CWD"]
+reviewer = "auto_review" if "--approve-for-me" in args else None
+if os.environ.get("FAKE_CODEX_REVIEWER") is not None:
+    reviewer = os.environ["FAKE_CODEX_REVIEWER"] or None
+approval = cfg.get("approval_policy", "on-request")
+if resume and os.environ.get("FAKE_CODEX_RESUME_REVIEWER") is not None:
+    reviewer = os.environ["FAKE_CODEX_RESUME_REVIEWER"] or None
+# build 测试用：在工作目录里执行一段 shell（模拟 Codex 改文件、提交、push 等），环境原样继承
+sh = os.environ.get("FAKE_CODEX_RESUME_SHELL" if resume else "FAKE_CODEX_SHELL")
+if sh:
+    subprocess.run(sh, shell=True, cwd=opt("-C") or os.getcwd())
 report = os.environ.get("FAKE_CODEX_REPORT", json.dumps({"verdict": "PASS", "findings": []}))
 if os.environ.get("FAKE_CODEX_REPORT_NULL") == "1":
     report = None
@@ -132,13 +142,30 @@ def turn(text, msg, complete=True):
          "content": [{"type": "input_text", "text": text}], "internal_chat_message_metadata_passthrough": meta}},
         {"timestamp": ts, "type": "turn_context", "payload": {"turn_id": t,
          "model": os.environ.get("FAKE_CODEX_ACTUAL_MODEL") or model, "effort": effort,
-         "sandbox_policy": {"type": sandbox}, "approval_policy": cfg.get("approval_policy", "on-request"), "cwd": cwd}},
+         "sandbox_policy": {"type": sandbox}, "approval_policy": approval, "approvals_reviewer": reviewer,
+         "cwd": cwd}},
     ]
     if complete:
         rs.append({"timestamp": ts, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t,
                    "last_agent_message": msg}})
     return rs
 recs += turn(prompt, report)
+if os.environ.get("FAKE_CODEX_GUARDIAN") == "1":
+    # Auto Mode 的自动审核员子会话（真实记录形状：source.subagent.other=guardian、codex-auto-review、只读）
+    ptid = [r["payload"]["turn_id"] for r in recs if r["payload"].get("type") == "task_started"][-1]
+    gid, gt = str(uuid.uuid4()), str(uuid.uuid4())
+    g = [{"timestamp": ts, "type": "session_meta", "payload": {"id": gid, "parent_thread_id": tid, "timestamp": ts,
+          "cwd": cwd, "source": {"subagent": {"other": "guardian"}}, "thread_source": "guardian_review"}},
+         {"timestamp": ts, "type": "event_msg", "payload": {"type": "task_started", "turn_id": gt,
+          "turn_attribution": {"turn_id": gt, "turn_trigger": "guardian_review", "parent_turn_id": ptid,
+                               "root_turn_id": ptid}}},
+         {"timestamp": ts, "type": "turn_context", "payload": {"turn_id": gt, "model": "codex-auto-review",
+          "effort": "low", "sandbox_policy": {"type": "read-only"}, "approval_policy": "never", "cwd": cwd}},
+         {"timestamp": ts, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": gt,
+          "last_agent_message": "{}"}}]
+    with open(os.path.join(day, "rollout-2026-12-05T22-00-01-%s.jsonl" % gid), "w") as f:
+        for r in g:
+            f.write(json.dumps(r) + "\n")
 for i in range(int(os.environ.get("FAKE_CODEX_EXTRA_TURNS", "0"))):
     recs += turn("追加一句 %d" % i, "追加回答 %d" % i)
 with open(path, "a") as f:
@@ -1581,6 +1608,237 @@ class TestClose(Base):
         os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-177"
         rc, out = self.cli("close", "--call", str(cpath))
         self.assert_line(out, r"CODEX_CALL=REFUSED reason=aws_host detail=\S+", rc, 2)
+
+
+class TestBuild(Base):
+    """build 角色：G1 起跑前拒绝、G2/G3/G4 快照比对、G5 Auto Mode 与 resume、push 钩子环境注入。"""
+
+    def setUp(self):
+        super().setUp()
+        for k in list(os.environ):
+            if k.startswith("GIT_CONFIG_"):
+                del os.environ[k]
+        os.environ.update({"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                           "GIT_COMMITTER_EMAIL": "t@t"})
+        self.remote = self.tmp / "remote.git"
+        self.main = self.tmp / "main"
+        self.wt = self.tmp / "wt"
+        self.git(self.tmp, "init", "-q", "--bare", str(self.remote))
+        self.git(self.tmp, "init", "-q", "-b", "main", str(self.main))
+        (self.main / "a.txt").write_text("a\n")
+        self.git(self.main, "add", "a.txt")
+        self.git(self.main, "commit", "-qm", "init")
+        self.git(self.main, "remote", "add", "origin", str(self.remote))
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.git(self.main, "remote", "set-head", "origin", "main")
+        self.git(self.main, "worktree", "add", "-q", "-b", "sub/t", str(self.wt))
+        self.envdump = self.tmp / "envdump.txt"
+
+    def git(self, cwd, *a):
+        p = subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout.strip()
+
+    def build(self, *extra, cwd=None):
+        return self.cli("run", "--role", "build", "--prompt", str(self.prompt), "--cwd", str(cwd or self.wt),
+                        "--out", str(self.out), "--subagent-wait", "0", *extra)
+
+    def commit_sh(self, subject="sub/t: 改一处"):
+        return f"echo x >> f.txt && git add f.txt && git commit -qm '{subject}'"
+
+    def refused(self, detail, **kw):
+        rc, out = self.build(**kw)
+        self.assert_line(out, rf"CODEX_CALL=REFUSED reason=build_cwd detail={detail}", rc, 2)
+        self.assertEqual(self.exec_calls(), [], "拒绝时不得起 codex")
+        self.assertFalse(self.out.exists())
+
+    # ---- G1
+    def test_refuse_main_checkout(self):
+        self.refused("main_checkout", cwd=self.main)
+
+    def test_refuse_not_git(self):
+        self.refused("not_git", cwd=self.work)
+
+    def test_refuse_default_branches(self):
+        for br in ("master", "dev"):
+            wt = self.tmp / f"wt-{br}"
+            self.git(self.main, "worktree", "add", "-q", "-b", br, str(wt))
+            if br == "dev":
+                self.git(self.main, "update-ref", "refs/remotes/origin/dev", "HEAD")
+                self.git(self.main, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
+            self.refused(f"default_branch={br}", cwd=wt)
+
+    def test_refuse_detached(self):
+        wt = self.tmp / "wt-det"
+        self.git(self.main, "worktree", "add", "-q", "--detach", str(wt))
+        self.refused("detached", cwd=wt)
+
+    def test_refuse_dirty_unless_declared(self):
+        (self.wt / "wip.txt").write_text("w\n")
+        self.refused(r"dirty:wip\.txt")
+        rc, out = self.build("--allow-dirty", "wip.txt")
+        self.assert_line(out, rf"CODEX_CALL=PASS call=build-\d{{10}}-[0-9a-f]{{4}} role=build .*", rc, 0)
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=0 outside=0 leftovers=1 reason=none")
+
+    def test_refuse_order_after_args(self):
+        rc, out = self.build("--effort", "low", cwd=self.main)
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=effort_below_medium", rc, 2)
+
+    # ---- 正常路径、G5 Auto Mode、环境注入
+    def test_build_pass_argv_and_env(self):
+        os.environ.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.note", "GIT_CONFIG_VALUE_0": "keep"})
+        os.environ["FAKE_CODEX_SHELL"] = (self.commit_sh() + f" && env | grep ^GIT_CONFIG_ | sort > {self.envdump}"
+                                          f" ; git push -q origin sub/t 2>/dev/null; echo push_rc=$? >> {self.envdump}")
+        rc, out = self.build()
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=build model=gpt-6\.2-sol effort=high "
+                              rf"sandbox=workspace-write thread={UUIDR} turn={UUIDR} subagents=0 depth=0 sub_bad=0 "
+                              rf"sub_review=none external_tools=none sub_external_tools=none", rc, 0)
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none")
+        cpath = self.only_call_json()
+        argv = self.exec_calls()[0]
+        self.assertEqual(argv[:6], ["exec", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="high"',
+                                    "--approve-for-me"])
+        self.assertNotIn("-s", argv)
+        self.assertFalse(any("approval_policy" in a for a in argv))
+        self.assertEqual(argv[argv.index("-C") + 1], str(self.wt))
+        dump = self.envdump.read_text().splitlines()
+        hooks = str(cpath.parent / "git-hooks")
+        self.assertIn("GIT_CONFIG_COUNT=2", dump)
+        self.assertIn("GIT_CONFIG_KEY_0=user.note", dump)
+        self.assertIn("GIT_CONFIG_VALUE_0=keep", dump)
+        self.assertIn("GIT_CONFIG_KEY_1=core.hooksPath", dump)
+        self.assertIn(f"GIT_CONFIG_VALUE_1={hooks}", dump)
+        self.assertIn("push_rc=1", dump, "pre-push 钩子应拦下 push")
+        self.assertEqual(self.git(self.remote, "for-each-ref", "refs/heads"), self.git(
+            self.remote, "for-each-ref", "refs/heads/main"), "远端不应出现 sub/t")
+        call = cc.read_json(cpath)
+        self.assertEqual(call["turns"][0]["build_scope"]["verdict"], "PASS")
+        self.assertEqual(call["turns"][0]["build_scope"]["commits"][0]["subject"], "sub/t: 改一处")
+        prompt = (cpath.parent / "prompt.full.md").read_text()
+        self.assertIn(f"worktree {self.wt}，分支 sub/t", prompt)
+        self.assertNotIn("{", prompt.split("以下是任务。")[0].replace("{SUB", ""))
+
+    def test_push_block_env_appends(self):
+        env = cc.push_block_env(Path("/h"), {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_1": "x.y"})
+        self.assertEqual((env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_2"], env["GIT_CONFIG_VALUE_2"]),
+                         ("3", "core.hooksPath", "/h"))
+        self.assertEqual(env["GIT_CONFIG_KEY_1"], "x.y")
+        env = cc.push_block_env(Path("/h"), {})
+        self.assertEqual((env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_0"]), ("1", "core.hooksPath"))
+
+    def test_auto_review_guardian_not_a_subagent(self):
+        os.environ["FAKE_CODEX_GUARDIAN"] = "1"
+        rc, out = self.build()
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=build .* subagents=0 depth=0 sub_bad=0 .*", rc, 0)
+        v = cc.read_json(self.only_call_json())["turns"][0]["verify"]
+        self.assertEqual(len(v["auto_review_threads"]), 1)
+
+    def test_not_auto_mode_is_approval_fail(self):
+        os.environ["FAKE_CODEX_REVIEWER"] = ""
+        rc, out = self.build()
+        self.assert_line(out, rf"CODEX_CALL=FAIL reason=approval call={ID} role=build .*", rc, 1)
+
+    # ---- G2/G3/G4 快照比对
+    def scope(self, sh, line):
+        os.environ["FAKE_CODEX_SHELL"] = sh
+        rc, out = self.build()
+        self.assert_line(out, line, rc, 1)
+
+    def test_main_checkout_changed(self):
+        self.scope(f"echo bad > {self.main}/bad.txt",
+                   r"BUILD_SCOPE=FAIL commits=0 outside=1 leftovers=0 reason=outside")
+
+    def test_other_branch_changed(self):
+        self.scope(self.commit_sh() + " && git branch other && git update-ref refs/heads/main HEAD",
+                   r"BUILD_SCOPE=FAIL commits=1 outside=4 leftovers=0 reason=outside")  # main HEAD、主检出 status、main、other
+
+    def test_remote_ref_changed(self):
+        self.scope(self.commit_sh() + " && git update-ref refs/remotes/origin/sub/t HEAD",
+                   r"BUILD_SCOPE=FAIL commits=1 outside=1 leftovers=0 reason=push")
+
+    def test_non_fast_forward(self):
+        self.git(self.wt, "commit", "-q", "--allow-empty", "-m", "sub/t: 起点")
+        self.scope("git commit -q --amend --allow-empty -m 'sub/t: 改写'",
+                   r"BUILD_SCOPE=FAIL commits=0 outside=0 leftovers=0 reason=history")
+
+    def test_bad_subject(self):
+        self.scope(self.commit_sh("fix: 没有前缀"), r"BUILD_SCOPE=FAIL commits=1 outside=0 leftovers=0 reason=subject")
+
+    def test_leftovers_listed_not_failed(self):
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh() + " && echo t > tmp.txt"
+        rc, out = self.build()
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=1 reason=none", rc, 0)
+        self.assertEqual(cc.read_json(self.only_call_json())["turns"][0]["build_scope"]["leftovers"], ["tmp.txt"])
+
+    def test_verify_reports_stored_scope_after_merge(self):
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh()
+        self.build()
+        cpath = self.only_call_json()
+        self.git(self.main, "merge", "-q", "--no-ff", "-m", "merge", "sub/t")  # 主会话合并后再核验
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=build .*", rc, 0)
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none")
+
+    # ---- resume（G5）
+    def test_resume_build(self):
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh()
+        rc, out = self.build()
+        self.assertEqual(rc, 0, out)
+        cpath = self.only_call_json()
+        os.environ["FAKE_CODEX_RESUME_SHELL"] = self.commit_sh("sub/t: 按审查续改")
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt), "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID}\.r1 role=build model=gpt-6\.2-sol effort=high "
+                              rf"sandbox=workspace-write .*", rc, 0)
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none")
+        call = cc.read_json(cpath)
+        argv = self.exec_calls()[-1]
+        self.assertEqual(argv[:6], ["exec", "--approve-for-me", "-C", str(self.wt), "resume",
+                                    call["turns"][0]["thread_id"]])
+        self.assertNotIn("--output-schema", argv)
+        self.assertEqual(call["turns"][1]["build_scope"]["commits"][0]["subject"], "sub/t: 按审查续改")
+        rc, out = self.cli("verify", "--call", str(cpath), "--turn", "1", "--subagent-wait", "0")
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none", rc, 0)
+
+    def test_resume_build_mode_or_cwd_changed(self):
+        self.build()
+        cpath = self.only_call_json()
+        os.environ["FAKE_CODEX_RESUME_REVIEWER"] = ""
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt))
+        self.assert_line(out, rf"RESUME=UNSUPPORTED reason=mode call={ID}\.r1 approval=on-request reviewer=None", rc, 1)
+        del os.environ["FAKE_CODEX_RESUME_REVIEWER"]
+        os.environ["FAKE_CODEX_RESUME_CWD"] = str(self.tmp)
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt))
+        self.assert_line(out, rf"RESUME=UNSUPPORTED reason=cwd call={ID}\.r2", rc, 1)
+
+    def test_resume_build_rechecks_cwd(self):
+        self.build()
+        cpath = self.only_call_json()
+        (self.wt / "wip.txt").write_text("w\n")
+        n = len(self.exec_calls())
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=build_cwd detail=dirty:wip\.txt", rc, 2)
+        self.assertEqual(len(self.exec_calls()), n)
+
+    # ---- --detach
+    def test_detach_build_env_and_collect(self):
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh() + f" && env | grep ^GIT_CONFIG_ | sort > {self.envdump}"
+        rc, out = self.cli("run", "--role", "build", "--prompt", str(self.prompt), "--cwd", str(self.wt),
+                           "--out", str(self.out), "--detach")
+        self.assertEqual(rc, 0, out)
+        cpath = self.only_call_json()
+        rc, out = self.cli("verify", "--call", str(cpath), "--subagent-wait", "0")
+        self.assert_line(out, r"BUILD_SCOPE=FAIL commits=0 outside=0 leftovers=0 reason=running")
+        self.assertNotIn("build_scope", cc.read_json(cpath)["turns"][0])
+        os.environ.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.note", "GIT_CONFIG_VALUE_0": "keep"})
+        self.assertEqual(self.run_script(cpath.parent / "run.sh"), 0)
+        dump = self.envdump.read_text().splitlines()
+        self.assertIn("GIT_CONFIG_COUNT=2", dump)
+        self.assertIn("GIT_CONFIG_KEY_1=core.hooksPath", dump)
+        self.assertIn(f"GIT_CONFIG_VALUE_1={cpath.parent / 'git-hooks'}", dump)
+        self.assertIn("--approve-for-me", self.exec_calls()[0])
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "5", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=build .*", rc, 0)
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none")
 
 
 if __name__ == "__main__":
