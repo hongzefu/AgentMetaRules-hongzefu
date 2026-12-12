@@ -1372,7 +1372,8 @@ def _dict_diff(a: Dict[str, str], b: Dict[str, str]) -> List[str]:
 
 
 def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any],
-                  email: Optional[str] = None, origin: Optional[str] = None) -> Dict[str, Any]:
+                  email: Optional[str] = None, origin: Optional[str] = None,
+                  call_id: Optional[str] = None) -> Dict[str, Any]:
     """结束后核验：(a) 主检出没变、其他本地引用没有本次提交者的新提交且没被本次删除或回退、远端跟踪引用没变；
     (b) 本分支从起点快进；(c) 新提交 subject 以 sub/ 开头；(d) 列出没提交的残留文件。
     其他引用按提交者归因（2026-12-11 协调方裁定）：同仓库并行的其他 build／写入代理的提交不算本次越界。"""
@@ -1436,7 +1437,14 @@ def build_compare(ctx: Dict[str, Any], before: Dict[str, Any], after: Dict[str, 
         reasons.append("history")
     else:
         commits = log_range(start, tip)  # commits= 计本轮新增
-        if any(not c["subject"].startswith("sub/") for c in log_range(origin, tip)):
+        # subject 只查本次调用自己的提交（提交者 codex-build+<首次调用编号>@local 或续改轮 .r<n>）；
+        # 快进带进来的主会话合并提交等不查。没有调用编号时退回查全部
+        def own(ce: str) -> bool:
+            if not call_id:
+                return True
+            base = f"codex-build+{call_id}"
+            return ce == f"{base}@local" or (ce.startswith(f"{base}.r") and ce.endswith("@local"))
+        if any(own(c["committer_email"]) and not c["subject"].startswith("sub/") for c in log_range(origin, tip)):
             reasons.append("subject")
     # 本分支上提交者不是本次调用的提交：在 leftovers 之外另列，不判 FAIL
     foreign = [c for c in commits if email and c["committer_email"] != email]
@@ -1499,7 +1507,8 @@ def build_scope_for_turn(cpath: Path, idx: int, ended: bool = False) -> Optional
                  "line": "BUILD_SCOPE=FAIL commits=0 outside=0 leftovers=0 reason=no_snapshot"}
     else:
         origin = ctx.get("origin") or ((turns[0].get("build_before") or {}).get("build_tip"))
-        scope = build_compare(ctx, before, build_snapshot(ctx), rec.get("committer_email"), origin)
+        scope = build_compare(ctx, before, build_snapshot(ctx), rec.get("committer_email"), origin,
+                              call.get("call_id") if rec.get("committer_email") else None)
     update_call(cpath, lambda c: c["turns"][idx].update(build_scope=scope))
     return scope
 

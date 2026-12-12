@@ -1859,6 +1859,17 @@ class TestBuild(Base):
         self.assertEqual(call["turns"][1]["build_scope"]["origin"], call["build"]["origin"])
         self.assertNotEqual(call["turns"][1]["build_scope"]["start"], call["build"]["origin"])
 
+    def test_resume_after_main_merge_fast_forward_passes(self):
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh()
+        rc, out = self.build()
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none", rc, 0)
+        cpath = self.only_call_json()
+        self.git(self.main, "merge", "-q", "--no-ff", "-m", "合并 sub/t（主会话，无 sub/ 前缀）", "sub/t")
+        self.git(self.wt, "merge", "-q", "--ff-only", "main")
+        os.environ["FAKE_CODEX_RESUME_SHELL"] = self.commit_sh("sub/t: 合并后续改")
+        rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt), "--subagent-wait", "0")
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none", rc, 0)
+
     def test_detach_scope_stored_at_exit(self):
         os.environ["FAKE_CODEX_SHELL"] = self.commit_sh() + " && git update-ref refs/remotes/origin/sub/t HEAD"
         rc, out = self.cli("run", "--role", "build", "--prompt", str(self.prompt), "--cwd", str(self.wt),
