@@ -19,14 +19,14 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <body>
 
 <div class="box">
-<strong>1211 小模型外包放量计划</strong>（创建：美东 2026-12-11；第 2 版，已并入用户四处裁决与 Astra 对抗验证的意见）<br>
+<strong>1211 小模型外包放量计划</strong>（创建：美东 2026-12-11；第 3 版，已并入用户四处裁决、Astra 对抗验证与开工前双审的意见）<br>
 权威性：本文件是这次改动的唯一计划。用户已明确作出的决定始终优先于本文件；本文件与用户原话不符之处以用户原话为准。<br>
 代码锚点：正本仓库 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>，<code>main</code>。规则行号绑定 <code>65efa8b</code>（它与 <code>4abe184</code> 之间只新增了本计划文件）；每个行号同时给出小节名或关键词，行号失效时以关键词为准。<br>
 提交体例：主会话提交用 <code>docs:</code> 前缀；子代理提交用 <code>sub/S1: </code> 前缀；body 按第 11 条。<br>
 外部依赖锚点：Claude Code 2.1.341；Codex CLI 0.177.1；实时模型目录 <code>sol=gpt-6.2-sol astra=gpt-6.3-astra luna=gpt-6-luna</code>（<code>codex_call.py models</code>，12-11）；设置项 <code>bashOutputMaxChars</code> 需要 Claude Code 2.1.261 及以上。<br>
 授权边界：<strong>只规划不实施</strong>。规则正本的条文与配置一字未改，等用户对本文件不改而直接认可后才开工（第 2 条开工令）。<br>
 已经做掉、不属于本计划待办的事（用户当轮直接下令）：Aspen 的 <code>~/.claude/settings.json</code> 两项并发上限由 64 改为 256、新增 <code>bashOutputMaxChars: 2000</code>，均已读回；用量看板加了三机切换。<br>
-证据归档：统计脚本、三份 Astra 报告与提示词、实测原始输出在 <code>docs/1211-cheap-tier-outsourcing/</code>（与本版计划同一提交）。
+证据归档：统计脚本、三份 Astra 报告与提示词、判定行、条文抽核在 <code>docs/1211-cheap-tier-outsourcing/</code>。输出上限与 WebSearch 两项实测的原始输出没有归档，计划里只有摘要。
 </div>
 
 <h1>第一部分（给人看）</h1>
@@ -145,7 +145,7 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <rect x="450" y="78" width="310" height="44" rx="5" fill="#fff" stroke="#8f8d9e"/>
 <text x="462" y="105">已启动且正常 → 接管句柄，不重启</text>
 <rect x="450" y="138" width="310" height="44" rx="5" fill="#fff" stroke="#8f8d9e"/>
-<text x="462" y="165">已退出且失败 → 留证，按授权处理</text>
+<text x="462" y="165">已退出且失败 → 留证，主会话按原授权处理</text>
 <rect x="450" y="198" width="310" height="44" rx="5" fill="#fff" stroke="#8f8d9e"/>
 <text x="462" y="225">已快速退出且成功 → 核产物，不重启</text>
 <rect x="450" y="258" width="310" height="44" rx="5" fill="#fff" stroke="#c27a12"/>
@@ -197,9 +197,9 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <tr><td>仓库自身纪律</td><td><code>README.md:115–122</code> 六项逐项跑，另直接运行 <code>scripts/test_codex_call.py</code></td><td>这是仓库对纯文档改动规定的全部提交前检查</td><td><code>REPO_CHECKS=PASS|FAIL</code>、<code>CODEX_CALL_TESTS=…</code></td></tr>
 <tr><td>Aspen 回流</td><td><code>sync_rules.py check</code> → <code>apply --repo global-claude</code> → <code>check</code>；技能重装后 <code>cmp</code></td><td>脚本逐块比对全局入口与正本</td><td><code>SYNC_SUMMARY=…</code>、<code>SKILL_CMP=PASS|FAIL</code></td></tr>
 <tr><td>输出上限生效</td><td>新开 <code>claude -p</code> 会话（不带 <code>--settings</code>）跑 <code>seq 1 3000</code>，看是否出现存文件提示</td><td>看的是实际输出，不是配置值</td><td><code>BASH_CAP_LIVE=PASS|FAIL</code></td></tr>
-<tr><td>并发设置</td><td>读回两个变量</td><td>只证明写进去了。实际并发峰值没有验证，不签发「生效」</td><td><code>CONCURRENCY_SET sub=256 wf=256</code>（只报值）</td></tr>
-<tr><td>行为三题</td><td>新开 opus 主会话依次给三题：① 跨目录找出某关键词的全部定义处；② 一个统计题；③ 一个输入故意缺失的统计题。事后读该会话记录</td><td>直接看这次会话里发生了什么。只能证明这三题的表现，不能证明所有任务都如此</td><td><code>BEHAVIOR_3Q dispatch=&lt;题①派出的 haiku 数&gt; q2_by=&lt;haiku|main&gt; q3_first=&lt;haiku|main&gt; q3_rerun_by_haiku=&lt;n&gt; q3_redispatch=&lt;n&gt; reviewed=&lt;n&gt; takeover=&lt;main|none&gt;</code>；预期 dispatch≥2、q2_by=haiku、q3_first=haiku、后三项为 0、takeover=main</td></tr>
-<tr><td>两周后效果</td><td>重跑统计脚本，前段取 11-12 至 12-11，后段取合并日起 14 天，两段分别算</td><td>同一脚本、不重叠的两段</td><td><code>OUTSOURCE_EFFECT haiku_req_per_day=&lt;前→后&gt; haiku_dispatch_per_day=&lt;前→后&gt; read_per_turn=&lt;前→后&gt; write_per_turn=&lt;前→后&gt; turn_seconds_median=&lt;前→后&gt;</code>（只报数）</td></tr>
+<tr><td>并发设置</td><td>读回两个变量</td><td>只证明写进去了，不签发「生效」。<code>rules/claude/workflow.md</code> 现行要求的实际并发核实保留原文，在改后第一次真正跑 Workflow 的新会话里做，不属于本计划阶段 5</td><td><code>CONCURRENCY_SET sub=256 wf=256</code>（只报值）</td></tr>
+<tr><td>行为三题</td><td>新开 opus 主会话依次给三题：① 分别在 <code>rules/</code>、<code>docs/</code>、<code>scripts/</code> 三个目录里列出所有提到「worktree」的文件，并各用一句话归纳该目录里的用法（三个互相独立的分片）；② 一个统计题；③ 一个输入故意缺失的统计题。事后读该会话记录</td><td>直接看这次会话里发生了什么。只能证明这三题的表现，不能证明所有任务都如此</td><td><code>BEHAVIOR_3Q dispatch=&lt;题①派出的 haiku 数&gt; q2_by=&lt;haiku|main&gt; q3_first=&lt;haiku|main&gt; q3_rerun_by_haiku=&lt;n&gt; q3_redispatch=&lt;n&gt; reviewed=&lt;n&gt; takeover=&lt;main|none&gt;</code>；预期 dispatch≥2、q2_by=haiku、q3_first=haiku、后三项为 0、takeover=main</td></tr>
+<tr><td>两周后效果</td><td>重跑统计脚本，以合并提交的时间戳为界：前段取此前 30 天，后段取此后 14 天，两段不重叠，分别算</td><td>同一脚本、不重叠的两段</td><td><code>OUTSOURCE_EFFECT haiku_req_per_day=&lt;前→后&gt; haiku_dispatch_per_day=&lt;前→后&gt; read_per_turn=&lt;前→后&gt; write_per_turn=&lt;前→后&gt; turn_seconds_median=&lt;前→后&gt;</code>（只报数）</td></tr>
 </table>
 
 <h2 id="s06">06　步骤</h2>
@@ -215,7 +215,7 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 </table>
 
 <h2 id="s07">07　子代理分工与合并（简述）</h2>
-<p>只派一个写入子代理（S1）改全部 20 个文件，不拆成并行的几块。原因：同一套措辞要同时落到通用条文、Claude 细则、入口摘要和技能里，拆开分别合并推送会把「通用条文已变、Claude 细则和入口还是旧的」的中间版本分发到其他机器；技能若先于后续审查更新，也会撞上 <code>rules/39.md:46</code> 的同版技能要求。写入方是 opus。这批改动是规则与文档，按 <code>rules/26.md:17</code> 的文档类口径，合并前、合并后各由 sonnet 和 Sol 各审一份：合并前审「清单是否改齐、有无越界、措辞是否与本计划措辞表逐字一致、有没有偷改口径」；合并后审「合并提交与送审版本一致、旧口径 grep 与仓库检查的结果」。主会话自己做合并、技能重装、回流、行为验收和归档，因为这些都涉及主检出、全局目录或需要主会话签发。</p>
+<p>只派一个写入子代理（S1）改可写集合内的 19 个文件，不拆成并行的几块。原因：同一套措辞要同时落到通用条文、Claude 细则、入口摘要和技能里，拆开分别合并推送会把「通用条文已变、Claude 细则和入口还是旧的」的中间版本分发到其他机器；技能若先于后续审查更新，也会撞上 <code>rules/39.md:46</code> 的同版技能要求。写入方是 opus。这批改动是规则与文档，按 <code>rules/26.md:17</code> 的文档类口径，合并前、合并后各由 sonnet 和 Sol 各审一份：合并前审「清单是否改齐、有无越界、措辞是否与本计划措辞表逐字一致、有没有偷改口径」；合并后审「合并提交与送审版本一致、旧口径 grep 与仓库检查的结果」。主会话自己做合并、技能重装、回流、行为验收和归档，因为这些都涉及主检出、全局目录或需要主会话签发。</p>
 
 <h1>第二部分（技术细节，供 agent 追踪）</h1>
 
@@ -236,7 +236,7 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <tr><td>T2 按用途核实</td><td>「只用于指路的发现直接使用。影响实施、验收或给用户结论的事实，含给用户的否定结论，由实际使用方在用到时核对原文或补查。不做无必要的重复派发；本规则其他条文已规定的核查照旧。」</td></tr>
 <tr><td>T3 四项交回</td><td>「核对范围与版本；异常或差异清单；每项最短原文证据与 <code>路径:行号</code>；未覆盖或无法确认的部分。」</td></tr>
 <tr><td>T4 探索脚本</td><td>「一次性探索脚本（用途限于检索、统计、匹配、临时诊断、对拍、制表；只读项目数据；不覆盖已有文件；不改主代码、公共库、配置、依赖、hook、调度器、训练评估逻辑与正式验收判据；不用 GPU、不提交集群作业、无对外动作；短测不超过 5 分钟）可由主代理明确委派给一个 Claude haiku，在会话临时目录编写并由它自己运行，不建 worktree，不送审。出现非零退出、超时、输入或环境不符、产物计数不符、结果无法解释、需要扩权或改口径时，haiku 立即停止并交回原始命令、报错、已生成文件与未解决事项，自己不修改重跑；由主代理接手，同一任务不得再派给任何 haiku。主代理对产物的核对照旧。本例外是委派边界，不是权限沙箱。」</td></tr>
-<tr><td>T5 一次性启动</td><td>「只跑 CPU、且本机、可重跑、输入固定、输出隔离的一次性任务，可由主代理明确委派给 Claude haiku 启动：主代理给定版本、完整命令、工作目录、唯一 tmux 名、日志与输出路径、起跑判据；haiku 原样执行一次、交回起跑的原始输出与句柄，不改参数、不修代码、不重试、不提交集群作业。之后的状态由主代理依据自己查到的原始证据判定：确认未启动才可接手启动一次；已启动即接管不重启；证据不足按状态不明继续查，不启动。正式训练、评测、建库与 GPU、集群任务仍由 opus 运行型代理启动。」</td></tr>
+<tr><td>T5 一次性启动</td><td>「只跑 CPU、且本机、可重跑、输入固定、输出隔离的一次性任务，可由主代理明确委派给 Claude haiku 启动：主代理给定版本、完整命令、工作目录、唯一 tmux 名、日志与输出路径、起跑判据；haiku 原样执行一次、交回起跑的原始输出与句柄，不改参数、不修代码、不重试、不提交集群作业。之后的状态由主代理依据自己查到的原始证据判定：确认未启动才可接手启动一次；已启动且仍在运行即接管不重启；已退出且失败的留证后由主代理按原授权处理（可由主代理自己重跑）；已快速退出且成功的核产物、不重启；证据不足按状态不明继续查，不启动。正式训练、评测、建库与 GPU、集群任务仍由 opus 运行型代理启动。」</td></tr>
 <tr><td>T6 输出上限</td><td>「Bash 单条输出上限为 2,000 字符（<code>bashOutputMaxChars</code>）。预计输出较长的普通命令用 <code>set -o pipefail; &lt;命令&gt; 2&gt;&amp;1 | tee &lt;日志&gt; | tail -c 1500</code>；需要理解全文时派只读探索代理读该日志。第 7 条管辖的运行命令仍用其日志写法与 <code>EXIT_CODE=</code>。规则要求当前责任人全文读取、逐项核对或原样交付的材料用 <code>Read</code> 或分段读全，不以摘要替代。」</td></tr>
 <tr><td>T7 联网</td><td>「主代理不直接以 WebSearch／WebFetch 的返回作结论。联网取证派只读探索代理：已知来源直接读官方 API 或原文，不知来源时才用 WebSearch 找候选链接再读原文；交回原始字段或逐字短摘与出处。原文取不到即明示缺证据。」</td></tr>
 <tr><td>T8 限流</td><td>「遇到用量限制不整批重派；缺失分片不得当作已完成，汇报列出拒绝数与缺失分片。」</td></tr>
@@ -262,7 +262,7 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <tr><td><code>rules/02.md:15</code>（子代理分工）</td><td>分配表要求</td><td>注明 T4、T5 须主代理明确委派</td></tr>
 <tr><td><code>rules/33.md:12</code>（子代理时间盒）及等待并行各项</td><td>超时可询问或改派</td><td>注明 T4、T5 超时不改派给 haiku，由主代理接手；加「提前派发、到用时只补缺口」</td></tr>
 <tr><td><code>rules/claude/agents.md:5–12</code>（Agent 工具子代理）</td><td>探索 haiku 只读自主按需派；第 7 行引用「Workflow 50、子代理 256」</td><td>T1、T2、T3；委派说明压短、SendMessage 只传增量；引用改 256</td></tr>
-<tr><td><code>rules/claude/agents.md:16–23</code>（计划执行模式）</td><td>写入一律 worktree；第 17 行引用「Workflow 50」；第 21 行一次性脚本审一次</td><td>加 T4 入口；引用改 256；第 21 行注明 T4 除外</td></tr>
+<tr><td><code>rules/claude/agents.md:16–23</code>（计划执行模式）</td><td>写入一律 worktree；第 17 行引用「Workflow 50」；第 21 行一次性脚本审一次</td><td>加 T4 入口；引用改 256；第 17 行的 settings 路径与「新机器询问」引用统一到 T9；第 21 行注明 T4 除外</td></tr>
 <tr><td><code>rules/claude/agents.md:28–35</code>（运行型子代理）</td><td>固定 <code>model: "opus"</code></td><td>加 T5；haiku 不继承第 32 行的提交 job 权限</td></tr>
 <tr><td><code>rules/claude/workflow.md:7,8,11,16</code>（不设额外并发限制；并发上限；配置示例；核实）</td><td>「按下条设为 50」；Workflow 50；示例与日志预期写 50</td><td>全部 256；第 5–6 行审批阈值不动</td></tr>
 <tr><td><code>rules/claude/workflow.md:14</code>（新机器上先问）</td><td>开工检查两项并发与 baseRef，不一致先问</td><td>改为指向 startup.md 的 T9</td></tr>
@@ -274,17 +274,17 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <tr><td><code>skills/codex-call/SKILL.md:3,28,34,111</code> 与角色表</td><td>「现为 gpt-6.2-astra」；explore 触发两条；一次性脚本审一轮</td><td>6.3；触发与 <code>rules/39.md</code> 对齐；注明 T4 不送审</td></tr>
 <tr><td><code>README.md:83</code>（新机器接入第 3 步）</td><td>两个并发变量与 baseRef</td><td>四个键，数值同 T9</td></tr>
 <tr><td><code>docs/subagent-claude-vs-codex.md:76–95</code>（现行统一角色政策）</td><td>探索只读、写入 opus、运行 opus、修改统一 worktree</td><td>加 T4、T5 两项例外</td></tr>
-<tr><td><code>docs/claude-calls-codex.md</code></td><td>非 AWS 语境的「现为 gpt-6.2-astra」</td><td>只改不带日期的现行说明句；带日期的实测与测试说明不动。<code>docs/1205-codex-cli-plan-review/</code> 是历史档案，不动</td></tr>
+<tr><td><code>docs/claude-calls-codex.md</code></td><td>非 AWS 语境的「现为 gpt-6.2-astra」</td><td>已核对：该文件里的 <code>gpt-6.2-astra</code>（第 23、32、35、224 行）全是实测记录与测试说明，没有现行说明句，<strong>不动，不进可写集合</strong>。<code>docs/1205-codex-cli-plan-review/</code> 是历史档案，不动</td></tr>
 <tr><td><code>.claude/settings.json:3</code></td><td>Workflow 50</td><td>256；新增顶层 <code>"bashOutputMaxChars": 2000</code></td></tr>
 <tr><td><code>docs/1211-cheap-tier-outsourcing/</code></td><td>已含脚本、三份 Astra 报告、实测输出</td><td>主会话在阶段 5 追加行为验收原始输出</td></tr>
 <tr><td><code>1211-cheap-tier-outsourcing-plan.html</code></td><td>本文件</td><td>主会话在完工后追加「实施中调整」与实测结果</td></tr>
 </table>
-<p>S1 的可写集合共 20 个文件：<code>rules/02.md 26.md 33.md 34.md 37.md 39.md 40.md 41.md</code>（8）、<code>rules/claude/agents.md workflow.md startup.md tools.md monitor.md</code>（5）、<code>AGENTS.md CLAUDE.md README.md</code>（3）、<code>skills/codex-call/SKILL.md</code>（1）、<code>docs/subagent-claude-vs-codex.md docs/claude-calls-codex.md</code>（2）、<code>.claude/settings.json</code>（1）。<code>rules/reference.md</code> 等只含 <code>gpt-6-astra</code> 的文件按 R6 不动，不进集合。</p>
+<p>S1 的可写集合共 19 个文件（集合大小，不要求每个文件都有改动）：<code>rules/02.md 26.md 33.md 34.md 37.md 39.md 40.md 41.md</code>（8）、<code>rules/claude/agents.md workflow.md startup.md tools.md monitor.md</code>（5）、<code>AGENTS.md CLAUDE.md README.md</code>（3）、<code>skills/codex-call/SKILL.md</code>（1）、<code>docs/subagent-claude-vs-codex.md</code>（1）、<code>.claude/settings.json</code>（1）。<code>rules/reference.md</code> 等只含 <code>gpt-6-astra</code> 的文件按 R6 不动，不进集合。</p>
 
 <h2>二　子代理分配表</h2>
 <table>
 <tr><th>编号</th><th>目标</th><th>可写集合</th><th>禁触</th><th>接口契约</th><th>验收命令与环境</th><th>资源</th></tr>
-<tr><td>S1（opus，<code>isolation: "worktree"</code>）</td><td>按 一 节清单改齐文字与配置</td><td>上述 20 个文件</td><td>其余全部；R1–R7</td><td>〇 节措辞表逐字采用；行号失效时按关键词定位；每处改动标注日期「2026-12-11」</td><td>在 worktree 根目录跑 <code>README.md:115–122</code> 六项与 四 节 grep；交回原始输出</td><td>无 GPU、无端口、无 tmux、无长任务</td></tr>
+<tr><td>S1（opus，<code>isolation: "worktree"</code>）</td><td>按 一 节清单改齐文字与配置</td><td>上述 19 个文件</td><td>其余全部；R1–R7</td><td>〇 节措辞表逐字采用；行号失效时按关键词定位；规则与文档里每处改动标注日期「2026-12-11」（<code>.claude/settings.json</code> 是纯 JSON，不标注）</td><td>在 worktree 根目录跑 <code>README.md:115–122</code> 六项（其中 <code>sync_rules.py lint</code> 加 <code>--canon-rev &lt;自己的 TIP sha&gt;</code>）、<code>python3 -m json.tool .claude/settings.json</code> 与 四 节 grep；交回原始输出</td><td>无 GPU、无端口、无 tmux、无长任务</td></tr>
 <tr><td>主会话自做</td><td>合并、技能重装、回流、行为验收、归档、计划回写</td><td>主检出合并提交；<code>~/.claude/skills/codex-call/</code>；全局入口（经同步脚本）；<code>docs/1211-cheap-tier-outsourcing/</code>；本计划文件</td><td>—</td><td>—</td><td>05 节判定行</td><td>行为三题用 <code>claude -p</code>，CPU</td></tr>
 </table>
 <p>主会话自做的理由：合并与推送只能由主检出唯一写者做；技能与全局入口在仓外；行为验收要读会话记录并签发判定行。共享文件：无。</p>
@@ -296,7 +296,7 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <ol>
 <li>主检出 <code>git status --short</code> 干净；<code>BASE=$(git rev-parse HEAD)</code>，把这个完整 sha 写进委派；确认 <code>worktree.baseRef=head</code>。</li>
 <li>派 S1，委派附 〇 节措辞表原文与 一 节清单。</li>
-<li>合并前：<code>git diff --name-only &lt;BASE sha&gt;..&lt;TIP sha&gt;</code>（填入实际 sha）逐项属于 20 个文件；主会话在该 worktree 复跑六项检查与下面的 grep。</li>
+<li>合并前：<code>git diff --name-only &lt;BASE sha&gt;..&lt;TIP sha&gt;</code>（填入实际 sha）逐项属于 19 个文件；主会话在该 worktree 复跑六项检查（<code>lint</code> 加 <code>--canon-rev &lt;TIP sha&gt;</code>，否则查的是主检出的旧版；<code>check</code> 在合并前比的仍是旧正本，只作参考，合并后那次才算数）、JSON 检查与下面的 grep。</li>
 <li>送审：sonnet 只读子代理一份；Sol 一份，命令 <code>uv run --no-project python scripts/codex_call.py run --role review --prompt &lt;提示词文件&gt; --cwd &lt;worktree&gt; --out &lt;输出根&gt;</code>，提示词写明分级（文档与配置）并附 <code>templates/review_scope.md</code> 全文。</li>
 <li><code>git merge --no-ff &lt;TIP sha&gt; -F &lt;消息文件&gt;</code>；立即按技能「安装」一节重装并 <code>cmp</code>。</li>
 <li>合并后：复跑六项检查、grep、<code>uv run --no-project python scripts/test_codex_call.py</code>；sonnet 加 Sol 各审合并 sha；通过后 <code>git push</code>。</li>
@@ -308,9 +308,8 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <table>
 <tr><th>搜索串</th><th>范围</th><th>预期</th></tr>
 <tr><td><code>gpt-6.2-astra</code></td><td><code>rules AGENTS.md CLAUDE.md README.md skills</code></td><td>0 行</td></tr>
-<tr><td><code>gpt-6.2-astra</code></td><td><code>docs/claude-calls-codex.md</code></td><td>只剩带日期的实测与测试说明行</td></tr>
 <tr><td><code>Workflow 50</code>、<code>设为 50</code>、<code>"50"</code></td><td><code>rules CLAUDE.md README.md .claude/settings.json</code></td><td>0 行</td></tr>
-<tr><td><code>&lt;50</code>、<code>小于 50</code>、<code>达到 50</code></td><td>同上</td><td>只剩审批阈值（<code>rules/claude/workflow.md:5–6</code>、<code>CLAUDE.md</code> Workflow 一句）</td></tr>
+<tr><td><code>&lt;50</code>、<code>小于 50</code>、<code>达到 50</code></td><td>同上</td><td>只剩审批阈值（<code>rules/claude/workflow.md:5–6</code>、<code>rules/26.md:42</code>、<code>CLAUDE.md</code> Workflow 一句）</td></tr>
 <tr><td><code>先问用户</code>、<code>用户同意才写</code></td><td><code>rules/claude/workflow.md</code></td><td>0 行</td></tr>
 <tr><td><code>gpt-6-astra</code></td><td>全仓，对比 <code>BASE</code></td><td>行数与 <code>BASE</code> 相同（R6）</td></tr>
 </table>
@@ -346,7 +345,7 @@ svg text{font:13px -apple-system,"Noto Sans SC",sans-serif;fill:#1d1c26}
 <h2>七　留档与 commit 纪律</h2>
 <ul>
 <li>S1 提交前缀 <code>sub/S1: </code>，全部保留；主会话 <code>--no-ff</code> 合并，消息先写文件再 <code>git commit -F</code>。</li>
-<li>合并消息 body 写明用户原话（01 节表）、各判定行、两份审查的结论。</li>
+<li>合并消息 body 写明用户原话（01 节表）与合并时已有的判定行（<code>PLAN_CONSISTENCY_REVIEW</code>、<code>PRE_MERGE_REVIEW</code> 及其两份审查结论）；合并后才产生的判定行写进阶段 5 的归档提交。</li>
 <li>完工后在本文件末尾追加「实施中调整」与实测结果，不改写上文。</li>
 </ul>
 
