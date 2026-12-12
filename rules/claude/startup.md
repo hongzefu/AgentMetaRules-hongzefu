@@ -32,6 +32,31 @@
 - **Codex 无 hook**：Codex 按[第 29 条](../29.md)在普通主检出开工时手动跑 `start` 与 `fix`，每次 commit 后手动跑 `git status -sb`。
 - **生效核实**：hook 只对之后新开的会话生效；`SessionStart` 以在一个**未接入**的 git 仓库里新开**交互**会话、界面出现 `SessionStart:startup says: ⚠ 本仓库 … 未接入 AgentMetaRules…` 为准（不用 `claude -p` 或纯文本 `REPO_SYNC=` 判定）。已接入仓库的钩子优先跑项目 `.agentmetarules` 里的副本，副本早于本改动时忽略 `AMR_HOOK_JSON`、照旧输出纯文本三行，属预期，子模块更新后自然改为 JSON；在 scratch 临时仓库造一个不推送的 commit，确认出现 `PUSH_STATE=AHEAD` 提醒即 `PostToolUse` 生效（判定行 `HOOK_LIVE=PASS host=<机器>`）。`SessionStart` 输出是否稳定注入、`CLAUDE_PROJECT_DIR` 是否总有值按官方文档设计，以此闸门实测为准。
 
+## 规则更新后开新会话的三个钩子（[第 29 条](../29.md)，2026-12-12 新增）
+
+- **挂法**：同上节，只合并 `hooks` 段、改前备份、改后读回。三个钩子一律直接调本机正本 clone 的 `scripts/repo_guard.py`（绝对路径），不走项目 `.agentmetarules` 副本。`<CANON>` 换成本机正本 clone 绝对路径（aspen、vail 均为 `/data/hongzefu/AgentMetaRules-hongzefu`）。**不用 uv、命令末尾带 `|| true`**：钩子退出码 2 会让 `UserPromptSubmit` 拦掉用户消息，而 uv 启动失败（缓存锁、临时文件等）会直接退出 2，脚本内的兜底来不及运行；`repo_guard.py` 只用标准库、Python 3.10 起可跑，所以直接用 `python3`，并用 `|| true` 保证启动器本身失败时整条命令也退出 0（此时没有输出，宿主照常继续）：
+
+  ```text
+  "SessionStart":  在现有项后追加一项
+    {"hooks": [{"type": "command", "timeout": 10,
+      "command": "python3 <CANON>/scripts/repo_guard.py baseline || true"}]}
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 10,
+      "command": "python3 <CANON>/scripts/repo_guard.py stale-check --event prompt || true"}]}]
+  "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit", "hooks": [{"type": "command", "timeout": 10,
+      "command": "python3 <CANON>/scripts/repo_guard.py stale-check --event tool || true"}]}]
+  ```
+
+  装之前先把正本 clone 快进到含本功能的提交，并核对 `python3 <CANON>/scripts/repo_guard.py baseline -h` 与 `stale-check -h` 都能跑（`python3` 须在钩子环境的 PATH 上且不低于 3.10）；装好后读回，`SessionStart` 2 项、`PostToolUse` 1 项、`UserPromptSubmit` 1 项、`PreToolUse` 1 项。上线顺序与对在跑会话的告知见第 29 条。
+- **输出**：`baseline` 写 `$CLAUDE_CONFIG_DIR/state/amr-sessions/<session_id>.json`，输出 `{}`；`stale-check` 无事时输出 `{}`，判旧时 prompt 事件输出 `systemMessage` 与 `hookSpecificOutput.additionalContext`（「规则已于 <时间> 更新：<变化文件>。本会话加载的是旧规则：可以把本次规则更新收尾（正本内），其他改动写交接到 `~/.claude/handoff/` 后在新会话做」），tool 事件对正本、正本 `.claude/worktrees/`、`$CLAUDE_CONFIG_DIR/handoff/` 以外的目标（`file_path`／`notebook_path` 的 realpath）输出 `permissionDecision: "deny"`。异常、超时（3 秒，覆盖 git 子进程与全部文件读取）、参数错误都输出合法 JSON，`additionalContext` 一行 `GUARD_ERROR=`，退出码 0。规则文件存在但读不了、git 读取出错（非「不是 git 仓库／还没有首个提交／确实没有该 gitlink」）也走 `GUARD_ERROR` 放行，不当成规则变了。
+- **子代理**：W1-0 实测（2026-12-12）`SUBAGENT_ID=same transcript=parent`：子代理调用 Write 时，`PreToolUse` 钩子输入的 `session_id` 与 `transcript_path` 都是父会话的，另带 `agent_id`、`agent_type` 字段；钩子输入还含 `permission_mode`。所以子代理与父会话共用基线、一起受管。
+- **核验**（主会话做；测试会话不加 `--remote-control`，结束时会话里发 `/exit`，`tmux ls` 复核已消失，仍在才按确切会话名 `kill-session`）：
+  - `STALE_PREEXISTING=y|n`：装钩子前先在测试仓库起 `cc-staletest-0`，装完让它 Edit 一个文件，看装前已开的会话是否也受管；`n` 则把第 29 条与本节改成"仅对装后开的会话生效"。
+  - `STALE_LIVE=FULL|DENY_ONLY|NOTICE_ONLY|FAIL deny=<y|n> ctx=<y|n> user_msg=<y|n> mode=auto`：在 `/tmp/stale-test-<时间>`（`git init` 加 `CLAUDE.md`）用 tmux 开交互会话（`--permission-mode auto --debug-file <调试日志路径>`），核对其基线文件已写入；主会话改该仓库 `CLAUDE.md`；在会话里发一条消息，再让它 Edit 一个文件。三项分别取证：`ctx` 以调试日志里该轮 `UserPromptSubmit` 钩子的注入记录为准（会话记录与屏幕可能看不到注入的 `additionalContext`）；`user_msg` 看屏幕；`deny` 看该次 Edit 的工具结果。`FULL` 为 deny 与提醒都有；`DENY_ONLY` 拦住但模型没收到每轮提醒；`NOTICE_ONLY` 只提醒（降级，如实汇报）；`FAIL` 都没有，卸下三个钩子恢复备份后汇报。`user_msg` 单独如实报告。
+  - `STALE_FRESH=PASS sid=<id>`：改完后再开一个会话，核对它的基线是改后的指纹，Edit 同一文件放行。
+  - `STALE_EXEMPT=PASS handoff=y worktree=unit`：已判旧的会话用 Edit 改 `~/.claude/handoff/stale-test.md` 放行；正本 worktree 例外由单元测试覆盖。
+  - 单元测试：`uv run --no-project python scripts/test_repo_guard.py` 末行 `REPO_GUARD_TESTS=PASS n=<n>`（含 T1–T15，`STALE_CANON_DETAIL` 即 T7）。
+- **MacBook**：不在首批安装范围，下次开工照本节改。
+
 ## 机器级 settings（2026-12-11 新增）
 
 - **开工检查与对齐**：普通开工时只读检查 `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json`：`env.CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` 与 `env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` 均为 `"256"`、`worktree.baseRef` 为 `"head"`、`bashOutputMaxChars` 为 `2000`。任一不符即在保留其他内容的前提下对齐、读回，并在当轮汇报改了哪几项（用户 2026-12-11 授权，取代此前「先问用户」）。AWS 机器同样对齐这四个键（与型号无关）。检查命令（能看出字符串与数字的类型）：`jq -c '[.env.CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS, .env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, .worktree.baseRef, .bashOutputMaxChars]' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"`，预期输出 `["256","256","head",2000]`；对齐后用同一条命令读回，并确认仍是合法 JSON。生效时点按键区分：两项并发环境变量只对之后新开的会话生效；`worktree.baseRef` 设后当前会话即时生效；`bashOutputMaxChars` 以实际输出是否被截断为准（2026-12-11 Aspen 实测在已开的会话里也生效）。
