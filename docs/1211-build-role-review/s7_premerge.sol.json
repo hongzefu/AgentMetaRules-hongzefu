@@ -1,0 +1,45 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "scripts/codex_call.py",
+      "anchor": "1714，cmd_run；1784，cmd_record_exit；1980，cmd_collect",
+      "quote": "scope_ok = emit_build_scope(cpath, 0)",
+      "reason": "按文档走 `run --detach`，等待日志出现 `EXIT_CODE` 后再 `collect`。后台退出时仅保存退出码，第一次 `collect` 或 `verify` 才读取仓库并保存结束快照。如果构建期间 `refs/remotes/*` 发生变化，退出后主会话的常规 `git fetch` 又将该引用同步回起跑值，收集结果时就会漏掉 G3 要求报告的变化，并把 `BUILD_SCOPE=PASS` 持久化。",
+      "severity": "major",
+      "suggestion": "在构建进程退出时保存该轮的范围判定，再发布完成信号。`collect` 和 `verify` 读取已保存的判定。"
+    },
+    {
+      "file": "scripts/codex_call.py",
+      "anchor": "2031，cmd_resume；1423，build_compare",
+      "quote": "before = build_snapshot(ctx) if ctx else None",
+      "reason": "`skills/codex-call/SKILL.md:107` 指定用 `resume` 修正 `history` 或 `subject` 失败。若首轮留下一个没有 `sub/` 前缀的提交，续改会把该提交当作新起点，只检查之后的提交。Sol 追加一个合规提交后，该轮可以同时得到两个 PASS，未修正的提交仍留在待审分支历史中。",
+      "severity": "major",
+      "suggestion": "把每轮范围判定与分支历史验收分开。续改仍按每轮快照检查越界，同时从首次构建起点验证待交付分支的快进关系和全部新增提交的前缀。"
+    },
+    {
+      "file": "templates/codex_call_header_build.md",
+      "anchor": "3，固定规则第 1 项",
+      "quote": "不改规则文件（AGENTS.md、CLAUDE*.md、.agentmetarules/）",
+      "reason": "主会话按第 26 条把已获授权的代码与配套规则更新一并委派给 build 时，固定头明确优先于任务正文，要求 Sol 拒绝更新规则文件。本次送审的实现就包含这类配套更新。按现有固定头走同类任务，Sol 可以交回缺少必要规则变更的结果。",
+      "severity": "major",
+      "suggestion": "保留禁止自发同步规则的约束，允许修改任务正文明确授权且列入本工作树可写集合的规则文件。"
+    },
+    {
+      "file": "skills/codex-call/SKILL.md",
+      "anchor": "109，结果怎么采信",
+      "quote": "一次性脚本只送一轮 review（与 `sonnet` 各一次，不复审）",
+      "reason": "主会话按 skill 核对一次性脚本审查流程时，这一段仍要求 Sol 与 `sonnet` 各审一次。对 build 编写的一次性脚本照做，会把 Sol 写的代码再交给 Sol 审，并多派一份审查，与同一 skill 的交叉配对表及 `AGENTS.md` 第 41 条冲突。",
+      "severity": "major",
+      "suggestion": "将该段改为按写入方交叉配对，只派一名审查者，并保留只审正确性和不复审的要求。"
+    },
+    {
+      "file": "CLAUDE.md",
+      "anchor": "34–38，计划执行模式",
+      "quote": "本流程用 Agent 工具，不走 Workflow（`agent()` 不派写入型）。",
+      "reason": "主会话按本节实施已批准的代码任务时，派发步骤仍要求每个写入型子代理都通过 Agent 工具使用 `model: \"opus\"`，工作树内验收也限定为 CPU。同节的合并前审查却明确覆盖 Sol build 写入。照派发与验收步骤执行，主会话无法在该流程中选用已批准的 build 路径，也会把获准的 GPU 短测推迟到合并后。",
+      "severity": "major",
+      "suggestion": "在本节写明 Opus 经 Agent 派发和 Sol 经 `codex_call.py --role build` 派发的各自入口，并将已授权的 GPU 短测例外落到 build 路径。"
+    }
+  ]
+}

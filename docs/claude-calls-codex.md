@@ -187,6 +187,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 - worktree 与主检出之外的写入（其他目录、其他仓库）不在快照范围内，只靠固定头。
 - build 不接受 `--schema`：传了会写进 call.json，`verify --call` 会用首轮 schema 校验 build 的报告而判 FAIL。
 - 守卫自身的失效模式（`call.json` 被手改、钩子目录被删）按第 41 条不再加守卫。
+- 续改轮的 `verify.auto_review_threads` 会列出同一父线程下所有轮次的自动审核员会话（未按轮过滤）；该字段只供参考，不参与 `CODEX_CALL`／`BUILD_SCOPE` 判定（合并后审查第 2 轮 Sol 提出，opus 判定为极端，2026-12-11）。
 
 ## 已知局限（2026-12-05 用户裁决：不在本轮修）
 

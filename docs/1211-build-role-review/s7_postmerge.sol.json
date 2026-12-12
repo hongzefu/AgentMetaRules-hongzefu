@@ -1,0 +1,21 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "skills/codex-call/SKILL.md",
+      "anchor": "用法示例，第 81–84 行",
+      "quote": "cc verify --call <o>/<编号>/call.json [--turn n]",
+      "reason": "审计锚点 AUDIT_BASE=120992a244bffb4afb73e64e7d6fb9afd66897bd，比较基线为 1592203。按技能示例执行 build、审查退回后执行 `resume`，再省略 `--turn` 做事后复核时，`scripts/codex_call.py:2137` 固定选择第 0 轮。以 `docs/claude-calls-codex.md:172` 的实录为例，要复核的是 `.r3` 的 `pw` 提交，命令却会返回首轮报告及首轮的两个 PASS。若将这两个判定归档到续改轮，续改结果就会被记成已核验。",
+      "severity": "major",
+      "suggestion": "在续改示例后明确写 `cc verify --call <call.json> --turn <n>`，说明 `.r<n>` 对应 `--turn n`，省略时只复核首轮。"
+    },
+    {
+      "file": "rules/26.md",
+      "anchor": "共同职责、模型与授权政策，第 15 行",
+      "quote": "规划、写代码、修改文件、解冲突：Claude `opus`，或经第 39 条 build 角色调用的 Codex Sol",
+      "reason": "Claude 主会话为开工前规划选择代理时，这条细则把 build 列为规划的可选角色。`CLAUDE.md:19` 和 `rules/claude/agents.md:5` 把规划交给 Opus，只在写代码时列出 build。照第 26 条派发会把规划任务送进允许在独立 worktree 写入、短测和提交的 Auto Mode，超出第 39 条规定的 build 职责。",
+      "severity": "major",
+      "suggestion": "将规划的角色单列为 Claude Opus，并把 Sol build 的例外限定在第 39 条规定的写入职责。合并核对通过。`120992a` 的父提交为 `1592203` 和 `3cb1ce2`，合并树与 `3cb1ce2` 一致，`git diff --check 1592203 120992a` 退出码为 0，审查范围未发现冲突标记或重构内容回滚，收尾时 HEAD 与空 porcelain 均保持原样。G1–G5 和各调用路径采用静态核对，未启动 Codex 或重跑测试。\nPOST_MERGE_REVIEW=FAIL findings=2"
+    }
+  ]
+}

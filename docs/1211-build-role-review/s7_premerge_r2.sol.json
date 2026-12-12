@@ -1,0 +1,29 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "scripts/codex_call.py",
+      "anchor": "build_compare，2d83d15:1439",
+      "quote": "if any(not c[\"subject\"].startswith(\"sub/\") for c in log_range(origin, tip)):",
+      "reason": "合并后审查失败时，`CLAUDE.md:40–41` 允许主会话把 build 分支快进到当前主检出，再由原 build 会话 `resume`。主会话的 `--no-ff` 合并提交按仓库体例命名。快进后，该合并提交会进入 `origin..tip`，触发 `BUILD_SCOPE=FAIL reason=subject`。即使 Sol 的首轮提交与续改提交都合规，主会话也无法按这条流程继续验收和合并修复。",
+      "severity": "major",
+      "suggestion": "将祖先关系检查与提交标题检查分开。保留对首次起点和当轮起点的快进检查，跨轮检查所有 build 轮次产生的提交标题，将主会话在轮次之间带入的合并提交排除在标题检查之外。"
+    },
+    {
+      "file": "skills/codex-call/SKILL.md",
+      "anchor": "结果怎么采信，2d83d15:107",
+      "quote": "`history`／`subject` 让它 `resume` 改正。",
+      "reason": "首轮因一条标题缺少 `sub/` 的提交返回 `reason=subject` 后，按此指引续改只能追加提交，原提交仍在 `origin..tip`，每一轮都会继续失败。改写该提交又违反 build 固定头，且移除旧 tip 的改写也过不了当轮快进检查。`test_resume_keeps_first_round_bad_subject` 已明确验证追加合规提交仍然失败。指引承诺的恢复路径无法完成。",
+      "severity": "major",
+      "suggestion": "保留现有失败判据。将这类历史或标题故障交主会话处置，并写明需要时从干净基线新建独立 worktree，重新发起 build。"
+    },
+    {
+      "file": "scripts/codex_call.py",
+      "anchor": "cmd_resume，2d83d15:2042",
+      "quote": "schema = None if is_build else (call.get(\"schema\") or str(templates_dir() / \"codex_review_schema.json\"))",
+      "reason": "`docs/claude-calls-codex.md:60` 把 `--schema` 列入包含 build 的 `run` 命令，首轮也确实接收、应用和保存该参数。对这次 build 执行 `resume` 时，代码丢弃 schema，普通 Markdown 报告可以同时得到 `CODEX_CALL=PASS` 和 `BUILD_SCOPE=PASS`。随后 `verify --call … --turn 1` 又用首轮保存的 schema 校验同一份报告，得到 `CODEX_CALL=FAIL reason=schema`。主会话可能在复核前已按两个 PASS 送审。",
+      "severity": "major",
+      "suggestion": "按 build 不使用审查 schema 的既定口径，在入口为 build 拒绝 `--schema`，并在接口表中标明适用角色，使启动、续改和事后复核使用同一契约。"
+    }
+  ]
+}

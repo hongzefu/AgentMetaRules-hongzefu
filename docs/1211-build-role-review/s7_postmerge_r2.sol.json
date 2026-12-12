@@ -1,0 +1,13 @@
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "file": "scripts/codex_call.py",
+      "anchor": "909 · `_walk` 的 `is_guardian` 分支",
+      "quote": "flags.setdefault(\"_guardians\", []).append(ktid)",
+      "reason": "按 `docs/claude-calls-codex.md`「端到端实测」第 1、5 项，先用 `run --role build` 触发自动审核，再续改并提权跑短测。首轮和续改轮共用同一父线程。随后按 `skills/codex-call/SKILL.md`「用法示例」执行 `verify --call … --turn <n>`，虽然绑定的是指定续改轮，`_walk` 却在检查 `turn_attribution.parent_turn_id` 前就把该父线程下的审核员会话全部收录。结果是首轮的审核员编号被写进续改轮的 `turns[n].verify.auto_review_threads`，报告仍可双 PASS。此时用该字段追溯本轮提权，会混入首轮的审核记录。\n\n审计锚点为 `6dc99948160a9b8797d7a0670b9cf318f0caca7b`，对比基线为 `1592203c326359838a25d726a575a595b29e59b0`。首轮两项修复均已落实。`git diff --check 1592203 6dc9994` 退出 0，冲突标记扫描无匹配。规则迁移未发现遗漏或重构回退，审查前后 HEAD 相同且工作区干净。本轮为静态审查。",
+      "severity": "major",
+      "suggestion": "仅当审核员记录的 `turn_attribution.parent_turn_id` 属于当前核验范围时，才把该会话编号写入 `auto_review_threads`。审核员仍免于 Luna 核验。\nPOST_MERGE_REVIEW=FAIL findings=1"
+    }
+  ]
+}
