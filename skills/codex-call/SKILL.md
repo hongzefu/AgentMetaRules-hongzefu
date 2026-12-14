@@ -11,15 +11,15 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 
 | 角色 | 模型（实时目录里本族代际最高的） | 强度 | 沙箱与审批 | 方式 | 子代理 |
 |---|---|---|---|---|---|
-| review | Sol 族，现为 gpt-6.2-sol | 默认 high，可选 medium 及以上 | read-only，never | `run` 或 `tui` | 可派 Luna，可递归 |
-| think | Astra 族，现为 gpt-6.3-astra（2026-12-11） | 同上 | read-only，never | `run` 或 `tui` | 同上 |
+| review | Sol 族，现为 gpt-6.2-sol | 默认 high，可选 medium 及以上 | read-only，never | `tui` | 可派 Luna，可递归 |
+| think | Astra 族，现为 gpt-6.3-astra（2026-12-11） | 同上 | read-only，never | `tui` | 同上 |
 | explore | Luna 族，现为 gpt-6-luna | 只许 high | read-only，never | 只 `run` | 同上 |
-| draw | Astra 族 | 默认 high | workspace-write，never；进程工作目录固定为本次输出目录 | `run` 或 `tui` | 同上 |
+| draw | Astra 族 | 默认 high | workspace-write，never；进程工作目录固定为本次输出目录 | `tui` | 同上 |
 | chat | Astra 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上 |
 | operate | Sol 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上；Luna 只看不操作 |
 | build | Sol 族 | 默认 high，可选 medium 及以上 | 一律 Auto Mode（`--approve-for-me`），不传 `-s` 与审批；实测生效 workspace-write、on-request、审核员 auto_review；`--cwd` 必须是独立 git worktree | `run`、`run --detach`、`resume` | 同上；Luna 只做探索 |
 
-型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的一个，**只尝试一次，不自动换型号**（run、tui、--detach 都一样）。启动后因型号不可用失败报 `CODEX_CALL=FAIL reason=exit exit_code=<n> detail=model_unavailable next_model=<同族下一代>`（`--detach` 由 `collect` 报出同样字段；`detail=model_unavailable` 与 `next_model` 只在同步 `run` 与 `run --detach` 提供，`tui` 不保存 stderr，型号不可用时只报 `reason=exit`，请看终端或改用同步 `run` 诊断）：由调用方看 `next_model`，用 `--model <next_model>` 重起；没有 `next_model` 说明同族已无更低一代，停下报告。`reason=model_unavailable` 只表示实时目录读不到或本族没有可见型号，不跨族、不降强度。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
+型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的一个，**只尝试一次，不自动换型号**（run、tui、--detach 都一样）。启动后因型号不可用失败报 `CODEX_CALL=FAIL reason=exit exit_code=<n> detail=model_unavailable next_model=<同族下一代>`（`--detach` 由 `collect` 报出同样字段；`detail=model_unavailable` 与 `next_model` 只在同步 `run` 与 `run --detach` 提供，`tui` 不保存 stderr，型号不可用时只报 `reason=exit`，请看终端或据终端原始输出判断，能确认同族可用型号时用 `tui --model` 重起，证据不足即报告启动失败（不改用同步 `run`））：由调用方看 `next_model`，用 `--model <next_model>` 重起；没有 `next_model` 说明同族已无更低一代，停下报告。`reason=model_unavailable` 只表示实时目录读不到或本族没有可见型号，不跨族、不降强度。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
 
 ## 何时调用
 
@@ -62,17 +62,14 @@ cc() { uv run --no-project python <定位到的路径>/codex_call.py "$@"; }
 ## 用法示例
 
 ```bash
-# 非交互：review 默认带 templates/codex_review_schema.json，结束即绑定、校验、核验
-cc run --role review  --prompt <任务文件> --cwd <仓库根> --out <输出根> [--effort medium]
+# 默认（2026-12-14 起一律交互）：review、think、draw、chat、operate 都用 tui，打印 tmux attach 命令，当轮在终端面板新开标签执行它
+cc tui --role review --prompt <任务文件> --cwd <仓库根> --out <输出根> [--effort medium]   # 提示词写明报告格式（tui 无 schema）
+cc tui --role draw   --prompt <任务文件> --cwd <调用方目录> --out <输出根>   # 图只写进 <输出根>/<编号>/
+cc collect --call <o>/<编号>/call.json --timeout 3600   # 可重复执行，extra_turns 报用户追加的轮数
+cc close --call <o>/<编号>/call.json                    # review、think、draw 取完即关；chat、operate 等用户说结束
+# 例外：explore 只支持非交互，照用 run 并告诉用户
 cc run --role explore --prompt <任务文件> --cwd <目录>   --out <输出根>
-cc run --role draw    --prompt <任务文件> --cwd <调用方目录> --out <输出根>   # 图只写进 <输出根>/<编号>/
-# 长任务：放进 detached tmux，日志末行 EXIT_CODE=<n>，之后 collect
-cc run --role review --prompt <p> --cwd <d> --out <o> --detach
-cc collect --call <o>/<编号>/call.json
-# 交互界面（不阻塞）：打印 tmux attach 命令
-cc tui --role review --prompt <p> --cwd <d> --out <o>
-cc collect --call <o>/<编号>/call.json            # 可重复执行，extra_turns 报用户追加的轮数
-# 续审：只用于本脚本记录的非交互 review，且只用于同一道审查门的第二轮；新提示词正文须含旧、新两个 sha
+# 审查第二轮：不用 resume，按新基线另起 cc tui --role review，提示词含旧、新两个 sha。resume 只用于 build 续改；以下旧写法只适用于本脚本记录的非交互 review，且只用于同一道审查门的第二轮；新提示词正文须含旧、新两个 sha
 cc resume --call <o>/<编号>/call.json --prompt <p2> [--effort high]
 # build：Sol 在独立 worktree 里写代码、短测、提交（Auto Mode；不 push 不合并）
 cc run --role build --prompt <任务文件> --cwd <worktree 绝对路径> --out <输出根（放 worktree 外）> [--allow-dirty <已知未提交路径>]
@@ -93,6 +90,8 @@ cc close --call <o>/<编号>/call.json
 每次调用落在 `<out>/<调用编号>/`：`call.json`（请求值、各轮 thread_id／turn_id、退出码、核验细节）、`prompt.full.md`、`report.md`、`events.jsonl`、`stderr.log`；调用编号形如 `review-1205173121-aff0`（角色、美东月日时分秒、4 位随机十六进制），写在提示词首行 `CODEX_CALL_ID=<编号>`；绑定只认该轮第一条真实用户消息的首行，同目录同秒起多个也不串。`--detach` 的日志 `run.log` 末行是 `EXIT_CODE=<n>`（退出码已写回 call.json 后才追加）；写回失败时末行是 `CODEX_CALL=FAIL reason=exit detail=record_exit_failed`，Monitor 过滤词要同时含 `EXIT_CODE=|FAIL`。
 
 ## 起跑当轮给用户看（任何角色，含续改）
+
+**一律交互模式（2026-12-14）**：review、think、draw、chat、operate 一律用 `tui`，不用 `run --detach`，也不用同步 `run`。起跑当轮在终端面板新开标签执行 `tmux attach -t '=cc-codex-<编号>'`，给用户看 Codex 原始界面，不做过滤或格式化视图；`collect --call <call.json> --timeout 3600` 取结果，review、think、draw 取完 `close --call <call.json>`。review 在 `tui` 下没有 schema，提示词写明报告格式；同一审查门第二轮不用 `resume`，另起一次 `tui --role review`，提示词含旧、新两个 sha。只有 explore（Luna）与 build 只能用 `run`，照用并当轮告诉用户，下面「非交互」与「常驻视图」两项只用于这两类（及其 `resume`）。详见 `rules/39.md`「一律交互模式」。
 
 主会话每次起 Codex，当轮就在用户的 Terminal 面板开实时视图并展开面板：桌面应用用 `mcp__terminal__run_in_terminal`，再用 `mcp__ccd_view__show_pane` 展开终端面板；没有这类工具时把命令给用户自己运行。
 
