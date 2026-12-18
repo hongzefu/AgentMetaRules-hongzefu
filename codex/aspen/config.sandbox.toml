@@ -1,0 +1,5 @@
+# aspen ~/.codex/config.toml 需包含的沙箱片段（追加到文件末尾；2026-12-17 用户定为打开）。
+# 作用：workspace-write 沙箱（build、draw 等）允许联网；read-only 沙箱不受影响。
+# 同步：先备份 config.toml，再按本片段追加或核对；MacBook 另开会话同步，AWS 不适用。
+[sandbox_workspace_write]
+network_access = true

@@ -17,7 +17,7 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 | draw | Astra 族 | 默认 high | workspace-write，never；进程工作目录固定为本次输出目录 | `tui` | 同上 |
 | chat | Astra 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上 |
 | operate | Sol 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上；Luna 只看不操作 |
-| build | Sol 族 | 默认 high，可选 medium 及以上 | 一律 Auto Mode（`--approve-for-me`），不传 `-s` 与审批；实测生效 workspace-write、on-request、审核员 auto_review；`--cwd` 必须是独立 git worktree | `run`、`run --detach`、`resume` | 同上；Luna 只做探索 |
+| build | Sol 族 | 默认 high，可选 medium 及以上 | 一律 Auto Mode（`--approve-for-me`），不传 `-s` 与审批；实测生效 workspace-write、on-request、审核员 auto_review；workspace-write 沙箱联网打开（`network_access = true`，2026-12-17）；`--cwd` 必须是独立 git worktree | `run`、`run --detach`、`resume` | 同上；Luna 只做探索 |
 
 型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的一个，**只尝试一次，不自动换型号**（run、tui、--detach 都一样）。启动后因型号不可用失败报 `CODEX_CALL=FAIL reason=exit exit_code=<n> detail=model_unavailable next_model=<同族下一代>`（`--detach` 由 `collect` 报出同样字段；`detail=model_unavailable` 与 `next_model` 只在同步 `run` 与 `run --detach` 提供，`tui` 不保存 stderr，型号不可用时只报 `reason=exit`，请看终端或据终端原始输出判断，能确认同族可用型号时用 `tui --model` 重起，证据不足即报告启动失败（不改用同步 `run`））：由调用方看 `next_model`，用 `--model <next_model>` 重起；没有 `next_model` 说明同族已无更低一代，停下报告。`reason=model_unavailable` 只表示实时目录读不到或本族没有可见型号，不跨族、不降强度。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
 

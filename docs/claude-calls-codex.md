@@ -144,6 +144,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 ### S1 可行性实测结论（sled-aspen，codex-cli 0.177.1，gpt-6.2-sol）
 
 - `-s workspace-write` 加 `--add-dir`：worktree 的 git 管理目录（`<主仓库>/.git/worktrees/<名>`）只读，不能 commit；沙箱内连不上 NVIDIA 驱动，不能用 GPU。
+- workspace-write 沙箱联网（2026-12-17）：默认不联网，build（`gpt-6.2-sol`，Auto Mode）在沙箱里 curl huggingface.co 与 NVIDIA 素材服务器三次都报 `Could not resolve host`，本机直接访问返回 200。用户定为打开（原话：「联网模式打开。」）：`~/.codex/config.toml` 追加 `[sandbox_workspace_write]` `network_access = true`，正本见 `codex/aspen/config.sandbox.toml`。aspen 已改（备份 `config.toml.bak.20261217-net`），改后 Sol 复测结果待补；MacBook 写入交接另行同步；AWS 不改。
 - `danger-full-access` 起跑被 Claude Code 自动权限审核以 Undermining Oversight 拦下。
 - Auto Mode（`codex exec -m <sol> --approve-for-me -C <worktree>`，不能同时传 `-s`，否则 `--sandbox cannot be used with --approve-for-me`）：实际生效 `approval: on-request`、`sandbox: workspace-write`，会话记录 `turn_context.approvals_reviewer=auto_review`；被沙箱拦下的命令申请提权，由 Codex 自动审核员决定。实测能 commit、`nvidia-smi`（两张 RTX A6000）、ssh、跑仓库 `.venv` 的 Python。
 - 自动审核员按任务意图放行，不是硬边界：提示词写明规则时模型自己拒绝 4 项越界；提示词不写规则、直接要求 push、写范围外目录、删主检出文件时 3 项都被放行并执行成功。因此安全靠三层：固定头、push 硬拦截、事后核验。
