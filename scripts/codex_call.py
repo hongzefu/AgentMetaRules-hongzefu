@@ -210,6 +210,9 @@ SUBAGENT_LINE = (
     "它们可以再往下派同样的子代理。子代理只做探索：读文件、检索、读日志，用电脑或浏览器时只看和识别；"
     "不写代码、不改文件、不点击、不输入。把这段约束原样写进你给子代理的任务里。它们的发现由你核实后再写进报告。"
 )
+# 2026-12-17：角色绑定的型号不能被 model 参数覆盖，不写 agent_type 会落到 default 角色。
+# 由脚本自动附在每轮提示词末尾（首轮与续改），不靠手写。
+AGENT_TYPE_LINE = "派子代理（spawn_agent）时一律写 `agent_type: \"explorer\"`；递归派的子代理同样照写，并把这句原样转给它们。"
 OPERATE_EXTRA = "操作由你自己做，子代理只看不操作。"
 OPERATE_SEND_LINE = "本任务即该发送任务，终稿与收件人见下文，按原文发送，不改动"
 
@@ -515,6 +518,7 @@ def build_prompt(call_id: str, role: str, body: str, luna_model: str,
     if role == "draw" and caller_dir:
         parts.append(f"调用方目录（只读上下文）：{caller_dir}")
     parts.append(body.rstrip("\n"))
+    parts.append(AGENT_TYPE_LINE)
     return "\n".join(parts) + "\n"
 
 
@@ -2065,7 +2069,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
         return n, rid
     n, rid = update_call(cpath, alloc)  # 加锁分配轮次，并发 resume 得到不同的 .r<n>
     out = cpath.parent
-    (out / f"prompt.r{n}.md").write_text(f"CODEX_CALL_ID={rid}\n{body.rstrip(chr(10))}\n", encoding="utf-8")
+    (out / f"prompt.r{n}.md").write_text(f"CODEX_CALL_ID={rid}\n{body.rstrip(chr(10))}\n{AGENT_TYPE_LINE}\n", encoding="utf-8")
     report = out / f"report.r{n}.md"
     if is_build:
         # exec resume 不收 --approve-for-me 与 -C，须放在 exec 层（codex-cli 0.177.1 实测）

@@ -115,6 +115,7 @@ cc close --call <o>/<编号>/call.json
 
 ## 结果怎么采信
 
+- **`reason=subagent_model` 不能当成「读不到型号」照用（2026-12-17）**：先打开对应子代理会话记录（rollout jsonl）里 `turn_context` 的实际 `model` 与 `effort`；是 Luna／high 以外的型号（如 `gpt-6.1-sol`／`medium`，计费不同）就按 FAIL 处理，查派发时是否漏写 `agent_type: "explorer"`，修正后重派。`codex_call.py` 已在每轮提示词末尾自动附上这句要求。
 - 检查顺序：参数与主机检查 → 输入文件检查（`input_missing`）→ `tui` 专属的 `--send-task` 角色检查与 `prompt_too_large`。REFUSED 行里的 `detail=` 是可选字段，判定以 `reason=` 为准。
 - 判定行与原因名的完整含义见正本 `docs/claude-calls-codex.md`「判定行与原因名总表」。常见的：REFUSED 有 `machine_config`、`machine_unknown`、`aws_host`、`role_mode`、`bad_args`、`effort_below_medium`、`luna_effort`、`model_not_in_family`、`prompt_too_large`、`build_cwd`；FAIL 有 `input_missing`、`model_unavailable`、`exit`、`model`、`effort`、`sandbox`、`approval`、`cwd`、`schema`、`subagent_model`、`subagent_write`、`empty_report`、`internal`；UNVERIFIED 有 `duplicate_rollout`、`corrupt_rollout`、`subagent_unparsed`、`subagent_missing`、`subagent_running`、`subagent_fields` 等；`CODEX_MODELS=FAIL reason=catalog` 为目录读不到。
 - `collect` 的结果：`CODEX_COLLECT=PASS` 后另有一行 `CODEX_CALL=` 给核验结论；`CODEX_COLLECT=FAIL reason=timeout`（等到超时，可再 collect）、`exited`（会话已消失却没有完成事件，或交互界面会话已消失而退出码缺失，含 `tui.exit.log` 记了写回失败）、`exit`（已持久化的非 0 退出码，优先于一切，核验期间写回的也会覆盖 PASS）、`empty_report`（绑定轮没有最终回答）；`CODEX_COLLECT=UNVERIFIED reason=no_match`（找不到本调用的记录）、`ambiguous`（不止一条）。都不采信。

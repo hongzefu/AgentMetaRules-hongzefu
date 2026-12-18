@@ -50,7 +50,7 @@
 | [`docs/codex-ssh-update.md`](docs/codex-ssh-update.md) | Codex SSH App 更新、常驻后端切换及桌面模型菜单验证记录（2026-10-01） |
 | [`docs/subagent-claude-vs-codex.md`](docs/subagent-claude-vs-codex.md) | Claude Code 与 Codex 统一角色政策、各自 Harness 生命周期及带日期官方依据／历史实测对照（2026-10-10 规则修订，非新实测） |
 | [`docs/1206-guard-scope-experiment/`](docs/1206-guard-scope-experiment/) | `AGENTS.md` 第 41 条的对照试验归档（2026-12-06）：同一份审查材料加不加范围声明时 Sol 的 finding 数对照，提示词、报告与调用清单 |
-| [`codex/aspen/agents/`](codex/aspen/agents/) | Aspen 六角色配置文件，五个 Sol 角色仍绑定 `gpt-6.1-sol`，探索角色绑定 `gpt-6-luna`；调用时按第 26 条显式选择并核验 |
+| [`codex/aspen/agents/`](codex/aspen/agents/) | Aspen 六角色配置文件：`default` 与 `explorer` 绑定 `gpt-6-luna`／`high`（不写 `agent_type` 即落 Luna），planner、reviewer、tester、worker 四个 Sol 角色绑定 `gpt-6.2-sol`，只供手动写 `agent_type` 调用；型号不能被 `model` 参数覆盖（第 26 条，2026-12-17） |
 
 ## 来源锚定
 

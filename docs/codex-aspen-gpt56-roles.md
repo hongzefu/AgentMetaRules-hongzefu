@@ -8,7 +8,7 @@
 
 2026-10-10 的规则曾将模型范围从 Aspen 的 GPT-5.6 改为 GPT-6／GPT-6.1，并禁止 GPT-5.6。用户当时的原话为「不允许使用任何GPT 5.6的模型，只允许使用GPT 6和GPT 6.1的模型。」「这个你可以直接改，对于 Markdown 的修改是可以直接改。」「你要更新一下这些 Markdown，就是说都要更新成GPT-6，GPT-6.1的系列。」
 
-启动、派发和续接前核对模型实际绑定，显式指定合规型号。角色配置落盘与会话实际生效须分别核验。本文保留历史文件名，第三至第五节记录旧迁移示例与旧实测。
+启动、派发和续接前核对模型实际绑定。角色绑定的型号不能被 `model` 参数覆盖（2026-12-17 实测：写 `agent_type=reviewer` 时传 Luna 仍按 Sol 跑）。派 Luna 子代理一律写 `agent_type: "explorer"`；要 Sol 必须手动写 Sol 角色（planner、reviewer、tester、worker）的 `agent_type`；不写 `agent_type` 时落到 `default` 角色，aspen 上已改为 `gpt-6-luna`／`high` 兜底。角色配置落盘与会话实际生效须分别核验。本文保留历史文件名，第三至第五节记录旧迁移示例与旧实测。
 
 ## 二、非 AWS 角色映射（现行选择规则）
 
@@ -109,3 +109,9 @@ Aspen 用户本地 CLI 从 `0.144.3` 升级到 `0.160.1` 后，以持久化、�
 | `tester` | `01a11267-2e27-7fc0-b5bc-abfb8bec74bd` | `gpt-5.6-terra` | `high` |
 
 父任务实际为 `gpt-5.6-sol/high`。六个子任务均返回 `# AgentMetaRules-hongzefu`，父任务最终输出 `ASPEN_ALL_ROLES_RUNTIME=PASS`；父子任务全部以 `read-only` 启动，本轮没有文件写入。判定脚本逐一核对角色、父任务 ID、实际模型和推理强度，输出 `ALL_ROLE_ROUTES=PASS count=6`。
+
+## 教训：子代理漏写 agent_type 落到 Sol（2026-12-17）
+
+- **经过**：RoboMME 工厂场景调研第一轮，Codex Sol 主代理派的 29 个子代理没写 `agent_type`，落到 `~/.codex/agents/default.toml`，实际按 `gpt-6.1-sol`／`medium` 运行（计费与 Luna 不同）；提示词里写的 `model="gpt-6-luna"` 没有生效。`codex_call.py` 报 `reason=subagent_model`，当时被当成「读不到型号」照用。
+- **实测**（aspen，`default` 已先改 Luna；证据在 RoboMME 仓库 `data/docs/factory_research/codex/lunatest2/`）：A 不写 `agent_type`、不写 model → `gpt-6-luna`／`high`；B 不写 `agent_type`、model=`gpt-6.2-sol` → Luna 主代理按规则拒派；C `agent_type=reviewer` → `gpt-6.1-sol`／`medium`，核验报 FAIL `subagent_model`；D `agent_type=explorer` → `gpt-6-luna`／`high`，PASS。第二轮 69 个子代理全为 Luna。
+- **修法**：`default.toml` 改为 `gpt-6-luna`／`high` 兜底；四个 Sol 角色升 `gpt-6.2-sol`、只供手动写 `agent_type` 调用；第 26 条写明角色型号不能被 `model` 覆盖；`codex_call.py` 每轮提示词末尾自动附「一律写 `agent_type: "explorer"`」；codex-call 技能写明 `subagent_model` 须查子代理会话 `turn_context` 实际型号。
