@@ -113,6 +113,20 @@ def test_layer_order(policy_files):
         sync.resolve("observe", machine_key="other", project="robomme2")
 
 
+@pytest.mark.parametrize(("directory", "is_repo", "expected"), [
+    ("RoboMME-2-v3", True, "robomme2"),
+    ("other", True, None),
+    ("RoboMME-2-v3", False, None),
+])
+def test_project_for(tmp_path, monkeypatch, directory, is_repo, expected):
+    target = tmp_path / directory
+    target.mkdir()
+    if is_repo:
+        subprocess.run(["git", "init", "-q", str(target)], check=True)
+    monkeypatch.chdir(tmp_path)
+    assert sync.project_for(target) == expected
+
+
 def test_project_mapping(policy_files, tmp_path, monkeypatch):
     repo = tmp_path / "RoboMME-2-v3"
     nested = repo / "nested"

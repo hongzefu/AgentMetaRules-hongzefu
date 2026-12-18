@@ -113,14 +113,18 @@ def detect_machine() -> str | None:
     return max(keys, key=len, default=None)
 
 
-def detect_project() -> str | None:
+def project_for(cwd: str | os.PathLike[str]) -> str | None:
     result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
+        ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
         capture_output=True, text=True, check=False,
     )
     if result.returncode:
         return None
     return PROJECT_NAMES.get(Path(result.stdout.strip()).name)
+
+
+def detect_project() -> str | None:
+    return project_for(os.getcwd())
 
 
 def _resolve_table(policy: dict, machine_key: str | None, project: str | None) -> dict:
