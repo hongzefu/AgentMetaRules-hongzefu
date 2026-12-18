@@ -84,7 +84,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=REFUSED` | `machine_config` | `sync-targets.json` 读不到、解析失败、不是对象、缺 `machines` 或 `machines` 不是对象（fail-closed） |
 | `CODEX_CALL=REFUSED` | `machine_unknown` | `AGENTMETARULES_MACHINE` 指定的键不在 `machines` 里 |
 | `CODEX_CALL=REFUSED` | `aws_host` | 按实际 hostname 最长前缀命中的条目带 `"_env": "aws"`（强制键不能覆盖这一否决），或 `AGENTMETARULES_MACHINE` 指向带 `"_env": "aws"` 的条目 |
-| `CODEX_CALL=REFUSED` | `role_mode` | 角色与子命令不匹配；`--send-task` 用在 operate 之外；resume 的调用不是非交互 review；collect 的调用不是 tui 或 `--detach` |
+| `CODEX_CALL=REFUSED` | `role_mode` | `detail=interactive_only`：`run`／`resume` 默认禁用，一律用 `tui`（2026-12-17）；角色与子命令不匹配；`--send-task` 用在 operate 之外；resume 的调用不是非交互 review；collect 的调用不是 tui 或 `--detach` |
 | `CODEX_CALL=REFUSED` | `bad_args` | 命令行参数非法：未知子命令、缺必填参数、强度值不认识、`--timeout`／`--subagent-wait` 不是非负数、`verify --turn` 为负或不是整数、`--expect-effort` 拼错 |
 | `CODEX_CALL=REFUSED` | `effort_below_medium` | 强度低于 medium |
 | `CODEX_CALL=REFUSED` | `luna_effort` | explore 强度不是 high |

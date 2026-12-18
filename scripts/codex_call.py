@@ -9,7 +9,8 @@
   build 在 git worktree 里以 Auto Mode（``--approve-for-me``）起，注入 pre-push 钩子拦 push，
   起跑前后各拍一次 git 快照，输出 ``BUILD_SCOPE=PASS|FAIL ...``；
   ``--detach`` 时写 run.sh 放进 detached tmux，结束后由 ``collect`` 绑定与核验。
-- ``tui``：交互界面方式起 review／think／draw／chat／operate，放进 detached tmux，不阻塞。
+- ``tui``：交互界面方式起全部七个角色（2026-12-17 起含 explore、build），放进 detached tmux，不阻塞。
+  ``run``／``resume`` 默认拒绝（``reason=role_mode detail=interactive_only``），设 ``CODEX_CALL_ALLOW_NONINTERACTIVE=1`` 才放行。
 - ``collect``：绑定交互界面或 ``--detach`` 的调用，等该轮完成后取结果并核验。
 - ``resume``：续接本脚本记录的非交互 review（重新显式传模型、强度、审批与只读沙箱）或 build（Auto Mode），核验新一轮。
 - ``verify``：按 call.json 或按会话记录目录核验某一轮的模型、强度、沙箱、审批、工作目录与递归子代理。
@@ -77,9 +78,18 @@ ROLES: Dict[str, Dict[str, Any]] = {
 
 SUBCOMMAND_ROLES: Dict[str, Tuple[str, ...]] = {
     "run": ("review", "think", "explore", "draw", "build"),
-    "tui": ("review", "think", "draw", "chat", "operate"),
+    "tui": ("review", "think", "explore", "draw", "chat", "operate", "build"),
     "resume": ("review", "build"),
 }
+
+# 一律交互（2026-12-17 用户裁决）：run／resume 默认拒绝，只有显式设了本环境变量（单测、无终端的脚本化场景）才放行
+NONINTERACTIVE_ENV = "CODEX_CALL_ALLOW_NONINTERACTIVE"
+
+
+def require_interactive(sub: str) -> None:
+    if sub in ("run", "resume") and os.environ.get(NONINTERACTIVE_ENV) != "1":
+        raise Refused("role_mode", "interactive_only")
+
 
 SLUG_RE = re.compile(r"^gpt-(\d+(?:\.\d+)*)-(sol|astra|luna)$")
 
@@ -394,6 +404,7 @@ def cli_version() -> str:
 def check_args(sub: str, role: str, effort: Optional[str], model: Optional[str]) -> str:
     """参数检查（顺序：主机 → role_mode → bad_args → effort_below_medium → luna_effort → model_not_in_family）。"""
     host_check()
+    require_interactive(sub)
     if role not in ROLES or role not in SUBCOMMAND_ROLES.get(sub, ()):
         raise Refused("role_mode")
     spec = ROLES[role]
@@ -1829,12 +1840,28 @@ def cmd_tui(args: argparse.Namespace) -> int:
     spec = ROLES[args.role]
     q = shlex.quote
     parts = [q(codex_bin()), "-m", q(cands[0]), "-c", q(f'model_reasoning_effort="{effort}"')]
-    if spec["sandbox"] is not None:
+    is_build = args.role == "build"
+    env_lines: List[str] = []
+    if is_build:
+        # build 交互界面（2026-12-17）：与非交互相同，Auto Mode（--approve-for-me），不传 -s 与审批；
+        # 注入只含 pre-push 钩子的 core.hooksPath 与本次调用的提交者邮箱
+        parts += ["--approve-for-me"]
+        hooks = (call.get("build") or {}).get("hooks_dir")
+        env_lines = [
+            "n=\"${GIT_CONFIG_COUNT:-0}\"",
+            "case \"$n\" in ''|*[!0-9]*) n=0 ;; esac",
+            "export \"GIT_CONFIG_KEY_$n=core.hooksPath\"",
+            f"export \"GIT_CONFIG_VALUE_$n=\"{q(str(hooks))}",
+            "export GIT_CONFIG_COUNT=$((n + 1))",
+            f"export GIT_COMMITTER_EMAIL={q(build_email(call_id))}",
+        ]
+    elif spec["sandbox"] is not None:
         parts += ["-c", q('approval_policy="never"'), "-s", q(spec["sandbox"])]
     parts += ["-C", q(call["workdir"]), f'"$(cat {q(str(out / "prompt.full.md"))})"']
     (out / "tui.sh").write_text("\n".join([
         "#!/bin/bash",
         "# codex_call.py 生成的交互界面启动脚本；退出后把退出码写回 call.json",
+        *env_lines,
         " ".join(parts),
         "rc=$?",
         f"if {q(sys.executable)} {q(str(SCRIPT_PATH))} record-exit --call {q(str(cpath))} --code \"$rc\"; then",
@@ -1999,11 +2026,13 @@ def cmd_collect(args: argparse.Namespace) -> int:
         return 1
     if res["reason"] == "empty_report":
         emit(f"CODEX_COLLECT=FAIL reason=empty_report call={call_id} thread={thread} turn={turn}")
-        emit_build_scope(cpath, 0)
+        emit_build_scope(cpath, 0, ended=not detach)
         return 1
     emit(f"CODEX_COLLECT=PASS call={call_id} thread={thread} turn={turn} extra_turns={extra}")
     emit(format_call_line(res, call_id, role))
-    scope_ok = emit_build_scope(cpath, 0)
+    # 交互界面的 build：绑定轮已完成而会话还开着（没有退出码），此刻拍结束快照并存下；
+    # 用户之后在界面里追加的轮次不在这次 BUILD_SCOPE 之内
+    scope_ok = emit_build_scope(cpath, 0, ended=not detach)
     return 0 if (res["verdict"] == "PASS" and scope_ok) else 1
 
 
@@ -2013,6 +2042,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     """续接本脚本记录的非交互 review 或 build。review 重新显式传只读沙箱与 never 审批；
     build 一律带 --approve-for-me（G5），工作目录或模式（沙箱、审批、自动审核员）变了即 RESUME=UNSUPPORTED。"""
     host_check()  # 先于读取调用文件
+    require_interactive("resume")
     effort_arg = args.effort.lower() if args.effort else None
     if effort_arg is not None and effort_arg not in EFFORT_ORDER:
         raise Refused("bad_args", f"effort={effort_arg}")

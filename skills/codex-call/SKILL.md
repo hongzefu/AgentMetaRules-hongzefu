@@ -13,11 +13,11 @@ description: 在非 AWS 机器上由 Claude Code 调用本机 Codex CLI（AGENTS
 |---|---|---|---|---|---|
 | review | Sol 族，现为 gpt-6.2-sol | 默认 high，可选 medium 及以上 | read-only，never | `tui` | 可派 Luna，可递归 |
 | think | Astra 族，现为 gpt-6.3-astra（2026-12-11） | 同上 | read-only，never | `tui` | 同上 |
-| explore | Luna 族，现为 gpt-6-luna | 只许 high | read-only，never | 只 `run` | 同上 |
+| explore | Luna 族，现为 gpt-6-luna | 只许 high | read-only，never | `tui`（2026-12-17） | 同上 |
 | draw | Astra 族 | 默认 high | workspace-write，never；进程工作目录固定为本次输出目录 | `tui` | 同上 |
 | chat | Astra 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上 |
 | operate | Sol 族 | 默认 high | 沿用用户 config.toml | 只 `tui` | 同上；Luna 只看不操作 |
-| build | Sol 族 | 默认 high，可选 medium 及以上 | 一律 Auto Mode（`--approve-for-me`），不传 `-s` 与审批；实测生效 workspace-write、on-request、审核员 auto_review；workspace-write 沙箱联网打开（`network_access = true`，2026-12-17）；`--cwd` 必须是独立 git worktree | `run`、`run --detach`、`resume` | 同上；Luna 只做探索 |
+| build | Sol 族 | 默认 high，可选 medium 及以上 | 一律 Auto Mode（`--approve-for-me`），不传 `-s` 与审批；实测生效 workspace-write、on-request、审核员 auto_review；workspace-write 沙箱联网打开（`network_access = true`，2026-12-17）；`--cwd` 必须是独立 git worktree | `tui`（2026-12-17；`run`、`resume` 默认被拒绝） | 同上；Luna 只做探索 |
 
 型号不写死：脚本每次读 `codex debug models`，在本角色模型族（名字以 -sol／-astra／-luna 结尾、gpt-6 及以上、visibility 为 list）里取版本最高的一个，**只尝试一次，不自动换型号**（run、tui、--detach 都一样）。启动后因型号不可用失败报 `CODEX_CALL=FAIL reason=exit exit_code=<n> detail=model_unavailable next_model=<同族下一代>`（`--detach` 由 `collect` 报出同样字段；`detail=model_unavailable` 与 `next_model` 只在同步 `run` 与 `run --detach` 提供，`tui` 不保存 stderr，型号不可用时只报 `reason=exit`，请看终端或据终端原始输出判断，能确认同族可用型号时用 `tui --model` 重起，证据不足即报告启动失败（不改用同步 `run`））：由调用方看 `next_model`，用 `--model <next_model>` 重起；没有 `next_model` 说明同族已无更低一代，停下报告。`reason=model_unavailable` 只表示实时目录读不到或本族没有可见型号，不跨族、不降强度。`--model` 只接受本角色同族型号；强度低于 medium（explore 不是 high）一律拒绝启动。Luna 子代理只做探索：读文件、检索、读日志，电脑与浏览器只看和识别，不写代码、不改文件、不点击、不输入；在 draw／chat／operate 下这条约束靠提示词与事后核验，不是沙箱保证。
 
@@ -67,8 +67,10 @@ cc tui --role review --prompt <任务文件> --cwd <仓库根> --out <输出根>
 cc tui --role draw   --prompt <任务文件> --cwd <调用方目录> --out <输出根>   # 图只写进 <输出根>/<编号>/
 cc collect --call <o>/<编号>/call.json --timeout 3600   # 可重复执行，extra_turns 报用户追加的轮数
 cc close --call <o>/<编号>/call.json                    # review、think、draw 取完即关；chat、operate 等用户说结束
-# 例外：explore 只支持非交互，照用 run 并告诉用户
-cc run --role explore --prompt <任务文件> --cwd <目录>   --out <输出根>
+# explore、build 同样走 tui（2026-12-17）：run／resume 默认 REFUSED reason=role_mode detail=interactive_only，禁止使用
+cc tui --role explore --prompt <任务文件> --cwd <目录>   --out <输出根>
+cc tui --role build   --prompt <任务文件> --cwd <worktree 绝对路径> --out <输出根（放 worktree 外）>   # collect 报 CODEX_CALL 与 BUILD_SCOPE
+# 以下 run／resume 写法只在用户日后重新放开非交互时适用（现已禁用）
 # 审查第二轮：不用 resume，按新基线另起 cc tui --role review，提示词含旧、新两个 sha。resume 只用于 build 续改；以下旧写法只适用于本脚本记录的非交互 review，且只用于同一道审查门的第二轮；新提示词正文须含旧、新两个 sha
 cc resume --call <o>/<编号>/call.json --prompt <p2> [--effort high]
 # build：Sol 在独立 worktree 里写代码、短测、提交（Auto Mode；不 push 不合并）
@@ -91,7 +93,7 @@ cc close --call <o>/<编号>/call.json
 
 ## 起跑当轮给用户看（任何角色，含续改）
 
-**一律交互模式（2026-12-14）**：review、think、draw、chat、operate 一律用 `tui`，不用 `run --detach`，也不用同步 `run`。起跑当轮在终端面板新开标签执行 `tmux attach -t '=cc-codex-<编号>'`，给用户看 Codex 原始界面，不做过滤或格式化视图；`collect --call <call.json> --timeout 3600` 取结果，review、think、draw 取完 `close --call <call.json>`。review 在 `tui` 下没有 schema，提示词写明报告格式；同一审查门第二轮不用 `resume`，另起一次 `tui --role review`，提示词含旧、新两个 sha。只有 explore（Luna）与 build 只能用 `run`，照用并当轮告诉用户，下面「非交互」与「常驻视图」两项只用于这两类（及其 `resume`）。详见 `rules/39.md`「一律交互模式」。
+**一律交互模式（2026-12-14；2026-12-17 起含 explore 与 build，七个角色没有例外）**：所有角色一律用 `tui`，不用 `run --detach`，也不用同步 `run`。起跑当轮在终端面板新开标签执行 `tmux attach -t '=cc-codex-<编号>'`，给用户看 Codex 原始界面，不做过滤或格式化视图；`collect --call <call.json> --timeout 3600` 取结果，review、think、draw 取完 `close --call <call.json>`。review 在 `tui` 下没有 schema，提示词写明报告格式；同一审查门第二轮不用 `resume`，另起一次 `tui --role review`，提示词含旧、新两个 sha。`run` 与 `resume` 默认被脚本拒绝（`REFUSED reason=role_mode detail=interactive_only`），禁止使用，除非用户以后另行修改（用户 2026-12-17：「所有的全部都改成交互式，以后禁止使用这个直接 run」）；`CODEX_CALL_ALLOW_NONINTERACTIVE=1` 只供单测，日常不得设置。build 续改不用 `resume`，另起一次 `tui --role build`（同一 worktree，提示词写 finding 与旧 TIP）；build 的 `BUILD_SCOPE` 在 `collect` 绑定首轮完成时拍快照，用户之后在界面里追加的轮次不在其内。下面「非交互」与「常驻视图」两项只在用户日后重新放开非交互时适用。交互界面在 Codex 尚未信任的目录（按 git 仓库根记）里会先停在「Trust this folder?」确认框，这一步由用户本人在终端里确认，代理不得代按；起跑后看到该确认框即当轮告诉用户，`collect` 在确认前只会等到超时（2026-12-17 实测：explore 交互式 PASS；build 交互式在新建的临时仓库里停在该确认框，未完成实测）。详见 `rules/39.md`「一律交互模式」。
 
 主会话每次起 Codex，当轮就在用户的 Terminal 面板开实时视图并展开面板：桌面应用用 `mcp__terminal__run_in_terminal`，再用 `mcp__ccd_view__show_pane` 展开终端面板；没有这类工具时把命令给用户自己运行。
 

@@ -291,6 +291,7 @@ class Base(unittest.TestCase):
             "CODEX_CALL_SYNC_TARGETS": str(self.targets),
             "CODEX_CALL_SESSIONS_ROOT": str(self.root),
             "CODEX_CALL_POLL": "0.01",
+            "CODEX_CALL_ALLOW_NONINTERACTIVE": "1",  # 单测照旧覆盖 run／resume；默认拒绝另有专测
             "CODEX_CALL_READ_RETRIES": "1",
             "FAKE_CODEX_LOG": str(self.codex_log),
             "FAKE_TMUX_LOG": str(self.tmux_log),
@@ -399,10 +400,18 @@ class TestRefused(Base):
 
     def test_role_mode(self):
         self.refused(r"CODEX_CALL=REFUSED reason=role_mode", *self.base(role="chat"))
-        self.refused(r"CODEX_CALL=REFUSED reason=role_mode", *self.base(sub="tui", role="explore"))
         self.refused(r"CODEX_CALL=REFUSED reason=role_mode", *self.base(role="nosuch"))
         self.refused(r"CODEX_CALL=REFUSED reason=role_mode detail=send_task_only_operate",
                      *self.base(sub="tui", role="chat"), "--send-task")
+
+    def test_interactive_only_by_default(self):
+        """一律交互（2026-12-17）：没设放行变量时 run／resume 一律拒绝，tui 不受影响。"""
+        del os.environ["CODEX_CALL_ALLOW_NONINTERACTIVE"]
+        for role in ("review", "explore", "build"):
+            self.refused(r"CODEX_CALL=REFUSED reason=role_mode detail=interactive_only", *self.base(role=role))
+        rc, out = self.cli("resume", "--call", str(self.tmp / "nosuch.json"), "--prompt", str(self.prompt))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=role_mode detail=interactive_only", rc)
+        self.assertEqual(self.exec_calls(), [])
 
     def test_aws_host(self):
         os.environ["AGENTMETARULES_MACHINE"] = "ip-10-242-11-177"
@@ -1026,6 +1035,20 @@ class TestTui(Base):
                          rc, 0)
         self.assertEqual(self.exec_calls(), [])
         return self.only_call_json(kw.get("out"))
+
+    def test_tui_explore(self):
+        """explore（Luna）也走交互界面（2026-12-17）。"""
+        del os.environ["CODEX_CALL_ALLOW_NONINTERACTIVE"]
+        os.environ["FAKE_CODEX_REPORT"] = "检索结果"
+        cpath = self.start("explore")
+        sh = (cpath.parent / "tui.sh").read_text()
+        self.assertIn("read-only", sh)
+        self.assertIn("gpt-6-luna", sh)
+        self.alive.write_text("")
+        self.assertEqual(self.run_script(cpath.parent / "tui.sh"), 0)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "0", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=explore model=gpt-6-luna effort=high sandbox=read-only .*",
+                         rc, 0)
 
     def test_tui_start_and_collect_extra_turns(self):
         os.environ["FAKE_CODEX_EXTRA_TURNS"] = "1"
@@ -1902,6 +1925,28 @@ class TestBuild(Base):
         rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(self.prompt))
         self.assert_line(out, r"CODEX_CALL=REFUSED reason=build_cwd detail=dirty:wip\.txt", rc, 2)
         self.assertEqual(len(self.exec_calls()), n)
+
+    # ---- 交互界面（2026-12-17）
+    def test_tui_build_env_and_collect(self):
+        del os.environ["CODEX_CALL_ALLOW_NONINTERACTIVE"]
+        os.environ["FAKE_CODEX_SHELL"] = self.commit_sh() + f" && env | grep ^GIT_CONFIG_ | sort > {self.envdump}"
+        rc, out = self.cli("tui", "--role", "build", "--prompt", str(self.prompt), "--cwd", str(self.wt),
+                           "--out", str(self.out))
+        self.assert_line(out, rf"CODEX_CALL=STARTED call={ID} role=build mode=tui session=cc-codex-{ID} call_json=.+",
+                         rc, 0)
+        cpath = self.only_call_json()
+        sh = (cpath.parent / "tui.sh").read_text()
+        self.assertIn("--approve-for-me", sh)
+        self.assertNotIn("approval_policy=", sh)
+        self.assertIn("GIT_COMMITTER_EMAIL=", sh)
+        self.alive.write_text("")
+        self.assertEqual(self.run_script(cpath.parent / "tui.sh"), 0)
+        dump = self.envdump.read_text().splitlines()
+        self.assertIn("GIT_CONFIG_KEY_0=core.hooksPath", dump)
+        self.assertIn(f"GIT_CONFIG_VALUE_0={cpath.parent / 'git-hooks'}", dump)
+        rc, out = self.cli("collect", "--call", str(cpath), "--timeout", "5", "--subagent-wait", "0")
+        self.assert_line(out, rf"CODEX_CALL=PASS call={ID} role=build .*", rc, 0)
+        self.assert_line(out, r"BUILD_SCOPE=PASS commits=1 outside=0 leftovers=0 reason=none")
 
     # ---- --detach
     def test_detach_build_env_and_collect(self):
