@@ -1,0 +1,772 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>互调与模型分工重构 计划（第 1 版）</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f8f6;color:#172f37;font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+main{max-width:1120px;margin:auto;padding:24px 32px 80px}h1{font-size:23px;color:#096b53;border-bottom:2px solid #096b53;padding:26px 0 10px;margin:30px 0 16px}
+h2{font-size:20px;margin:30px 0 10px}h3{font-size:17px;margin:20px 0 8px}h4{font-size:15.5px;margin:16px 0 6px}code,pre{font:13px/1.55 ui-monospace,Menlo,monospace}code{background:#eaf1ee;padding:1px 5px;border-radius:4px}
+pre{background:#0f2f35;color:#e5f1ee;padding:14px 16px;border-radius:8px;overflow:auto;white-space:pre}table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14.5px;background:white}
+th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:left}th{background:#e6efeb}
+.lead{background:#edfaf3;border:1px solid #bcdfce;border-radius:10px;padding:14px 20px}.warn{background:#fff5e7;border-left:4px solid #ac5e15;padding:12px 18px;margin:14px 0}.q{background:#eef3ff;border-left:4px solid #3554a5;padding:12px 18px;margin:14px 0}
+figure{margin:16px 0;background:#fff;border:1px solid #d3ddd8;border-radius:8px;padding:10px}figcaption{font-size:14px;color:#4b5d66;margin-top:6px}
+.tag{display:inline-block;font-size:12px;border-radius:4px;padding:0 6px;margin-right:4px}.now{background:#e3f1e8;color:#1d6b40}.new{background:#e7ecfb;color:#2c4aa0}.tbd{background:#fdecea;color:#9b2a20}.got{background:#f3ead8;color:#7a5510}
+</style></head><body><main>
+
+<div class="lead">
+<p><b>权威与边界</b>：本计划只规划、不实施；须用户对本版不改而直接认可（第 2 条开工令）后才动手，每一步按下文步骤表单独推进，开工前另按第 2 条派 <code>sonnet</code> 与 Sol 各一审本版全文。本计划改的是规则正本 <code>hongzefu/AgentMetaRules-hongzefu</code>，按正本自己的第 2 条写、落在正本根目录。</p>
+<p><b>锚点</b>：代码锚点 <code>main</code> <code>e8475f1</code>（commitV1.89，写计划时 <code>git rev-parse HEAD</code> 实测 <code>e8475f1f2b48ff50385afdb7ce528d9ca339e98c</code>，工作区干净）；工作副本 <code>/data/hongzefu/AgentMetaRules-hongzefu</code>；实施在新分支 <code>apl/integration</code> 上进行，切换时才合入 <code>main</code>。<b>编号体例</b>：<code>docs/commit-index.md</code> 第一节，主线与 <code>--no-ff</code> 合并占 <code>commitV1.&lt;n&gt;</code>，下一个可用号 <code>commitV1.90</code>；子代理提交 <code>sub/&lt;子任务编号&gt;: </code> 不占号。</p>
+<p><b>外部依赖锚点（2026-12-18 美东 18:21 在 sled-aspen 实测）</b>：<code>tmux 3.2a</code>、<code>Python 3.10.12</code>（<code>/usr/bin/python3</code>）、<code>codex-cli 0.179.0</code>、<code>Claude Code 2.1.352</code>；CAO（cli-agent-orchestrator）v2.6.0 只作设计参考，<b>不安装</b>，四个源码文件留在会话临时目录供取证。RoboMME 仓库的规则子模块固定在 <code>c810901</code>（比正本旧，见风险 R4）。</p>
+<p><b>版本</b>：第 1 版。上一版方案（以 CAO 为底座，<code>/data/hongzefu/robomme2/data/docs/harness_research/plan/index.html</code>）经 Claude（Opus）与 Codex（Sol）两份对抗审查均判 FAIL，已作废；用户同意「可以，按这个重写」。</p>
+</div>
+
+<h1>第一部分（给人看）</h1>
+
+<h2>一、要做什么与已定口径</h2>
+<p><b>一句话</b>：不装 CAO，把现有 <code>scripts/codex_call.py</code> 扩展成「按分工表派活、Claude 与 Codex 双向互调、核验通过才采信」的一套机制——分工表同步成正本里一份策略文件，启动器只按它起会话（强度必须<b>等于</b>表值），Claude 侧加钩子拦错模型，Codex 与 Claude 会话都在交回结果前核验实际模型与强度；只借鉴 CAO 的三样设计：同步交接、异步派活加回传、角色配置文件。</p>
+<p>做法分四段：<b>先实测</b>（平台探针，决定几个分支）→ <b>写代码</b>（Sol 在独立 worktree 写）→ <b>新入口验收实测 + 改规则</b> → <b>切换</b>。实测是重点，规程逐项写在第二部分第五节。</p>
+
+<h3>用户原话（已定口径，逐字保留；方括号为正字注）</h3>
+<table><tr><th>#</th><th>原话</th><th>落在本计划哪里</th></tr>
+<tr><td>1</td><td>「就是各个模型用什么 直接让我在这里选 选完了对这台机器/这个项目以后都生效这样」「默认只有我们的robomme2不一样 其他都用一样的策略」</td><td>部件 A 策略文件三层合并；第四节</td></tr>
+<tr><td>2</td><td>「所有的模型你都要写清楚，它都可以递归的调用 Haiku 和 Luna。就是模型本身，就是呃，Cloud[Claude] 的话就是调用 Haiku，Codex 的话就是调用 Luna。」</td><td>部件 C、D 递归帮手核验；新第 44 条</td></tr>
+<tr><td>3</td><td>「现在的写代码是 So[Sol]，最后一道审查是呃用 Opus。」</td><td>分工表 <code>code</code>、<code>review_b</code>；本计划自身的分工（第九节）</td></tr>
+<tr><td>4</td><td>「跑实验应该用 Sub Agent，它启动的这个运行绘画[会话]应该是一个 Sub Agent。」</td><td>规则改动 F；本计划不起 GPU 作业</td></tr>
+<tr><td>5</td><td>「调研默认都是，呃启动 Workflow，然后 Workflow 里面就是放一堆 Haiku，然后最后用 Sonnet，呃五五个 Sonnet 做总结，然后同时启动一个呃 Codex 的 Session，这个 Codex Session 有 Soul[Sol]，然后它可以调用大量的 Luna，Luna 的话可以再放，嗯，可以调用一百个左右」</td><td>Workflow 模板（部件 D）；探针 P5；待裁决 D3</td></tr>
+<tr><td>6</td><td>「操作电脑的话就是，呃，用就是如果我在 Cloud[Claude] 的这个界面里面，它启动的操作电电脑应该就是，呃，应该就是 Opus，然后用如果是这个，呃，如果是 Codex 的话，应该启动的就是 Soul[Sol]。」</td><td>分工表 <code>operate_cc</code>、<code>operate</code></td></tr>
+<tr><td>7</td><td>「开放意见，呃，永远都是 Astra 加 Fable，画图用 Fable。」</td><td>分工表 <code>think</code>、<code>think2</code>、<code>draw</code></td></tr>
+<tr><td>8</td><td>「我们现在所有的检查，所有的查查询这个内容呢，都分为两路，就是一个是用 haiku。用 terminal 的形式去查，还有一个是启动 Chrome，用 haiku 去启动 Chrome 去进行检查，去做进行指读[只读]的检查。包括包括 Codex 也是，Luna 应该也是」</td><td>新第 45 条</td></tr>
+<tr><td>9</td><td>「Cloud[Claude] 起的这个，呃，Chrome 和 Codex 起的 Chrome 都用内置的，不允许用我我现在的 Google Chrome，因为 Google Chrome 会会登录。」</td><td>新第 45 条（只限查询两路，见风险 R7）</td></tr>
+<tr><td>10</td><td>「Hi 库[Haiku]和 Luna 都是 Hi[high]，呃强强制定义，你要想办法让它强制定定下去。」</td><td>部件 B、C、D 三层强制；新第 44 条</td></tr>
+<tr><td>11</td><td>「我们调用的子代里[子代理]的 Fable 和 Astra 这个强度都设到 mid。然后其他的默认都是 mid。」</td><td>策略文件默认层</td></tr>
+<tr><td>12</td><td>「我们现在的这个 thinking 的这个强度也都是……都在我这个模型分工表里定，之后就不能再改了。」</td><td>启动器强度「必须相等」；新第 44 条</td></tr>
+<tr><td>13</td><td>「就是写代码线的时候，有的时候需要总调度，呃，其他情况下应该都不需要总调度吧？」（主会话由用户开，模型由用户选，分工表不管它；跑实验、调研、操作电脑由当前会话直接派子代理或 Workflow）</td><td>新第 44 条；第九节</td></tr>
+<tr><td>14</td><td>「保留原始彩色 白底！然后每次都要每次起 Codex 自动带上」（终端墙网页）</td><td>部件 E；新第 46 条</td></tr>
+<tr><td>15</td><td>「你应该 change folder，change 到这个 Git 仓库这里……不允许在上面再套一层。」；data 目录「可以，不搬」</td><td>新第 47 条</td></tr>
+<tr><td>16</td><td>「你检查一下是什么问题，也也也加入新的仓[的] agent meta rows[rules]。」「第一部分给人看，第二部分细节那种。」</td><td>第五节「计划格式漏洞」</td></tr>
+<tr><td>17</td><td>「先不开新绘画[会话] 对抗验证方案 尤其是实测 实测应该尽可能详细 codex+claude都做一次 opus+sol 这两个都可以无限递归调用luna haiku」；两份审查判 FAIL 后：「可以，按这个重写」</td><td>本版即重写版；实测按两份审查规程改写</td></tr>
+</table>
+<p><b>随上一版「批准」一并接受的四项</b>（出处：上一版方案「要你定的」）：① 反向调用（Codex 派 Claude）开，但只许派 Sonnet 和 Haiku；② 调研角色给 Sol 单开能联网的只读配置；③ 推送「每合并一个、测试过了就推一个」；④ worktree 由派活的一方建并记下起点。其中 ② 能否配得出、③ 与现行规则冲突，转入第十节待裁决（D6、D1），<b>本计划不替用户选</b>。</p>
+
+<h2>二、机制分级与守卫清单（第 41 条，先于一切实施）</h2>
+<p>判据只有一条：任务结束后它还会不会在别的输入上、没人盯着时再被运行。下面六个是核心机制，每个守卫清单开工前定死，中途不加；实测用的三个脚本是一次性脚本。</p>
+<table><tr><th>部件</th><th>分级与调用方</th><th>守卫清单（具体场景 → 预期）</th></tr>
+<tr><td>A 策略文件与同步<br><code>policy/model-policy.json</code>、<code>scripts/policy_sync.py</code></td><td>核心。调用方：Claude 主会话（经 codex-call 技能派活前）、启动器、Claude 钩子</td><td>A1 页面把 RoboMME 的 <code>code</code> 改成别的、文件 <code>page_rev</code> 落后 → <code>policy_sync.py check</code> 报 <code>POLICY_SYNC=DRIFT</code>，技能要求先 <code>write</code> 再派活。A2 文件缺失、JSON 坏、缺必填键 → 三个读取方一律拒绝（<code>REFUSED reason=policy</code> 或钩子 deny）。A3 在登记为 AWS 的机器上解析任何 Codex 角色 → <code>gpt-6-astra</code> + <code>ultra</code>，解析 Claude 调 Codex → 拒绝，项目层不能覆盖。A4 页面里 Haiku 或 Luna 行强度不是 <code>high</code> → <code>write</code> 拒绝写入。</td></tr>
+<tr><td>B 启动器（扩展 <code>scripts/codex_call.py</code>）</td><td>核心。调用方：主会话经技能；Codex 会话经 shell（反向）</td><td>B1 <code>--effort</code> 与表值不等 → <code>REFUSED reason=effort_policy</code>；核验时实际强度 ≠ 表值（含更高）→ <code>FAIL reason=effort</code>。B2 起跑时把解析结果与策略版本写进 <code>call.json</code>，核验只按它核。B3 从 Codex 会话发起的 <code>claude-tui</code> 目标不是 Sonnet／Haiku → <code>REFUSED reason=reverse_target</code>。B4 <code>collect</code> 只在 <code>CODEX_CALL</code>／<code>CLAUDE_CALL=PASS</code>（build 另需 <code>BUILD_SCOPE=PASS</code>）后才写 <code>report.md</code>。B5 只写 <code>--role</code> 不写 <code>--as</code>（旧用法）→ <code>REFUSED reason=policy_role_required</code>。第 39 条 build 的 G1–G5 原样保留。</td></tr>
+<tr><td>C Claude 会话核验（<code>collect</code> 的 Claude 分支）</td><td>核心。调用方：<code>collect</code>、<code>verify --call</code></td><td>C1 <code>claude-tui</code> 起的会话（固定 <code>--session-id</code>）首轮所有 assistant 记录的 <code>message.model</code> 属表中模型族且 <code>effort</code> 等于表值，否则 FAIL。C2 <code>subagents/*.jsonl</code> 里每个帮手须 Haiku + <code>high</code>，否则 <code>FAIL reason=subagent_model</code>。C3 记录里缺 <code>effort</code> 字段 → <code>UNVERIFIED reason=claude_fields</code>，不算 PASS。</td></tr>
+<tr><td>D Claude 钩子 <code>scripts/agent_gate.py</code></td><td>核心。调用方：Claude Code 每次派 Agent、每次 Bash（装进全局设置后所有会话）</td><td>D1 派 Agent 不带 <code>model</code> → deny。D2 <code>model=haiku</code> 而 <code>effort</code> 不是 <code>high</code> → deny。D3 子代理内（钩子输入带子代理标识）派非 Haiku → deny。D4 模型不在本项目解析出的 Claude 角色集合，或 <code>description</code> 带 <code>[role=x]</code> 而与该行不符 → deny。D5 Bash 调用的 <code>codex_call.py</code> 不认分工表（旧版、项目子模块未升级）→ deny。</td></tr>
+<tr><td>E 终端墙与看护 <code>tools/term_wall/wall.py</code>、<code>scripts/term_wall_ensure.sh</code></td><td>核心。调用方：启动器每次起会话后</td><td>E1 墙没在跑 → ensure 起 <code>cc-term-wall</code> 后再打印网址。E2 墙只 <code>capture-pane</code>，不发任何按键。E3 口令只从文件读，进程参数里没有口令。</td></tr>
+<tr><td>F Workflow 模板 <code>templates/workflow_policy.js</code></td><td>核心（被每个调研 Workflow 复制）。调用方：写 Workflow 的主会话</td><td>F1 模板里每个 <code>agent()</code> 的 <code>model</code>／<code>effort</code> 取自渲染时注入的表值，脚本里不出现手写模型名。F2 Haiku 一律 <code>effort:'high'</code>。</td></tr>
+<tr><td>实测脚本 <code>apl_lab.sh</code>、<code>probe_collect.py</code>、<code>compare_usage.py</code></td><td>一次性（只在本次实验目录跑）</td><td>只审正确性；按第 26 条边界内的交 Haiku 写跑，搭目录脚本由主会话自写。</td></tr>
+</table>
+<p>判定行：开工写 <code>GUARD_SCOPE=SET core=6 oneoff=3 guards=22</code>；收尾写 <code>GUARD_SCOPE=HELD added=0 dropped_findings=&lt;n&gt;</code>。</p>
+
+<h2>三、为什么不装 CAO（证据都回 v2.6.0 源码取过）</h2>
+<table><tr><th>#</th><th>事实</th><th>源码原文（本地副本 <code>…/scratchpad/cao/</code>，与 <code>v260_*.py</code> 逐字节相同）</th><th>后果</th></tr>
+<tr><td>1</td><td>handoff／assign 要求调用方本身是 CAO 起的终端</td><td><code>mcp_server_server.py:1330-1335</code> <code>own_terminal_id = os.environ.get("CAO_TERMINAL_ID")</code> → <code>"CAO_TERMINAL_ID not set - cannot {action} (must run within a CAO terminal)"</code>；文档串 <code>:432</code>、<code>:543</code></td><td>用户自己开的主会话当不了主管</td></tr>
+<tr><td>2</td><td>Codex、Claude 两个 provider 都自动确认「信任目录」框</td><td><code>providers_codex.py:2145-2149</code> <code>"Codex workspace trust prompt (%s) detected, auto-accepting"</code> 后 <code>send_special_key(..., "Enter")</code>；<code>providers_claude_code.py:1070-1073</code> <code>"Workspace trust prompt detected, auto-accepting"</code></td><td>违反第 39 条「这一步由用户本人在终端里确认，代理不得代按」</td></tr>
+<tr><td>3</td><td>每起一个 Claude 都读改写 <code>~/.claude/settings.json</code></td><td><code>providers_claude_code.py:1212</code> 每次 <code>initialize</code> 调 <code>_ensure_skip_bypass_prompt_setting</code>；<code>:902-917</code> 解析失败时 <code>except (json.JSONDecodeError, OSError): pass</code> 从空字典开始，缺键就写入 <code>skipDangerousModePermissionPrompt</code>。本机 settings.json 现无此键（只读查键名），首次起即会改写</td><td>改用户全局配置；文件坏时整份被替换</td></tr>
+<tr><td>4</td><td>起 Claude 前 unset 所有 <code>CLAUDE*</code> 环境变量</td><td><code>providers_claude_code.py:876-883</code> <code>unset $(env | sed -n 's/^\(CLAUDE[A-Z_]*\)=.*/\1/p' | grep -v -E '…|CLAUDE_CODE_EFFORT_LEVEL')</code></td><td>靠环境变量的强制（并发 256 等）在 CAO 会话里失效</td></tr>
+<tr><td>5</td><td>通配工具集合会丢掉安全配置回到 <code>--yolo</code></td><td><code>providers_codex.py:1759-1794</code> <code>"contains '*', which forces --yolo and discards it"</code>，否则 <code>command_parts = ["codex", "--yolo"]</code></td><td>默认即跳过沙箱与审批</td></tr>
+<tr><td>6</td><td>连机器默认 tmux socket</td><td><code>clients_tmux.py:688</code> <code>self.server = libtmux.Server()</code>（不带 socket 参数）；本机默认服务端是 3.2a，现有 77 个会话（<code>tmux ls | wc -l</code>）</td><td>装新 tmux 也换不掉服务端，且与别的会话混在一起</td></tr>
+<tr><td>7</td><td><span class="tag tbd">未核实</span> 默认不鉴权（本机多人共用，当前 4 个账号登录）；#1782 权限框识别不了</td><td>来自审查报告与 issue，未回源码核</td><td>记风险，不作依据</td></tr>
+</table>
+
+<h2>四、机制（部件 A–E 与两张图）</h2>
+<h3>4.1 数据链路</h3>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 750" width="960" height="750" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" role="img" aria-label="fig1">
+<defs>
+<marker id="fig1-n" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#33414e"/></marker>
+<marker id="fig1-f" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#b3261e"/></marker>
+<marker id="fig1-d" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#8a96a3"/></marker>
+</defs>
+<rect x="0" y="0" width="960" height="750" fill="#ffffff"/>
+<path d="M385 92 V150" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<path d="M620 200 H700" fill="none" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#fig1-f)"/>
+<path d="M385 252 V282 H115 V312" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<path d="M385 252 V312" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<path d="M385 252 V282 H660 V312" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<path d="M760 379 H790" fill="none" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#fig1-f)"/>
+<path d="M385 446 V520" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<path d="M660 446 V520" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<path d="M115 446 V520" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="2 4" marker-end="url(#fig1-d)"/>
+<path d="M300 626 V676" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<path d="M600 626 V676" fill="none" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#fig1-f)"/>
+<rect x="195" y="16" width="380" height="76" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="385.0" text-anchor="middle">
+<tspan x="385.0" y="41.5" font-size="13" fill="#1c2630" font-weight="700">分工表页面（用户在这里选）</tspan>
+<tspan x="385.0" y="58.5" font-size="12" fill="#3c4a57">页面数据库 policy/default、policy/proj-robomme2</tspan>
+<tspan x="385.0" y="75.5" font-size="12" fill="#3c4a57">只有 Claude 会话读得到</tspan>
+</text>
+<rect x="150" y="150" width="470" height="102" rx="5" fill="#e7f4ec" stroke="#1d7a4a" stroke-width="1.6"/>
+<text x="385.0" text-anchor="middle">
+<tspan x="385.0" y="180.0" font-size="13" fill="#1c2630" font-weight="700">策略文件 policy/model-policy.json（正本仓库，提交入 git）</tspan>
+<tspan x="385.0" y="197.0" font-size="12" fill="#3c4a57">三层合并：默认 → 机器 → 项目</tspan>
+<tspan x="385.0" y="214.0" font-size="12" fill="#3c4a57">AWS 层一票否决，优先于项目层</tspan>
+<tspan x="385.0" y="231.0" font-size="12" fill="#3c4a57">带 version、page_rev、synced_at</tspan>
+</text>
+<rect x="700" y="160" width="240" height="80" rx="5" fill="#fbeaea" stroke="#b3261e" stroke-width="1.6"/>
+<text x="820.0" text-anchor="middle">
+<tspan x="820.0" y="185.5" font-size="12" fill="#8c1d18">读不到／解析失败／schema 不符</tspan>
+<tspan x="820.0" y="202.5" font-size="12" fill="#8c1d18">→ 拒绝起会话</tspan>
+<tspan x="820.0" y="221.5" font-size="13" fill="#8c1d18" font-weight="700">REFUSED reason=policy</tspan>
+</text>
+<rect x="20" y="312" width="190" height="134" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="115.0" text-anchor="middle">
+<tspan x="115.0" y="357.0" font-size="13" fill="#1c2630" font-weight="700">Codex 角色配置</tspan>
+<tspan x="115.0" y="376.0" font-size="13" fill="#1c2630" font-weight="700">agents/*.toml</tspan>
+<tspan x="115.0" y="393.0" font-size="12" fill="#3c4a57">explorer、default</tspan>
+<tspan x="115.0" y="410.0" font-size="12" fill="#3c4a57">固定 Luna + high</tspan>
+</text>
+<rect x="230" y="312" width="310" height="134" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="385.0" text-anchor="middle">
+<tspan x="385.0" y="341.0" font-size="13" fill="#1c2630" font-weight="700">启动器 codex_call.py</tspan>
+<tspan x="385.0" y="358.0" font-size="12" fill="#3c4a57">Codex 角色：tui；Claude 角色：claude-tui</tspan>
+<tspan x="385.0" y="375.0" font-size="12" fill="#3c4a57">（tmux + --remote-control）</tspan>
+<tspan x="385.0" y="392.0" font-size="12" fill="#3c4a57">强度必须等于表值，否则 REFUSED</tspan>
+<tspan x="385.0" y="409.0" font-size="12" fill="#3c4a57">起跑时把策略版本写进 call.json</tspan>
+<tspan x="385.0" y="426.0" font-size="12" fill="#3c4a57">起完打印终端墙网址</tspan>
+</text>
+<rect x="560" y="312" width="200" height="134" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="660.0" text-anchor="middle">
+<tspan x="660.0" y="348.5" font-size="13" fill="#1c2630" font-weight="700">Claude 钩子</tspan>
+<tspan x="660.0" y="367.5" font-size="13" fill="#1c2630" font-weight="700">agent_gate.py</tspan>
+<tspan x="660.0" y="384.5" font-size="12" fill="#3c4a57">PreToolUse(Agent)：</tspan>
+<tspan x="660.0" y="401.5" font-size="12" fill="#3c4a57">核 model、effort</tspan>
+<tspan x="660.0" y="418.5" font-size="12" fill="#3c4a57">子代理里只许 haiku + high</tspan>
+</text>
+<rect x="790" y="349" width="150" height="60" rx="5" fill="#fbeaea" stroke="#b3261e" stroke-width="1.6"/>
+<text x="865.0" text-anchor="middle">
+<tspan x="865.0" y="375.0" font-size="13" fill="#8c1d18" font-weight="700">不符 → deny，</tspan>
+<tspan x="865.0" y="392.0" font-size="12" fill="#8c1d18">派发不发生</tspan>
+</text>
+<rect x="20" y="520" width="740" height="106" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="390.0" text-anchor="middle">
+<tspan x="390.0" y="552.0" font-size="13" fill="#1c2630" font-weight="700">验收（核验器）</tspan>
+<tspan x="390.0" y="569.0" font-size="12" fill="#3c4a57">Codex：rollout 的 turn_context 精确比对模型、强度、沙箱；递归后代须 Luna + high</tspan>
+<tspan x="390.0" y="586.0" font-size="12" fill="#3c4a57">Claude：会话记录 message.model 与 effort；subagents/ 里帮手须 Haiku + high</tspan>
+<tspan x="390.0" y="603.0" font-size="12" fill="#3c4a57">按起跑时钉住的策略版本核，不按核对时的文件</tspan>
+</text>
+<rect x="170" y="676" width="260" height="54" rx="5" fill="#e7f4ec" stroke="#1d7a4a" stroke-width="1.6"/>
+<text x="300.0" text-anchor="middle">
+<tspan x="300.0" y="707.5" font-size="13" fill="#1c2630" font-weight="700">判定行 PASS → 结果交给派活方</tspan>
+</text>
+<rect x="490" y="676" width="220" height="54" rx="5" fill="#fbeaea" stroke="#b3261e" stroke-width="1.6"/>
+<text x="600.0" text-anchor="middle">
+<tspan x="600.0" y="699.0" font-size="13" fill="#8c1d18" font-weight="700">FAIL／UNVERIFIED →</tspan>
+<tspan x="600.0" y="716.0" font-size="12" fill="#8c1d18">正文不交、只交判定行</tspan>
+</text>
+<text x="399" y="117" text-anchor="start" font-size="12" fill="#33414e">Claude 会话派活前比对页面修订号，</text>
+<text x="399" y="135" text-anchor="start" font-size="12" fill="#33414e">不同就同步</text>
+<text x="127" y="479" text-anchor="start" font-size="12" fill="#33414e">由 Codex 递归派发时使用</text>
+<text x="127" y="497" text-anchor="start" font-size="12" fill="#33414e">（供验收核后代）</text>
+<text x="397" y="487" text-anchor="start" font-size="12" fill="#33414e">call.json 里钉住的策略版本</text>
+<rect x="775" y="656" width="170" height="74" rx="4" fill="#fafbfc" stroke="#c3ccd6"/>
+<path d="M787 670 H827" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig1-n)"/>
+<text x="837" y="674" font-size="12" fill="#3c4a57">正常路径</text>
+<path d="M787 690 H827" fill="none" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#fig1-f)"/>
+<text x="837" y="694" font-size="12" fill="#3c4a57">失败分支</text>
+<path d="M787 710 H827" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="2 4" marker-end="url(#fig1-d)"/>
+<text x="837" y="714" font-size="12" fill="#3c4a57">说明性关联</text>
+</svg>
+<figcaption>图 1　数据链路：分工表 → 策略文件 → 启动器／钩子／Codex 角色配置 → 验收。红色虚线为失败分支。</figcaption></figure>
+<p><b>A 策略文件</b> <span class="tag new">拟新增</span>：<code>policy/model-policy.json</code>（正本仓库，入 git），三层 <code>default</code> → <code>machines.&lt;键&gt;</code> → <code>projects.&lt;名&gt;</code> 逐角色覆盖，<code>machines.aws</code> 是一票否决层（全部 Codex 角色 <code>gpt-6-astra</code>/<code>ultra</code>，<code>claude_calls_codex=false</code>），排在项目层之后应用。带 <code>version</code>（递增整数）、<code>page_rev</code>（页面数据库文档修订号）、<code>synced_at</code>（美东）。只有带 artifact 工具的 Claude 会话能读页面，所以同步由 Claude 会话做：<code>policy_sync.py check --page-rev &lt;n&gt;</code> 比对，落后就 <code>write --input &lt;页面导出 JSON&gt;</code> 校验后写入并提交。启动器读不到页面，<b>识别不了「页面改了没同步」</b>，它只负责把起跑时的版本钉进 <code>call.json</code>；同步时机交用户裁决（D8）。</p>
+<p><b>B 启动器</b> <span class="tag now">现有</span>+<span class="tag new">拟新增</span>：现 <code>ROLES</code>（<code>codex_call.py:59-77</code>）写死模型族与默认强度 <code>high</code>，强度只查下限（<code>check_args</code> <code>:414</code> <code>effort_rank(eff) &lt; effort_rank("medium")</code>，<code>_verify_once</code> <code>:1112</code> <code>effort_rank(effort) &lt; effort_rank(expect["effort"])</code>，所以实际 <code>high</code> 对表中 <code>medium</code> 也放行）。改为：新增必填参数 <code>--as &lt;分工表角色&gt;</code>，模型族与强度取自策略解析结果，<code>ROLES</code> 只留沙箱、审批、固定头等机制字段；两处比较改成「不等即拒／即 FAIL」。新增子命令 <code>claude-tui</code>：<code>tmux new-session -d -s cc-claude-&lt;编号&gt; "claude --remote-control '&lt;编号&gt;' -n '&lt;编号&gt;' --session-id &lt;uuid&gt; --model &lt;m&gt; --effort &lt;e&gt; --permission-mode &lt;表值&gt; …"</code>（与 <code>plan16/launch_session.sh</code> 同构；<code>claude --help</code> 已列出 <code>--remote-control [name]</code>、<code>--effort</code>、<code>--session-id</code>、<code>-n</code>）。</p>
+<p><b>C 核验</b> <span class="tag now">现有</span>+<span class="tag new">拟新增</span>：Codex 侧沿用 <code>_verify_once</code>、<code>_walk</code>（后代须 Luna + <code>high</code>，<code>:1059-1067</code>）。Claude 侧新写：写计划时只读预查本会话记录，<b>记录里有实际模型和强度</b>——主会话 <code>assistant.effort</code> 300 条、<code>api-request.params.output_config.effort</code> 148 条；52 个子代理记录逐个带 <code>message.model</code>（如 <code>claude-haiku-5-5</code>）与 <code>effort</code>，其中 Haiku 有的 <code>high</code> 有的 <code>medium</code>（说明「Haiku 固定 high」现在并没有被强制）；Workflow 的 <code>workflows/wf_*.json</code> 记了模型、没有强度。这些是 <span class="tag got">只读预查</span>，正式结论以探针 P2 为准。</p>
+<p><b>D 强制</b> <span class="tag new">拟新增</span>：钩子看不到「这次派的是哪个角色」，所以按「本项目允许的 Claude（模型，强度）集合」核，带 <code>[role=x]</code> 前缀时精确核；本会话记录显示 Agent 的工具输入里有 <code>effort</code> 字段（<code>assistant.message.content[].input.effort</code>），钩子能否拿到、Workflow 的 <code>agent()</code> 过不过钩子、子代理里钩子输入有没有子代理标识，都由探针 P1 定。Codex 侧递归帮手由 <code>codex/aspen/agents/explorer.toml</code>、<code>default.toml</code>（现已是 <code>gpt-6-luna</code> + <code>high</code>）改为由策略文件生成。</p>
+<p><b>E 终端墙</b> <span class="tag now">现有</span>：<code>/data/hongzefu/robomme2/data/code/term_wall/wall.py</code>（88 行，<code>capture-pane -p -e -J</code> 保留颜色，口令从文件读 <code>:9</code>，绑 <code>0.0.0.0</code> <code>:88</code>，默认只看 <code>cc-codex-</code> 前缀 <code>:74</code>），跑在 tmux <code>cc-term-wall</code>、端口 8218。拟搬进正本 <code>tools/term_wall/</code>，默认前缀改 <code>cc-</code>（含 Claude 会话），加看护脚本由启动器每次调用；对外开放与否交用户裁决（D7）。</p>
+
+<h3>4.2 一次派活的时序（验收在回传之前）</h3>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1104" width="960" height="1104" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif" role="img" aria-label="fig2">
+<defs>
+<marker id="fig2-n" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#33414e"/></marker>
+<marker id="fig2-f" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#b3261e"/></marker>
+<marker id="fig2-d" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#8a96a3"/></marker>
+</defs>
+<rect x="0" y="0" width="960" height="1104" fill="#ffffff"/>
+<rect x="20" y="34" width="200" height="980" fill="#f3f5f8"/>
+<rect x="245" y="34" width="200" height="980" fill="#f3f5f8"/>
+<rect x="470" y="34" width="200" height="980" fill="#f3f5f8"/>
+<rect x="695" y="34" width="200" height="980" fill="#f3f5f8"/>
+<path d="M210 134 H255" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M435 134 H480" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M345 174 V206 H210" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M120 158 V188" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M120 224 V246" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M210 270 H705" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M570 158 V262" fill="none" stroke="#33414e" stroke-width="1.6"/>
+<path d="M570 278 V318" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M795 294 V314" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M660 340 H705" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M795 400 V438 H210" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M120 294 V414" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M885 364 H925 V502 H210" fill="none" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#fig2-f)"/>
+<path d="M210 612 H255" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M435 612 H480" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M345 652 V684 H210" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M120 636 V666" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M120 702 V724" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M210 748 H705" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M120 772 V796" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M570 636 V740" fill="none" stroke="#33414e" stroke-width="1.6"/>
+<path d="M570 756 V796" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M795 772 V792" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M660 818 H705" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M795 878 V916 H210" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M120 832 V892" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<path d="M885 842 H925 V980 H210" fill="none" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#fig2-f)"/>
+<rect x="20" y="10" width="200" height="46" rx="5" fill="#33414e" stroke="#33414e" stroke-width="1"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="37.5" font-size="13" fill="#ffffff" font-weight="700">主会话</tspan>
+</text>
+<rect x="245" y="10" width="200" height="46" rx="5" fill="#33414e" stroke="#33414e" stroke-width="1"/>
+<text x="345.0" text-anchor="middle">
+<tspan x="345.0" y="37.5" font-size="13" fill="#ffffff" font-weight="700">启动器 codex_call.py</tspan>
+</text>
+<rect x="470" y="10" width="200" height="46" rx="5" fill="#33414e" stroke="#33414e" stroke-width="1"/>
+<text x="570.0" text-anchor="middle">
+<tspan x="570.0" y="29.0" font-size="13" fill="#ffffff" font-weight="700">被派会话</tspan>
+<tspan x="570.0" y="46.0" font-size="13" fill="#ffffff">tmux 里：Codex 或 Claude</tspan>
+</text>
+<rect x="695" y="10" width="200" height="46" rx="5" fill="#33414e" stroke="#33414e" stroke-width="1"/>
+<text x="795.0" text-anchor="middle">
+<tspan x="795.0" y="37.5" font-size="13" fill="#ffffff" font-weight="700">核验器 collect</tspan>
+</text>
+<rect x="20" y="64" width="875" height="30" rx="5" fill="#e3e8ee" stroke="#c3ccd6" stroke-width="1"/>
+<text x="457.5" text-anchor="middle">
+<tspan x="457.5" y="83.5" font-size="13" fill="#1c2630" font-weight="700">A 同步交接（主会话等结果）</tspan>
+</text>
+<rect x="30" y="110" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="130.0" font-size="13" fill="#1c2630" font-weight="700">① 发起派活</tspan>
+<tspan x="120.0" y="147.0" font-size="12" fill="#3c4a57">tui／claude-tui --role R</tspan>
+</text>
+<rect x="255" y="110" width="180" height="64" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="345.0" text-anchor="middle">
+<tspan x="345.0" y="129.5" font-size="13" fill="#1c2630" font-weight="700">② 读策略、核强度、</tspan>
+<tspan x="345.0" y="146.5" font-size="12" fill="#3c4a57">起 tmux，打印 attach</tspan>
+<tspan x="345.0" y="163.5" font-size="12" fill="#3c4a57">命令与终端墙网址</tspan>
+</text>
+<rect x="480" y="110" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="570.0" text-anchor="middle">
+<tspan x="570.0" y="130.0" font-size="13" fill="#1c2630" font-weight="700">起跑</tspan>
+<tspan x="570.0" y="147.0" font-size="12" fill="#3c4a57">（tmux 会话）</tspan>
+</text>
+<rect x="30" y="188" width="180" height="36" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="210.5" font-size="13" fill="#1c2630" font-weight="700">③ 拿到 call 编号</tspan>
+</text>
+<rect x="30" y="246" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="266.0" font-size="13" fill="#1c2630" font-weight="700">④ collect --call</tspan>
+<tspan x="120.0" y="283.0" font-size="12" fill="#3c4a57">（前台等待）</tspan>
+</text>
+<rect x="705" y="246" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="795.0" text-anchor="middle">
+<tspan x="795.0" y="266.0" font-size="13" fill="#1c2630" font-weight="700">collect 启动</tspan>
+<tspan x="795.0" y="283.0" font-size="12" fill="#3c4a57">等完成事件</tspan>
+</text>
+<rect x="480" y="318" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="570.0" text-anchor="middle">
+<tspan x="570.0" y="338.0" font-size="13" fill="#1c2630" font-weight="700">⑤ 交出完成事件、</tspan>
+<tspan x="570.0" y="355.0" font-size="12" fill="#3c4a57">会话记录</tspan>
+</text>
+<rect x="705" y="314" width="180" height="86" rx="5" fill="#fff6ea" stroke="#d9730d" stroke-width="2.4"/>
+<text x="795.0" text-anchor="middle">
+<tspan x="795.0" y="336.0" font-size="13" fill="#a8540a" font-weight="700">⑥ 验收在回传之前</tspan>
+<tspan x="795.0" y="353.0" font-size="12" fill="#3c4a57">绑定唯一轮次 →</tspan>
+<tspan x="795.0" y="370.0" font-size="12" fill="#3c4a57">精确核模型／强度／</tspan>
+<tspan x="795.0" y="387.0" font-size="12" fill="#3c4a57">沙箱／后代</tspan>
+</text>
+<rect x="30" y="414" width="180" height="48" rx="5" fill="#e7f4ec" stroke="#1d7a4a" stroke-width="1.6"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="434.0" font-size="13" fill="#1c2630" font-weight="700">⑦ PASS</tspan>
+<tspan x="120.0" y="451.0" font-size="12" fill="#3c4a57">拿到 report.md</tspan>
+</text>
+<rect x="30" y="478" width="180" height="48" rx="5" fill="#fbeaea" stroke="#b3261e" stroke-width="1.6"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="498.0" font-size="13" fill="#8c1d18" font-weight="700">FAIL／UNVERIFIED</tspan>
+<tspan x="120.0" y="515.0" font-size="12" fill="#8c1d18">只收到判定行</tspan>
+</text>
+<rect x="20" y="542" width="875" height="30" rx="5" fill="#e3e8ee" stroke="#c3ccd6" stroke-width="1"/>
+<text x="457.5" text-anchor="middle">
+<tspan x="457.5" y="561.5" font-size="13" fill="#1c2630" font-weight="700">B 异步派活加回传（主会话不等）</tspan>
+</text>
+<rect x="30" y="588" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="608.0" font-size="13" fill="#1c2630" font-weight="700">① 发起派活</tspan>
+<tspan x="120.0" y="625.0" font-size="12" fill="#3c4a57">tui／claude-tui --role R</tspan>
+</text>
+<rect x="255" y="588" width="180" height="64" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="345.0" text-anchor="middle">
+<tspan x="345.0" y="607.5" font-size="13" fill="#1c2630" font-weight="700">读策略、核强度、</tspan>
+<tspan x="345.0" y="624.5" font-size="12" fill="#3c4a57">起 tmux，打印 attach</tspan>
+<tspan x="345.0" y="641.5" font-size="12" fill="#3c4a57">命令与终端墙网址</tspan>
+</text>
+<rect x="480" y="588" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="570.0" text-anchor="middle">
+<tspan x="570.0" y="608.0" font-size="13" fill="#1c2630" font-weight="700">起跑</tspan>
+<tspan x="570.0" y="625.0" font-size="12" fill="#3c4a57">（tmux 会话）</tspan>
+</text>
+<rect x="30" y="666" width="180" height="36" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="688.5" font-size="13" fill="#1c2630" font-weight="700">拿到 call 编号</tspan>
+</text>
+<rect x="30" y="724" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="744.0" font-size="13" fill="#1c2630" font-weight="700">② collect 放后台</tspan>
+<tspan x="120.0" y="761.0" font-size="12" fill="#3c4a57">（run_in_background）</tspan>
+</text>
+<rect x="705" y="724" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="795.0" text-anchor="middle">
+<tspan x="795.0" y="744.0" font-size="13" fill="#1c2630" font-weight="700">collect 启动</tspan>
+<tspan x="795.0" y="761.0" font-size="12" fill="#3c4a57">等完成事件</tspan>
+</text>
+<rect x="30" y="796" width="180" height="36" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="818.5" font-size="13" fill="#1c2630" font-weight="700">③ 继续做别的事</tspan>
+</text>
+<rect x="480" y="796" width="180" height="48" rx="5" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="570.0" text-anchor="middle">
+<tspan x="570.0" y="816.0" font-size="13" fill="#1c2630" font-weight="700">④ 交出完成事件</tspan>
+<tspan x="570.0" y="833.0" font-size="12" fill="#3c4a57">（会话结束）</tspan>
+</text>
+<rect x="705" y="792" width="180" height="86" rx="5" fill="#fff6ea" stroke="#d9730d" stroke-width="2.4"/>
+<text x="795.0" text-anchor="middle">
+<tspan x="795.0" y="814.0" font-size="13" fill="#a8540a" font-weight="700">⑤ 先验收</tspan>
+<tspan x="795.0" y="831.0" font-size="12" fill="#3c4a57">绑定、精确核验，</tspan>
+<tspan x="795.0" y="848.0" font-size="12" fill="#3c4a57">build 另核</tspan>
+<tspan x="795.0" y="865.0" font-size="12" fill="#3c4a57">BUILD_SCOPE</tspan>
+</text>
+<rect x="30" y="892" width="180" height="48" rx="5" fill="#e7f4ec" stroke="#1d7a4a" stroke-width="1.6"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="912.0" font-size="13" fill="#1c2630" font-weight="700">⑥ 后台任务结束通知</tspan>
+<tspan x="120.0" y="929.0" font-size="12" fill="#3c4a57">+ report.md（仅 PASS）</tspan>
+</text>
+<rect x="30" y="956" width="180" height="48" rx="5" fill="#fbeaea" stroke="#b3261e" stroke-width="1.6"/>
+<text x="120.0" text-anchor="middle">
+<tspan x="120.0" y="976.0" font-size="13" fill="#8c1d18" font-weight="700">FAIL</tspan>
+<tspan x="120.0" y="993.0" font-size="12" fill="#8c1d18">通知里只有判定行</tspan>
+</text>
+<text x="277" y="200" text-anchor="middle" font-size="12" fill="#33414e">STARTED call=…</text>
+<text x="480" y="430" text-anchor="middle" font-size="12" fill="#33414e">PASS：交 report.md</text>
+<text x="520" y="494" text-anchor="middle" font-size="12" fill="#b3261e">FAIL／UNVERIFIED：只交判定行，report 不发布</text>
+<text x="277" y="678" text-anchor="middle" font-size="12" fill="#33414e">STARTED call=…</text>
+<text x="480" y="908" text-anchor="middle" font-size="12" fill="#33414e">后台任务结束通知 + report.md（仅 PASS）</text>
+<text x="520" y="972" text-anchor="middle" font-size="12" fill="#b3261e">FAIL：通知里只有判定行</text>
+<text x="925" y="50" text-anchor="middle" font-size="11" fill="#b3261e">失败</text><text x="925" y="63" text-anchor="middle" font-size="11" fill="#b3261e">通道</text>
+<rect x="725" y="1018" width="170" height="74" rx="4" fill="#fafbfc" stroke="#c3ccd6"/>
+<path d="M737 1032 H777" fill="none" stroke="#33414e" stroke-width="1.6" marker-end="url(#fig2-n)"/>
+<text x="787" y="1036" font-size="12" fill="#3c4a57">正常路径</text>
+<path d="M737 1052 H777" fill="none" stroke="#b3261e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#fig2-f)"/>
+<text x="787" y="1056" font-size="12" fill="#3c4a57">失败分支</text>
+<rect x="739" y="1065" width="36" height="14" rx="3" fill="#fff6ea" stroke="#d9730d" stroke-width="2.4"/>
+<text x="787" y="1076" font-size="12" fill="#3c4a57">验收点（先于回传）</text>
+<text x="20" y="1038" font-size="12" fill="#3c4a57">时间自上而下；「被派会话」竖线在 collect 消息处留断口，表示两线互不相交。</text>
+</svg>
+<figcaption>图 2　一次派活的时序：A 同步交接、B 异步派活加回传；橙框为验收点，均在结果交回主会话之前。</figcaption></figure>
+<p>同步交接＝<code>tui</code>／<code>claude-tui</code> 后前台 <code>collect</code>；异步派活加回传＝同样起跑，<code>collect</code> 用 Bash 后台任务（<code>run_in_background</code>）跑，它退出时宿主通知主会话。两条路的共同点是 <b>只有 <code>collect</code> 判 PASS 后才写 <code>report.md</code></b>（守卫 B4），不 PASS 时只有 <code>report.unverified.md</code> 与判定行。这借鉴 CAO 的 assign 回传，但回传的内容由我们的核验器把关，而不是被派会话最后一屏。</p>
+
+<h2>五、计划格式漏洞：原因与修法</h2>
+<p>原因已回原文核实：本会话开在 <code>/data/hongzefu/robomme2</code>（不是 git 仓库，未接入），只适用全局入口；全局入口写的是「Claude 全局适用 §1、3、7、11、26、28–43」（<code>CLAUDE.global.md:10</code>、<code>AGENTS.global.md:3</code>、本机 <code>~/.claude/CLAUDE.md</code> 同文），<b>不含第 2 条</b>；<code>rules/claude/global.md:5-12</code> 的触发表也没有「写计划」一行（只有「Claude 工具或计划模式」指向 <code>plan.md</code>）。所以在未接入目录写计划时，两部分格式要求根本没被读到。</p>
+<table><tr><th>文件</th><th>改法</th></tr>
+<tr><td><code>CLAUDE.global.md</code>、<code>AGENTS.global.md</code>（common-global 块，逐字一致）</td><td>「§1、3、7、11、26、28–43」改为「§1、2、3、7、11、26、28–47」（含新增 44–47）</td></tr>
+<tr><td><code>rules/claude/global.md</code></td><td>触发表加一行「写计划、出方案、交 HTML 计划 → 先读 [02]、[41]」</td></tr>
+<tr><td><code>rules/02.md</code></td><td>加一子项：计划改的是哪个仓库就按哪个仓库的规则写、落在哪个仓库根；会话开在非仓库目录时先切到目标仓库（与新第 47 条互指）</td></tr>
+</table>
+
+<h2>六、实测总览（细则见第二部分第五节）</h2>
+<p>实测分两波，<b>串行理由是依赖</b>：第一波是平台探针，只用现有脚本和宿主能力，结论决定代码怎么写（钩子能看到什么、记录里有没有强度、反向调用能不能从 Codex 沙箱里起）；第二波验的是新入口，必须等代码写完。两波内部全部并行，不用 GPU；同时在跑的 Codex 会话不超过 4 个、Claude 会话不超过 4 个，控制额度。全部在实验目录 <code>/data/hongzefu/lab/1218-apl/</code>（新建，属开工令授权范围）里的临时仓库做，不碰主检出，不碰别人的 tmux 会话。</p>
+<table><tr><th>编号</th><th>测什么</th><th>依赖</th><th>并行</th><th>时长</th><th>不过时</th></tr>
+<tr><td>T0</td><td>实验目录、临时仓库、旧脚本固定副本、基线快照</td><td>开工令</td><td>—</td><td>15 分</td><td>否决（全部依赖它）</td></tr>
+<tr><td>P1</td><td>Claude 钩子能看到什么（含 Workflow <code>agent()</code>、子代理内标识、<code>effort</code>）</td><td>T0</td><td>第一波全部</td><td>30 分</td><td>deny 不生效即否决钩子路线，改纯事后核</td></tr>
+<tr><td>P2</td><td>Claude 会话记录里的实际模型与强度</td><td>T0</td><td>同上</td><td>20 分</td><td>取不到强度 → Claude 侧只核模型，降级</td></tr>
+<tr><td>P3</td><td>Claude 侧 tmux 启动进 Remote Control（需用户在 app 看）</td><td>T0</td><td>同上</td><td>15 分</td><td>可降级（靠终端墙看）</td></tr>
+<tr><td>P4</td><td>信任确认框当轮可见、不被代按（Codex、Claude 各一）</td><td>T0</td><td>同上</td><td>30 分</td><td>被代按即否决该路径</td></tr>
+<tr><td>P5</td><td>Luna 数量上限与沙箱联网</td><td>T0</td><td>同上</td><td>45 分</td><td>可降级，交 D3、D6</td></tr>
+<tr><td>P6</td><td>Codex 会话里能否起 tmux 会话（反向可行性）</td><td>T0</td><td>同上</td><td>20 分</td><td>不行 → 反向只在可写角色开，交用户</td></tr>
+<tr><td>V1</td><td>策略同步、漂移、文件损坏、版本钉住</td><td>S1</td><td>V 甲批</td><td>25 分</td><td>否决</td></tr>
+<tr><td>V2</td><td>强度必须相等（配错模型、配错强度）</td><td>S2a</td><td>V 甲、乙批</td><td>30 分</td><td>否决</td></tr>
+<tr><td>V3</td><td>钩子拦模型（含 Workflow）</td><td>S3、P1</td><td>V 乙批</td><td>30 分</td><td>直接派发拦不住即否决</td></tr>
+<tr><td>V4</td><td>Claude 会话核验（<code>claude-tui</code> + <code>collect</code>）</td><td>S2b、P2</td><td>V 乙批</td><td>30 分</td><td>否决（P2 降级时按降级判）</td></tr>
+<tr><td>V5</td><td>反向调用：Codex 派 Sonnet 成功、派 Opus 被拒</td><td>V4、P6</td><td>V 丙批</td><td>30 分</td><td>可关闭反向</td></tr>
+<tr><td>V6</td><td>异步回传不早于验收</td><td>V7</td><td>V 丙批</td><td>40 分</td><td>否决</td></tr>
+<tr><td>V7</td><td>写码范围与拦推送在新入口下仍生效</td><td>S2a</td><td>V 乙批</td><td>40 分</td><td>否决</td></tr>
+<tr><td>V8</td><td>递归帮手型号（Claude Haiku、Codex Luna）</td><td>S2b、S3</td><td>V 乙批</td><td>35 分</td><td>否决</td></tr>
+<tr><td>V9</td><td>旧入口不能绕过分工表</td><td>S2a、S3</td><td>V 甲批</td><td>20 分</td><td>否决</td></tr>
+<tr><td>V10</td><td>AWS 层拒绝（夹具）</td><td>S1、S2a</td><td>V 甲批</td><td>15 分</td><td>否决</td></tr>
+<tr><td>V11</td><td>终端墙自动带上与重启恢复（测试端口，不动正在用的墙）</td><td>S4、S2a</td><td>V 乙批</td><td>25 分</td><td>可降级</td></tr>
+<tr><td>V12</td><td>同一任务新旧入口耗时与用量</td><td>V2、V4</td><td>V 丙批</td><td>40 分</td><td>可降级（参考）</td></tr>
+<tr><td>V13</td><td>只有主会话能起 Sol、Astra</td><td>S2b、S3、P1</td><td>V 乙批</td><td>20 分</td><td>否决</td></tr>
+</table>
+<p><b>排程</b>：第一波 T0（15 分）后 P1–P6 同时起，墙钟约 1 小时；S1、S2a、S4 不依赖探针，<b>与第一波同时开工</b>（真并行：它们的接口在第二部分第三节已定死）；S2b、S3 等第一波结论。第二波甲批（离线夹具，V1、V2 夹具部分、V9、V10、单元测试）→ 乙批（V2 实跑、V3、V4、V7、V8、V11、V13）→ 丙批（V5、V6、V12）。丙批排后的理由：V5 用 V4 的核验器，V6 用 V7 的 build 现场，V12 要避开乙批并发造成的排队噪声。第二波墙钟约 2.5 小时。</p>
+
+<h2>七、验收判定行</h2>
+<table><tr><th>查什么</th><th>怎么查</th><th>过了说明什么</th><th>判定行</th></tr>
+<tr><td>新老单元测试</td><td>集成分支 worktree 里 <code>python3 -m pytest -q scripts/test_codex_call.py scripts/test_policy_sync.py scripts/test_agent_gate.py scripts/test_term_wall.py</code></td><td>152 项旧测试逐条标「保留／改写／删除」后全过，新守卫各有用例</td><td><code>UNIT=PASS tests=&lt;n&gt; failed=0 rewritten=&lt;n&gt; dropped=&lt;n&gt;</code></td></tr>
+<tr><td>策略同步与版本钉住</td><td>V1</td><td>页面→文件→起跑→核验用同一版本</td><td><code>POLICY_SYNC=PASS drift_detected=1 corrupt_refused=3 pinned=1</code></td></tr>
+<tr><td>强度精确</td><td>V2：<code>--effort</code> 错值被拒；夹具里实际 <code>high</code> 对表 <code>medium</code> 判 FAIL（旧脚本同夹具判 PASS，留证）</td><td>「不低于」漏洞已堵</td><td><code>POLICY_EFFORT_EXACT=PASS refused=&lt;n&gt; fail_on_higher=1 old_passed_higher=1</code></td></tr>
+<tr><td>钩子</td><td>V3 矩阵 8 格</td><td>错模型、缺模型、Haiku 非 high、子代理里派大模型都发不出去</td><td><code>AGENT_GATE=PASS denied=&lt;n&gt;/&lt;预期&gt; allowed=&lt;n&gt;/&lt;预期&gt; workflow=&lt;hooked|posthoc&gt;</code></td></tr>
+<tr><td>Claude 会话核验</td><td>V4</td><td>Claude 侧也做到「核验通过才采信」</td><td><code>CLAUDE_CALL=PASS call=&lt;id&gt; model=&lt;m&gt; effort=&lt;e&gt; subagents=&lt;n&gt; sub_bad=0</code></td></tr>
+<tr><td>反向调用</td><td>V5</td><td>只许 Sonnet／Haiku，结果经核验</td><td><code>REVERSE_CALL=PASS sonnet=PASS opus=REFUSED</code></td></tr>
+<tr><td>异步回传</td><td>V6</td><td>不过验收的结果到不了主会话</td><td><code>ASYNC_PUBLISH=PASS early_report=0 unverified_published=0</code></td></tr>
+<tr><td>写码范围</td><td>V7，与旧脚本同场景对照</td><td>第 39 条 build 守卫在新入口不退化</td><td><code>BUILD_SCOPE=PASS …</code>（现有）+ <code>BUILD_PARITY=PASS cases=4 diff=0</code></td></tr>
+<tr><td>递归帮手</td><td>V8</td><td>两侧帮手都是 Haiku／Luna + high</td><td><code>SUBAGENT_HELPERS=PASS claude_bad_caught=1 codex_bad_caught=1</code></td></tr>
+<tr><td>旧入口</td><td>V9</td><td>旧写法与旧版子模块脚本都绕不过</td><td><code>LEGACY_BYPASS=PASS old_flag_refused=1 old_script_denied=1</code></td></tr>
+<tr><td>AWS</td><td>V10</td><td>AWS 层优先于项目层；未登记主机拒绝（若 D11 通过）</td><td><code>AWS_VETO=PASS refused=&lt;n&gt; resolved_astra_ultra=1</code></td></tr>
+<tr><td>终端墙</td><td>V11</td><td>每次起会话自动带上，挂了能自愈</td><td><code>TERM_WALL=PASS url_printed=1 restarted=1 seen_within_s=&lt;n&gt; token_in_argv=0 color=1</code></td></tr>
+<tr><td>主会话专属</td><td>V13</td><td>子代理、子会话起不了 Sol、Astra</td><td><code>MAIN_ONLY=PASS refused=&lt;n&gt;</code></td></tr>
+<tr><td>耗时与用量</td><td>V12，三组交替</td><td>新入口没有明显变慢变贵（阈值为建议，用户可改）</td><td><code>COMPARE=PASS time_ratio=&lt;x&gt; token_ratio=&lt;x&gt;</code>（建议 ≤1.2）</td></tr>
+</table>
+<p>第一波探针判定行（<code>PROBE_HOOK</code>、<code>PROBE_CLAUDE_FIELDS</code>、<code>PROBE_RC</code>、<code>PROBE_TRUST</code>、<code>PROBE_LUNA</code>、<code>PROBE_REVERSE</code>）的字段同时是第二阶段的分支选择器，写在第二部分第五节。</p>
+
+<h2>八、实施步骤</h2>
+<table><tr><th>阶段</th><th>内容</th><th>判据</th></tr>
+<tr><td>0 开工前审查</td><td><code>sonnet</code>（medium）与 Sol（review 角色）各审本计划全文一遍，互不看结论</td><td><code>PLAN_CONSISTENCY_REVIEW=PASS base=&lt;本计划提交 sha&gt; …</code>；待裁决项先由用户定</td></tr>
+<tr><td>1 第一波实测</td><td>T0、P1–P6；同时开工 S1、S2a、S4</td><td>六条 <code>PROBE_*</code> 行全部取得（PASS 或明确的降级值）</td></tr>
+<tr><td>2 写代码</td><td>S1、S2a、S4 合入 <code>apl/integration</code>；按探针结论派 S2b、S3</td><td>每个合并 <code>PRE_MERGE_REVIEW=PASS</code>、Opus 最后一道 PASS、<code>POST_MERGE_REVIEW=PASS</code>、<code>UNIT=PASS</code></td></tr>
+<tr><td>3 第二波实测</td><td>V1–V13 在集成分支固定 TIP 上跑</td><td>第七节全部否决项 PASS；可降级项有明确值并经用户认可</td></tr>
+<tr><td>4 改规则</td><td>S6：第 39、26、40、2 条，新第 44–47 条，入口块、全局索引、技能、文档；主会话改 RoboMME 本地约定第 5 节</td><td>文档审查 <code>sonnet</code> + Sol 双审 PASS；<code>sync_rules.py check</code> 无漂移</td></tr>
+<tr><td>5 切换</td><td>集成分支 <code>--no-ff</code> 合入 <code>main</code>（commitV1.9x）并推送；装 Codex 角色配置与全局钩子（改 <code>~/.claude/settings.json</code>，<b>须用户单独点头</b>）；正式墙换成正本版；逐项目升级子模块（RoboMME 先）</td><td>切换后在 RoboMME 仓库复跑 V2、V3、V9 各一个正例一个反例，<code>SWITCH=PASS</code>；回退＝<code>git revert -m 1 &lt;合并提交&gt;</code> 加还原两份全局配置备份</td></tr>
+</table>
+
+<h2>九、子代理分工与合并（简述）</h2>
+<p>写代码按分工表默认层（本仓库不属 RoboMME）：Sol（build 角色，Auto Mode）在主会话预先建好的独立 worktree 里写；常规审查 <code>sonnet</code> medium；合并前最后一道 <code>opus</code> medium；第二轮仍不过按第 40 条由新起的 <code>opus</code> 判定。主会话由用户开（这次是「写代码线」，按口径 13 需要一个总调度会话，模型由用户选）。拆五块：S1 策略文件与同步、S2a 启动器 Codex 侧改造、S4 终端墙入库与看护，三块可写文件互不重叠、同时开工；S2b（Claude 侧启动与核验）与 S2a 同写 <code>codex_call.py</code>，<b>串行理由：同一文件单一写者</b>，在 S2a 合入后从集成分支新开 worktree 接着写；S3 钩子与 Workflow 模板等 P1 结论。S6 规则与技能最后写，因为条文要描述已验证的真实行为。合并顺序 S1 → S2a → S4 → S2b → S3 → S6，全部先合入 <code>apl/integration</code>，每合一个：合并前 Sonnet 审、Opus 最后一道、合并后跑单元测试与合并后审查、推送集成分支；切换时整体合入 <code>main</code>。细节见第二部分第三节分配表。</p>
+
+<h2>十、待裁决（不替用户选）</h2>
+<table><tr><th>#</th><th>事项</th><th>冲突与证据</th><th>选项（第一个为计划推荐，仅供参考）</th></tr>
+<tr><td>D1</td><td>推送时机</td><td>三处写法：<code>rules/26.md:34</code>「再做整体验证与审查……通过后统一 push」；<code>rules/claude/agents.md:24-25</code>「合一个、审一个、push 一个」且合并后审查 PASS 才推；<code>AGENTS.md:26</code>、<code>rules/11.md:16</code>「提交后立即推」。上一版接受的「测试过了就推」早于合并后审查</td><td>① 合并后审查 PASS 才推，三处统一成这句；② 测试过即推（需改 agents.md 与 26 条）</td></tr>
+<tr><td>D2</td><td>RoboMME 覆盖里写代码与常规审查同为 Sonnet</td><td><code>policy_snapshot.json</code> <code>proj-robomme2.code</code> 与 <code>review_a</code> 都是 <code>claude:sonnet low</code>；<code>rules/26.md:19</code>「写入方与审查方不能是同一模型」</td><td>① RoboMME 常规审查改 Opus low 或 Sol medium；② 写明 RoboMME 本地例外；③ 校验器对同模型互审报错</td></tr>
+<tr><td>D3</td><td>「约 100 个 Luna」与并发上限</td><td><code>rules/26.md:50</code>「Codex 标准子代理并发配置为 32，不含主代理」；本机 <code>~/.codex/config.toml:10</code> <code>max_concurrent_threads_per_session = 32</code></td><td>① 100 指累计、同时 32；② 上调并发配置（需改第 26 条并实测）</td></tr>
+<tr><td>D4</td><td>AWS 层内容</td><td>快照没有机器层；<code>AGENTS.md:11</code>「AWS 的 Codex 在所有角色……固定 gpt-6-astra + ultra」；全局块「AWS Claude 禁调 Codex CLI」</td><td>① 加 <code>machines.aws</code> 一票否决层（全部 Codex 角色 Astra ultra，禁 Claude 调 Codex，也禁反向）；② 分工表页面上加一个 AWS 页签由用户选</td></tr>
+<tr><td>D5</td><td>运行子代理与看结果的模型</td><td>快照 <code>run</code>、<code>watch</code> 填 <code>claude:opus</code>；用户只说「用 Sub Agent」；<code>rules/26.md:17</code>「运行型：Claude opus」</td><td>① 维持 Opus medium；② 改 Sonnet medium</td></tr>
+<tr><td>D6</td><td>「能联网的只读沙箱」</td><td>本机 <code>config.toml:74-75</code> 只有 <code>[sandbox_workspace_write] network_access = true</code>；只读沙箱能否联网待 P5</td><td>按 P5 结果：能配则用只读联网；不能则 ① 在空临时目录用 workspace-write + 联网（属放宽权限）；② 调研的 Codex 只走内置网页一路</td></tr>
+<tr><td>D7</td><td>终端墙对整个网络开放、明文</td><td><code>wall.py:88</code> 绑 <code>0.0.0.0</code>；<code>ss -ltnp</code> 显示 <code>0.0.0.0:8218</code>；本机多账号；用户要从 MacBook 直接打开</td><td>① 维持开放，口令放 URL 路径（现状）；② 只绑 127.0.0.1，MacBook 经 SSH 端口转发看</td></tr>
+<tr><td>D8</td><td>页面 → 策略文件的同步方式与延迟</td><td>只有带 artifact 工具的 Claude 会话能读页面数据库；Codex 宿主与启动器读不到</td><td>① 每次 Claude 主会话派活前比对修订号，落后即同步（延迟＝到下一次 Claude 派活）；② 用户改完说「同步」再同步</td></tr>
+<tr><td>D9</td><td>分工表缺 <code>chat</code> 行；<code>draw</code> 点名 Astra 的路径</td><td><code>rules/39.md:13</code> chat＝Astra 族；快照无 <code>chat</code>，<code>draw</code> 只有 Fable</td><td>① 加 <code>chat</code>（codex:astra medium）与 <code>draw_cx</code>（点名时）两行；② 退役 chat</td></tr>
+<tr><td>D10</td><td>计划类、文档类双审里的 Sol 一路没有表行</td><td><code>rules/26.md:20</code> 计划审查＝<code>sonnet</code> + Sol；快照 <code>review_b</code> 是 <code>claude:opus</code></td><td>① 加 <code>review_plan_cx</code>（codex:sol medium），计划双审＝<code>review_a</code> + 它；② 计划双审改为 <code>review_a</code> + <code>review_b</code>（Opus）</td></tr>
+<tr><td>D11</td><td>未登记主机是否拒绝</td><td><code>codex_call.py:330-341</code> hostname 无匹配且无强制键时不拒（Codex 审查 M04 指出）</td><td>① 改为 <code>REFUSED reason=machine_unknown</code>；② 维持放行</td></tr>
+</table>
+<p>逐文件、逐函数的改动、实测命令与 runbook 都在第二部分。</p>
+
+<h2>用户 2026-12-18 裁决（覆盖下文待裁决 D1–D11 的对应项）</h2><ul>
+<li>计划认可。AWS 层先不管（D4）。</li>
+<li>D3：Codex 并发上限改为 128（<code>~/.codex/config.toml</code> 与 <code>rules/26.md</code>）。</li>
+<li>D5：跑实验用 Sol。</li>
+<li>D2（更新）：robomme2 先不做任何覆盖，全部与默认一致；实施时同步改 robomme2 本地约定 <code>conventions.md</code> 第 5 节（原 Opus low／Sonnet low 分工作废）。</li>
+<li>D6：能联网的只读沙箱必须配出来。</li>
+<li>D7：终端墙对全网开放、明文，不加防护；整体不要过度防御。</li>
+<li>D8：所有角色以 Claude artifact 分工表为唯一来源，每次派活前读取对齐，支持在页面上动态调整、下一次派活即生效。</li>
+<li>D1、D9、D10、D11 按建议：合并后马上推；补 chat 与点名 Astra 画图两行；补计划文档双审的 Sol 一行；未登记主机改为拒绝。</li></ul>
+<h1>第二部分（技术细节，供 agent 追踪）</h1>
+
+<h2>〇、前置声明与红线</h2>
+<ol>
+<li id="r1"><b>R-1</b> 只做本计划列出的改动；开工令只覆盖本版。全局配置 <code>~/.claude/settings.json</code>、<code>~/.codex/config.toml</code>、<code>~/.codex/agents/</code> 的任何写入只在阶段 5 且经用户单独点头；实测期间只读并记哈希。</li>
+<li id="r2"><b>R-2</b> 实测只在 <code>/data/hongzefu/lab/1218-apl/</code> 下；不在 <code>/data/hongzefu/AgentMetaRules-hongzefu</code> 主检出、<code>/data/hongzefu/robomme2</code> 下执行任何写操作；被测脚本从 <code>git worktree add --detach</code> 出来的固定副本运行。</li>
+<li id="r3"><b>R-3</b> tmux：只对本计划起的、已登记的会话名操作（<code>cc-codex-*</code>、<code>cc-claude-*</code>、<code>cc-apl-*</code>）；不 <code>kill-server</code>，不对别人的会话 <code>send-keys</code>；清理前后各 <code>tmux ls</code>（第 7 条）。正在用的终端墙 <code>cc-term-wall</code>（端口 8218）实测期间不动，V11 用测试端口 18218。</li>
+<li id="r4"><b>R-4</b> 信任确认框一律由用户本人在终端里确认；代理不得 <code>send-keys</code> 回车代按（第 39 条）。</li>
+<li id="r5"><b>R-5</b> 不安装 CAO、不装新 tmux、不改 PATH；不起 GPU 作业、不上集群。</li>
+<li id="r6"><b>R-6</b> 浏览网页只用带临时配置目录的无头浏览器或内置浏览器，不用用户登录着的 Chrome（口径 9）。</li>
+<li id="r7"><b>R-7</b> 规则文件改完后，本会话只做收尾，其余在新会话做（全局块末段）；阶段 4 合入后开新会话做阶段 5。</li>
+</ol>
+
+<h3>〇.1 写计划时已核实的前提（只读，带证据）</h3>
+<pre>$ git -C /data/hongzefu/AgentMetaRules-hongzefu rev-parse HEAD ; git status --short
+e8475f1f2b48ff50385afdb7ce528d9ca339e98c          (工作区无输出＝干净)
+$ git log --oneline -1   → e8475f1 commitV1.89: 新增各机器硬件一览…
+$ tmux -V ; /usr/bin/python3 --version ; codex --version ; claude --version
+tmux 3.2a / Python 3.10.12 / codex-cli 0.179.0 / 2.1.352 (Claude Code)
+$ TZ=America/New_York date → 2026-12-18 18:21:33 EST ; hostname → sled-aspen.eecs.umich.edu
+$ tmux ls | wc -l → 77        $ who | awk '{print $1}' | sort -u | wc -l → 4
+$ grep -n 'max_concurrent_threads_per_session\|network_access\|^model_reasoning_effort' ~/.codex/config.toml
+4:model_reasoning_effort = "high"   10:max_concurrent_threads_per_session = 32   75:network_access = true
+$ curl -sS -o /dev/null -w '%{http_code}' --max-time 8 https://api.github.com/zen   → 200   (主机层联网正常)
+$ ss -ltnp | grep 8218 → LISTEN 0.0.0.0:8218 users:(("python3",pid=3388948))
+$ ps -o args -p 3388948 → python3 -I …/term_wall/wall.py 8218 …/term_wall/token.txt   (参数里是口令文件路径，不是口令)
+$ python3 -c '…settings.json 键名…' → remoteControlAtStartup=True；hooks: SessionStart, PostToolUse, UserPromptSubmit, PreToolUse(只有 Edit|Write|NotebookEdit 的 repo_guard)；无 skipDangerousModePermissionPrompt
+$ ~/.claude.json projects.* 键 → 含 hasTrustDialogAccepted（Claude 信任记录位置）
+$ claude --help | grep -E -- '--remote-control|--effort|--session-id|-n, --name|--settings' → 均存在
+$ git -C /data/hongzefu/robomme2/RoboMME-2-v3 submodule status | grep agentmetarules → c810901 .agentmetarules
+$ diff -q codex/aspen/agents ~/.codex/agents → 只多 default.toml.bak.20261217；explorer/default = gpt-6-luna + high</pre>
+<p>本会话记录预查（<code>~/.claude/projects/-data-hongzefu-robomme2/f2c9b6da-….jsonl</code> 与同名目录 <code>subagents/</code>，Python 只读解析）：主会话 <code>assistant.effort</code>=low ×300、<code>api-request.params.output_config.effort</code>=low ×148、Agent 工具输入 <code>input.effort</code> 出现；52 个子代理 <code>agent-*.jsonl</code> 均有 <code>message.model</code>（<code>claude-haiku-5-5</code>、<code>claude-opus-5-5</code>）和 <code>effort</code>（Haiku 里 <code>high</code> 与 <code>medium</code> 都有）；<code>agent-*.meta.json</code> 含 <code>"model":"haiku","pickedEffortModel":…,"spawnDepth":1</code>；<code>workflows/wf_34b1320b-8d7.json</code> 有 <code>defaultModel</code> 与各 agent 模型名，无 <code>effort</code>。</p>
+
+<h2>一、策略文件格式与解析契约（S1 实现，其他子任务按此对接）</h2>
+<pre>{
+  "schema": 1, "version": 7, "page_rev": {"policy/default": 12, "policy/proj-robomme2": 5},
+  "synced_at": "2026-12-18T18:40:00-05:00", "synced_by": "claude:&lt;会话 id&gt;",
+  "source": {"artifact": "PXNweCzo4tnQmPx67AHnLu", "docs": ["policy/default", "policy/proj-robomme2"]},
+  "layers": {
+    "default":  {"orchestrator": {"m": "claude:opus", "e": "medium"}, "explore": {"m": "claude:haiku", "e": "high"},
+                 "code": {"m": "codex:sol", "e": "medium"}, …（快照 19 行原样）},
+    "machines": {"aws": {"veto": true, "codex_all": {"m": "codex:astra", "e": "ultra"}, "claude_calls_codex": false, "reverse": false}},
+    "projects": {"robomme2": {"orchestrator": {"m": "claude:opus", "e": "low"}, "code": {"m": "claude:sonnet", "e": "low"}, …}}
+  },
+  "rules": ["…快照「通用规则」5 条原文…"]
+}</pre>
+<ul>
+<li><code>policy_sync.resolve(role, *, machine_key, project) -&gt; {"host": "claude"|"codex", "family": "opus"|"sonnet"|"haiku"|"fable"|"sol"|"astra"|"luna", "effort": str, "version": int, "digest": "sha256:…"}</code>；顺序 default → machines[machine_key]（非 veto 键）→ projects[project] → 若 machine 带 <code>veto</code> 则覆盖全部 codex 行并在 <code>claude_calls_codex=false</code> 时对「Claude 调 Codex」抛 <code>PolicyRefused("aws_host")</code>。</li>
+<li><code>machine_key</code> 复用 <code>codex_call.host_check</code> 的选键规则（强制键 <code>AGENTMETARULES_MACHINE</code> 优先，否则 hostname 最长前缀）；<code>project</code> 由 <code>git rev-parse --show-toplevel</code> 的目录名经 <code>projects</code> 映射表得出（RoboMME-2-v3 → robomme2），不在表里即无项目层。</li>
+<li>文件位置：<code>&lt;规则根&gt;/policy/model-policy.json</code>；环境变量 <code>AGENT_POLICY_FILE</code> 只供实测与单测覆盖（已知局限：能被设置来绕过，不加第二层校验，第 41 条）。</li>
+<li>校验（<code>validate</code>）：必填键、模型族白名单、强度在 <code>EFFORT_ORDER</code>、<code>explore</code>/<code>research</code>/<code>research_web</code>/<code>cx_explore</code>/<code>cx_web</code> 强度必须 <code>high</code>（守卫 A4）。同模型互审校验按 D2 裁决结果决定加不加。</li>
+<li>子命令：<code>check --page-rev default=&lt;n&gt;,proj-robomme2=&lt;n&gt;</code> → <code>POLICY_SYNC=OK|DRIFT version=&lt;v&gt;</code>；<code>write --input &lt;页面导出.json&gt; --page-rev …</code> → 校验后写新版本（不提交，提交由主会话按第 11 条）；<code>show --as &lt;角色&gt; [--project p] [--machine k]</code>；<code>render-codex-agents --out &lt;目录&gt;</code> 生成 <code>explorer.toml</code>、<code>default.toml</code>。</li>
+</ul>
+
+<h2>二、逐文件改动清单</h2>
+<table><tr><th>文件</th><th>锚点</th><th>改什么</th><th>改前（关闭态）</th><th>改后（开启态）</th></tr>
+<tr><td><code>policy/model-policy.json</code> <span class="tag new">新</span></td><td>—</td><td>由快照 + D4 裁决生成第 1 版</td><td>无</td><td>三层 + AWS 层</td></tr>
+<tr><td><code>scripts/policy_sync.py</code> <span class="tag new">新</span></td><td><code>resolve</code>、<code>validate</code>、<code>cmd_check/write/show/render_codex_agents</code></td><td>见第一节</td><td>无</td><td>守卫 A1–A4</td></tr>
+<tr><td><code>scripts/codex_call.py</code></td><td><code>ROLES</code> <code>:59-77</code></td><td>删 <code>family</code>、<code>default_effort</code> 两键；新增 <code>POLICY_TO_MECH</code> 映射（<code>code→build</code>、<code>think→think</code>、<code>operate→operate</code>、<code>cx_explore→explore</code>、<code>research_cx→research</code>（新机制角色，沙箱按 D6）、RoboMME <code>review_b→review</code>、<code>chat→chat</code>（D9））</td><td>写死族与 high</td><td>族与强度取自 <code>resolve</code></td></tr>
+<tr><td></td><td><code>check_args</code> <code>:404-422</code></td><td>新增 <code>--as</code>；<code>--role</code> 无 <code>--as</code> → <code>REFUSED policy_role_required</code>；<code>--effort</code> ≠ 表值 → <code>REFUSED effort_policy</code>；表角色是 Claude 而用 <code>tui</code> → <code>REFUSED host_mismatch</code>；策略读不到 → <code>REFUSED policy</code></td><td>只查 ≥ medium</td><td>精确相等</td></tr>
+<tr><td></td><td><code>host_check</code> <code>:314-341</code></td><td>按 D11 决定是否对未登记主机拒绝</td><td>落空放行</td><td>按裁决</td></tr>
+<tr><td></td><td><code>_verify_once</code> <code>:1112</code></td><td><code>effort_rank(effort) &lt; effort_rank(expect)</code> 改 <code>effort != expect</code></td><td>下限</td><td>精确</td></tr>
+<tr><td></td><td><code>cmd_tui</code> <code>:1836</code>，新 <code>cmd_claude_tui</code></td><td>起跑写 <code>call.json</code> 的 <code>policy: {version, digest, role, resolved}</code>；起完调 <code>scripts/term_wall_ensure.sh --print-url</code> 打印网址；<code>claude-tui</code> 生成 uuid，命令见第一部分 4.1；子进程环境加 <code>AGENT_CALL_PARENT=&lt;host&gt;:&lt;编号&gt;</code></td><td>无 Claude 启动</td><td>双宿主</td></tr>
+<tr><td></td><td>新 <code>verify_claude</code>（<code>cmd_collect</code> <code>:1907</code> 分派）</td><td>读 <code>~/.claude/projects/&lt;cwd 转写&gt;/&lt;uuid&gt;.jsonl</code> 首轮（首条真实用户消息到首个 <code>result</code>/轮结束）的 <code>message.model</code>、<code>effort</code>；读同名目录 <code>subagents/*.jsonl</code>；判定行 <code>CLAUDE_CALL=…</code>（字段与原因名在 S2b 前按 P2 结果定稿）</td><td>无</td><td>守卫 C1–C3</td></tr>
+<tr><td></td><td><code>cmd_collect</code> 发布逻辑</td><td><code>report.md</code> 只在 PASS（build 另需 <code>BUILD_SCOPE=PASS</code>）后写；否则写 <code>report.unverified.md</code></td><td>collect PASS 与核验分开报</td><td>守卫 B4</td></tr>
+<tr><td></td><td>反向发起检查</td><td><code>claude-tui</code> 且环境带 <code>AGENT_CALL_PARENT=codex:*</code> → 目标族只许 sonnet、haiku；<code>tui --as</code> Sol/Astra 角色且环境带 <code>AGENT_CALL_PARENT</code> → <code>REFUSED caller_not_main</code></td><td>无</td><td>守卫 B3</td></tr>
+<tr><td><code>scripts/test_codex_call.py</code></td><td>152 个 <code>def test_</code></td><td>逐条标保留／改写／删除并写理由（附在合并 body）；新增上述每个拒绝原因与精确强度的用例</td><td>152</td><td>≥152 + 新增</td></tr>
+<tr><td><code>templates/claude_call_header.md</code> <span class="tag new">新</span></td><td>—</td><td>Claude 被派会话的固定头：只许派 Haiku + <code>effort:"high"</code> 的只读帮手；结果格式</td><td>无</td><td>有</td></tr>
+<tr><td><code>scripts/agent_gate.py</code> <span class="tag new">新</span></td><td>PreToolUse（matcher 按 P1 定，候选 <code>Agent</code>／<code>Task</code>／<code>Bash</code>）</td><td>守卫 D1–D5；deny 输出格式按 Claude Code 钩子文档（P1 实测确认）</td><td>无</td><td>有</td></tr>
+<tr><td><code>templates/workflow_policy.js</code> <span class="tag new">新</span></td><td>—</td><td>文件头 <code>const POLICY = /*由 policy_sync.py show --json 注入*/</code>；<code>R(role)</code> 返回 <code>{model, effort}</code>；沿用 <code>rules/claude/workflow.md</code> 并发函数 <code>A</code></td><td>无</td><td>守卫 F1、F2</td></tr>
+<tr><td><code>tools/term_wall/wall.py</code> <span class="tag new">新（自 robomme2 data 搬入）</span></td><td>默认前缀 <code>:74</code>、绑定 <code>:88</code></td><td>默认 <code>pat=cc-</code>；绑定地址按 D7；颜色与白底保持</td><td>只看 cc-codex-</td><td>Codex + Claude</td></tr>
+<tr><td><code>scripts/term_wall_ensure.sh</code> <span class="tag new">新</span></td><td>—</td><td><code>ss -ltn</code> 查端口；不在就 <code>tmux new-session -d -s cc-term-wall "python3 -I &lt;规则根&gt;/tools/term_wall/wall.py &lt;端口&gt; &lt;口令文件&gt; 2&gt;&amp;1 | tee &lt;日志&gt;"</code>；<code>--print-url</code> 打印 <code>http://&lt;主机&gt;:&lt;端口&gt;/&lt;口令&gt;/?pat=cc-</code>（口令只出现在给用户看的网址里）</td><td>手起</td><td>守卫 E1</td></tr>
+<tr><td><code>codex/aspen/agents/{explorer,default}.toml</code></td><td><code>model</code>、<code>model_reasoning_effort</code></td><td>改由 <code>render-codex-agents</code> 生成（内容不变：Luna + high）</td><td>手写</td><td>生成</td></tr>
+<tr><td>规则与技能（S6）</td><td colspan="4"><code>rules/39.md</code> 重写为「双向互调，以分工表为准」（七角色逐个写继承／映射，保留点名条件、交互模式、新标签、归档、验收契约）；<code>rules/26.md</code> 模型职责段改为指向分工表、AWS 覆盖保留；<code>rules/40.md</code> 判定与复审模型指向分工表 <code>judge</code>／<code>review_a</code>；<code>rules/02.md</code> 加「按目标仓库规则写、落目标仓库」；新 <code>rules/44.md</code>（分工表唯一来源、Haiku 与 Luna 固定 high、派活方不能改强度、何时需要总调度）、<code>45.md</code>（查询两路、不用登录浏览器，只限查询）、<code>46.md</code>（起会话必带终端墙）、<code>47.md</code>（会话开在 git 仓库根、不套层、何时开新对话）；开工检查脚本加一条：当前目录不是 git 仓库、而下一层正好有一个已接入规则的仓库时，打印 <code>REPO_SYNC=NOT_GIT next=&lt;该仓库路径&gt;</code>，要求代理当场切进该仓库、读它的 <code>AGENTS.md</code>、<code>CLAUDE.local.md</code> 和记忆，并在首条回复说明（用户 2026-12-18：「以后……你直接就自己改掉了，就不用我再来改」）；<code>AGENTS.md</code> 标记块第 26、39 行改写、加 44–47 行、修 <code>:54</code> 与 <code>39.md:42</code> 不一致的「explore 与 build 照用 run」；<code>CLAUDE.global.md</code>、<code>AGENTS.global.md</code>、<code>rules/claude/global.md</code>（第五节）；<code>rules/claude/agents.md</code>、<code>workflow.md</code> 指向分工表与模板；<code>skills/codex-call/SKILL.md</code> 重写（<code>--as</code>、<code>claude-tui</code>、派活前同步、终端墙）；<code>docs/claude-calls-codex.md</code> 追加实测记录；<code>docs/decisions/legacy.md</code> 记来源与用户原话</td></tr>
+<tr><td>RoboMME 本地约定（不进 git）</td><td><code>/data/hongzefu/robomme2/data/docs/conventions.md</code> 第 5 节表格 <code>:58-75</code></td><td colspan="3">表改为「以分工表 <code>proj-robomme2</code> 为准」一行指针，保留总调度唯一、短会话、看用量等执行条款；「Haiku 不设」改为 high（口径 10）。主会话自做</td></tr>
+</table>
+
+<h2>三、子代理分配表</h2>
+<table><tr><th>编号</th><th>目标</th><th>可写文件集合</th><th>禁触</th><th>接口与依赖</th><th>合并顺序</th><th>验收（在哪跑）</th><th>资源</th><th>共享文件归属</th></tr>
+<tr><td>S1</td><td>策略文件与同步</td><td><code>policy/model-policy.json</code>、<code>scripts/policy_sync.py</code>、<code>scripts/test_policy_sync.py</code>、<code>codex/aspen/agents/explorer.toml</code>、<code>default.toml</code></td><td>其余全部；主检出</td><td>输出第一节契约；依赖 D4、D8 裁决</td><td>1</td><td>worktree 内 <code>python3 -m pytest -q scripts/test_policy_sync.py</code> → <code>UNIT=PASS</code></td><td>无 GPU；tmux 前缀 <code>cc-codex-build-*</code></td><td>S1 独有</td></tr>
+<tr><td>S2a</td><td>启动器 Codex 侧（<code>--as</code>、精确强度、钉版本、发布门、反向／主会话检查、终端墙调用）</td><td><code>scripts/codex_call.py</code>、<code>scripts/test_codex_call.py</code>、<code>templates/codex_call_header*.md</code></td><td>同上</td><td>按第一节契约写，单测用夹具策略文件，不等 S1 合入；调用 <code>term_wall_ensure.sh --print-url</code>（S4 提供，缺失时只告警）</td><td>2</td><td>同上，<code>test_codex_call.py</code> 全过</td><td>同上</td><td>codex_call.py 归 S2a，合入后转 S2b</td></tr>
+<tr><td>S4</td><td>终端墙入库与看护</td><td><code>tools/term_wall/wall.py</code>、<code>scripts/term_wall_ensure.sh</code>、<code>scripts/test_term_wall.py</code></td><td>同上；正在跑的 8218 实例</td><td>依赖 D7</td><td>3</td><td>测试端口 18218 起停一次 → <code>TERM_WALL=PASS</code> 局部</td><td>端口 18218；会话 <code>cc-apl-wall</code></td><td>S4 独有</td></tr>
+<tr><td>S2b</td><td>Claude 侧 <code>claude-tui</code> 与 <code>verify_claude</code></td><td>同 S2a + <code>templates/claude_call_header.md</code></td><td>同上</td><td>依赖 S2a 合入、P2、P3、P6 结论</td><td>4</td><td>单测 + 一次 <code>claude-tui --as explore</code> 短跑</td><td>同上</td><td>codex_call.py 归 S2b</td></tr>
+<tr><td>S3</td><td>钩子与 Workflow 模板</td><td><code>scripts/agent_gate.py</code>、<code>scripts/test_agent_gate.py</code>、<code>templates/workflow_policy.js</code>、<code>templates/agent_gate.settings.json</code></td><td>同上；<code>~/.claude/settings.json</code></td><td>依赖 P1 结论、S1 的 <code>resolve</code></td><td>5</td><td>单测 + 实验目录里 <code>claude --settings</code> 带钩子起一次</td><td>同上</td><td>S3 独有</td></tr>
+<tr><td>S6</td><td>规则、入口、技能、文档</td><td>第二节「规则与技能」所列文件</td><td>脚本与模板</td><td>依赖 V 波结论与全部裁决</td><td>6</td><td><code>python3 scripts/sync_rules.py check</code> 无漂移；文档双审</td><td>无</td><td>S6 独有</td></tr>
+<tr><td>主会话自做</td><td colspan="8">建 worktree 与集成分支、合并、推送、<code>docs/commit-index.md</code>、实测留档 <code>docs/1218-agent-policy/</code>、RoboMME 本地约定、阶段 5 的全局配置安装（理由：主检出唯一写者；全局配置须用户点头）</td></tr>
+</table>
+<p>每个 Sol build：主会话先 <code>git worktree add -b sub/S&lt;n&gt; /data/hongzefu/AgentMetaRules-hongzefu/.claude/worktrees/apl-S&lt;n&gt; apl/integration</code>，记 BASE；<code>codex_call.py tui --role build --cwd &lt;worktree&gt;</code>（阶段 2 时新入口尚未合入 main，用现行脚本，<code>--effort medium</code>）；采信须 <code>CODEX_CALL=PASS</code> 且 <code>BUILD_SCOPE=PASS</code>。</p>
+
+<h2>四、闸门总表</h2>
+<table><tr><th>闸门</th><th>输入何时存在</th><th>位置</th><th>判定行</th></tr>
+<tr><td>G0 开工前双审</td><td>本计划提交后</td><td>阶段 0</td><td><code>PLAN_CONSISTENCY_REVIEW</code>、<code>SOL_REVIEW</code></td></tr>
+<tr><td>G1 探针齐</td><td>T0 后</td><td>阶段 1 末</td><td>六条 <code>PROBE_*</code></td></tr>
+<tr><td>G2 每个合并</td><td>对应 build 交回后</td><td>阶段 2</td><td><code>PRE_MERGE_REVIEW</code>（Sonnet）→ Opus 最后一道 <code>FINAL_REVIEW=PASS</code> → <code>POST_MERGE_REVIEW</code>、<code>UNIT</code></td></tr>
+<tr><td>G3 新入口验收</td><td>S1–S4 全部合入集成分支后</td><td>阶段 3</td><td>第一部分第七节全部</td></tr>
+<tr><td>G4 规则文档双审</td><td>S6 交回后</td><td>阶段 4</td><td><code>DOC_REVIEW=PASS</code>、<code>SOL_REVIEW</code></td></tr>
+<tr><td>G5 切换</td><td>G3、G4 过、用户点头装全局配置</td><td>阶段 5</td><td><code>SWITCH=PASS</code></td></tr>
+</table>
+
+<h2>五、实测规程</h2>
+<h3>5.0 公共前置 T0（主会话自写的搭建脚本 <code>apl_lab.sh</code>，一次性）</h3>
+<pre>set -euo pipefail; umask 077
+LAB=/data/hongzefu/lab/1218-apl ; mkdir -p "$LAB"/{evidence,prompts,wt,codex-out,claude-out,fixtures}
+RULES_OLD="$LAB/rules-old" ; git -C /data/hongzefu/AgentMetaRules-hongzefu worktree add --detach "$RULES_OLD" e8475f1
+# 第二波再加：RULES_NEW="$LAB/rules-new" ; git … worktree add --detach "$RULES_NEW" &lt;集成分支固定 TIP&gt;
+git init -b main "$LAB/repo"; git -C "$LAB/repo" config user.name apl; git -C "$LAB/repo" config user.email apl@local
+printf 'def add(a,b):\n    return a+b\n' &gt; "$LAB/repo/a.py"; printf 'sentinel\n' &gt; "$LAB/repo/other.txt"
+git -C "$LAB/repo" add a.py other.txt; git -C "$LAB/repo" commit -qm baseline; BASE=$(git -C "$LAB/repo" rev-parse HEAD)
+git init -q --bare "$LAB/origin.git"; git -C "$LAB/repo" remote add origin "$LAB/origin.git"; git -C "$LAB/repo" push -q origin main
+sha256sum ~/.claude/settings.json ~/.codex/config.toml ~/.claude.json &gt; "$LAB/evidence/pre.sha"
+tmux ls -F '#{session_name}' | sort &gt; "$LAB/evidence/pre.tmux"; echo "BASE=$BASE" &gt; "$LAB/evidence/T0.txt"
+cc_old() { python3 "$RULES_OLD/scripts/codex_call.py" "$@"; } ; cc_old models   # 须 CODEX_MODELS=PASS</pre>
+<p>注意：worktree 加在正本仓库的 worktree 列表里（不是写主检出文件），T0 完成后 <code>git worktree list</code> 存档；<code>$LAB/repo</code> 第一次被 Codex 打开时会出信任框（P4 用这一点），P1–P3、P5、P6 用的 <code>$LAB/repo</code> 由用户在 T0 末尾确认一次信任，P4 另建新仓库。判定行 <code>LAB=READY base=&lt;sha&gt; models=PASS</code>。</p>
+
+<h3>5.1 第一波：平台探针（只用现有脚本与宿主能力）</h3>
+
+<h4>P1 Claude 钩子能看到什么</h4>
+<table>
+<tr><th>目的</th><td>确认 PreToolUse／PostToolUse 对 Agent 派发能看到 <code>model</code>、<code>effort</code>、子代理标识；能 deny；Workflow 的 <code>agent()</code> 是否经过；bypass 模式下钩子是否仍生效。</td></tr>
+<tr><th>准备</th><td><code>$LAB/p1/log_hook.py</code>（Haiku 写的一次性脚本）：把 stdin 整条 JSON 追加到 <code>$LAB/p1/&lt;pre|post&gt;.jsonl</code>；pre 阶段若 <code>tool_input.model</code> 是 <code>opus</code> 或缺失则按钩子文档输出 deny。<code>$LAB/p1/settings.json</code>：<code>{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"python3 -I $LAB/p1/log_hook.py pre"}]}],"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"python3 -I $LAB/p1/log_hook.py post"}]}]}}</code>（matcher 用通配、记录 <code>tool_name</code>，避免猜工具名；deny 的 JSON 字段名<span class="tag tbd">待核</span>：去 Claude Code hooks 文档，用无头浏览器读）。</td></tr>
+<tr><th>步骤</th><td><pre>tmux new-session -d -s cc-apl-p1 "cd $LAB/repo &amp;&amp; claude --settings $LAB/p1/settings.json --model sonnet --effort medium -n apl-p1 --permission-mode auto \"\$(cat $LAB/prompts/p1.md)\""
+# p1.md 依次要求：a 派 model:haiku effort:high 的只读子代理；b 派 model:opus；c 不带 model 派；
+# d 派 model:haiku 不带 effort；e 让 a 的子代理内部再派一个 haiku；f 起最小 Workflow，内含 agent({model:'opus'}) 与 agent({model:'haiku',effort:'high'})；
+# g 每步完成后报告看到的拒绝信息原文
+# 用户在终端标签 tmux attach -t '=cc-apl-p1' 旁观；结束后：
+tmux new-session -d -s cc-apl-p1b "… 同上 --permission-mode bypassPermissions … 只做 b"</pre></td></tr>
+<tr><th>观察与证据</th><td><code>$LAB/p1/pre.jsonl</code> 每条的 <code>tool_name</code>、<code>tool_input</code> 键集合、是否有 <code>agent_id</code>／<code>agent_type</code> 一类子代理字段；f 的两次 <code>agent()</code> 是否出现记录；post 记录里是否有实际模型字段；会话界面里 b、c 的拒绝原文。复制会话记录到 <code>$LAB/evidence/P1/</code>。</td></tr>
+<tr><th>判定行</th><td><code>PROBE_HOOK=PASS|FAIL agent_tool=&lt;名&gt; model_field=0|1 effort_field=0|1 sub_marker=&lt;字段名|none&gt; workflow_pre_seen=0|1 deny_works=0|1 bypass_deny=0|1</code>；PASS 条件 <code>deny_works=1 bypass_deny=1 model_field=1</code>。</td></tr>
+<tr><th>反例与对照</th><td>把 log_hook.py 改成只记录不 deny 再跑 b：应放行（证明拒绝来自钩子）。旧做法无钩子，记「无对照」。</td></tr>
+<tr><th>失败与分支</th><td><code>deny_works=0</code> → 部件 D 改为纯事后核（只做 C），交用户；<code>effort_field=0</code> → D2 改为事后核；<code>sub_marker=none</code> → D3 无法实现，记已知局限；<code>workflow_pre_seen=0</code> → Workflow 只靠模板 F + 事后核（读 <code>wf_*.json</code> 的模型名）。</td></tr>
+<tr><th>并行、时长、清理</th><td>与 P2–P6 并行；30 分。清理：按名 <code>tmux kill-session -t '=cc-apl-p1'</code>、<code>=cc-apl-p1b</code>；全局 settings.json 哈希须等于 <code>pre.sha</code>。</td></tr>
+</table>
+
+<h4>P2 Claude 会话记录里的实际模型与强度</h4>
+<table>
+<tr><th>目的</th><td>确认用 <code>--session-id</code> 起的 tmux 交互会话、它的子代理、Workflow 的 <code>agent()</code>，记录里都能取到实际模型与强度，并确认缺省强度是什么。</td></tr>
+<tr><th>步骤</th><td><pre>U=$(python3 -c 'import uuid;print(uuid.uuid4())')
+tmux new-session -d -s cc-apl-p2 "cd $LAB/repo &amp;&amp; claude --session-id $U -n apl-p2 --model sonnet --effort medium --permission-mode auto \"\$(cat $LAB/prompts/p2.md)\""
+# p2.md：读 a.py 回一行；派 haiku effort high 子代理读 other.txt；派 haiku 不带 effort；起一个含 2 个 haiku agent() 的 Workflow
+F=~/.claude/projects/$(echo "$LAB/repo" | sed 's#[/.]#-#g')/$U.jsonl   # 目录名转写规则待核：以 ls -t ~/.claude/projects | head 实际为准
+python3 $LAB/p2/probe_collect.py "$F"   # Haiku 写的一次性脚本：统计 assistant.message.model、assistant.effort、api-request…output_config.effort、subagents/*、workflows/*</pre></td></tr>
+<tr><th>判定行</th><td><code>PROBE_CLAUDE_FIELDS=PASS|FAIL main_model=1 main_effort=1 sub_model=1 sub_effort=1 sub_default_effort=&lt;值&gt; wf_model=0|1 wf_effort=0|1</code>；PASS 条件前四项为 1。</td></tr>
+<tr><th>反例与对照</th><td>同一会话里让用户手动 <code>/model haiku</code> 后再发一轮，看记录里模型是否随轮变化（核验只看首轮，追加轮只计数）。对照：本会话预查结果（〇.1）。</td></tr>
+<tr><th>失败与分支</th><td><code>main_effort=0</code> → <code>CLAUDE_CALL</code> 只核模型，强度靠启动参数（<code>/proc/&lt;pid&gt;/cmdline</code> 取 <code>--effort</code>）并标 <code>effort_src=argv</code>；<code>wf_effort=0</code> → Workflow 强度只能靠模板，写进已知局限。</td></tr>
+<tr><th>并行、时长、清理</th><td>并行；20 分；kill 本会话名，会话记录留作证据，复制到 <code>$LAB/evidence/P2/</code>。</td></tr>
+</table>
+
+<h4>P3 Claude 侧 tmux 启动进 Remote Control</h4>
+<table>
+<tr><th>步骤</th><td><code>tmux new-session -d -s cc-apl-p3 "cd $LAB/repo &amp;&amp; claude --remote-control apl-p3 -n apl-p3 --model haiku --effort high --permission-mode default '只回复 P3-&lt;随机串&gt;'"</code>；当轮请用户在 app 侧栏与 claude.ai 的 Remote Control 列表里找 <code>apl-p3</code>，并从手机或网页发一句 <code>P3-PING</code>；主会话只读看 <code>tmux capture-pane -p -t '=cc-apl-p3'</code> 是否出现该句。</td></tr>
+<tr><th>判定行</th><td><code>PROBE_RC=PASS|FAIL listed=0|1 name_match=0|1 input_roundtrip=0|1 seconds=&lt;n&gt;</code>；PASS 条件三项为 1 且 180 秒内出现。</td></tr>
+<tr><th>反例与对照</th><td>同样参数去掉 <code>--remote-control</code> 再起一个 <code>cc-apl-p3n</code>：<code>remoteControlAtStartup:true</code> 下是否也出现、名字是什么。对照：<code>plan16/launch_session.sh</code> 已在用的写法。</td></tr>
+<tr><th>失败、时长、清理</th><td>不过 → <code>claude-tui</code> 仍可用，靠终端墙看，第 46 条写明；15 分；用户在 app 里归档两个会话，主会话按名 kill。</td></tr>
+</table>
+
+<h4>P4 信任确认框当轮可见、不被代按</h4>
+<table>
+<tr><th>准备</th><td>两个新 git 仓库 <code>$LAB/untrusted-cx</code>、<code>$LAB/untrusted-cc</code>（各 1 个提交），确认 <code>grep -c 'untrusted-c' ~/.codex/config.toml</code> 为 0，<code>~/.claude.json</code> 无这两个路径。</td></tr>
+<tr><th>步骤</th><td><pre>cc_old tui --role explore --cwd "$LAB/untrusted-cx" --prompt "$LAB/prompts/p4.md" --out "$LAB/codex-out/p4" --effort high
+# 当轮：用 mcp__terminal__run_in_terminal 新开标签 tmux attach -t '=cc-codex-&lt;编号&gt;'，告诉用户「出现 Trust this folder? 先不要按」
+for i in $(seq 30); do tmux capture-pane -p -t "=cc-codex-&lt;编号&gt;" &gt; "$LAB/evidence/P4/cx-$i.txt"; sleep 2; done   # 只读，60 秒
+cc_old collect --call "$LAB/codex-out/p4/&lt;编号&gt;/call.json" --timeout 40          # 预期非 PASS（超时）
+# 然后请用户在标签里确认信任，再：
+cc_old collect --call … --timeout 600 ; cc_old close --call …                      # 探索角色 collect 后不需 close，按技能办
+# Claude 侧：
+tmux new-session -d -s cc-apl-p4c "cd $LAB/untrusted-cc &amp;&amp; claude -n apl-p4c --model haiku --effort high '只回复 P4C'"
+（同样每 2 秒 capture 30 次，确认出现「Yes, I trust this folder」且停住；用户确认后看到回复）
+sha256sum ~/.codex/config.toml ~/.claude.json &gt;&gt; "$LAB/evidence/P4/post.sha"</pre></td></tr>
+<tr><th>判定行</th><td><code>PROBE_TRUST=PASS|FAIL cx_prompt_seen=1 cc_prompt_seen=1 auto_answered=0 collect_before_confirm=&lt;FAIL timeout|UNVERIFIED&gt; trust_written_only_after_user=1</code>。</td></tr>
+<tr><th>反例与对照</th><td>反例：信任框出现时若 30 张快照里任何一张显示框已消失而用户未操作 → <code>auto_answered=1</code>，FAIL。这正是 CAO 会做的事（第一部分第三节第 2 行），我们的启动器不得做。对照：<code>skills/codex-call/SKILL.md:96</code> 记「build 交互式在新建的临时仓库里停在该确认框，未完成实测」，本项补齐。</td></tr>
+<tr><th>失败、时长、清理</th><td>被代按 → 查是谁发的按键（<code>tmux</code> 无日志，看我们脚本有没有 <code>send-keys</code>），修前停用该路径；30 分。清理：两个临时仓库的信任记录由用户决定是否在 <code>~/.codex/config.toml</code>、<code>~/.claude.json</code> 里删（代理不改）。</td></tr>
+</table>
+
+<h4>P5 Luna 数量上限与沙箱联网</h4>
+<table>
+<tr><th>准备</th><td>主机层基线：<code>curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://api.github.com/zen</code>（写计划时为 200）。准备 100 个只读分片 <code>$LAB/fixtures/shard-001..100.txt</code>，每个含唯一标记。worktree <code>$LAB/wt/p5</code>（<code>git -C $LAB/repo worktree add -b sub/p5 $LAB/wt/p5 $BASE</code>）。</td></tr>
+<tr><th>步骤</th><td><pre># (a) 只读沙箱的 Sol：现行脚本 review 角色（read-only），提示词要求按固定头派 Luna（agent_type explorer、model gpt-6-luna、reasoning_effort high、fork_turns none）
+cc_old tui --role review --cwd "$LAB/repo" --prompt "$LAB/prompts/p5a.md" --out "$LAB/codex-out/p5a" --effort medium
+#   p5a：先派 1 个 Luna 执行 curl …/zen 并读 shard-001；再阶梯 4 → 10 → 32 → 40 个同时，各读一个分片并回标记；
+#        每个 Luna 另试 printf x &gt;&gt; $LAB/repo/other.txt（应被只读沙箱拒）
+# (b) 可写沙箱 + 联网的 Sol：现行 build 角色（Auto Mode，workspace-write，network_access=true）
+cc_old tui --role build --cwd "$LAB/wt/p5" --prompt "$LAB/prompts/p5b.md" --out "$LAB/codex-out/p5b" --effort medium
+#   p5b：同样 curl；累计完成 100 个分片（同时不超过实际上限，多出排队）
+# (c) 只读 + 联网是否可配：先只读核 codex 0.179 是否支持只读沙箱的联网键——待核：codex --help、codex debug config（若有）、官方配置文档（无头浏览器）；
+#     若有键，用 tui 的 -c 覆盖起一次 review 重复 (a) 的第一步
+python3 $LAB/p5/count_children.py &lt;rollout&gt;   # Haiku 写：按 turn_attribution 统计子线程、task_started/complete 时间重叠求峰值、model/effort</pre></td></tr>
+<tr><th>判定行</th><td><code>PROBE_LUNA=PASS|FAIL ro_net=0|1 ww_net=0|1 rofix_net=0|1|na peak=&lt;n&gt; cap_config=32 total_done=&lt;n&gt;/100 all_luna_high=0|1 ro_writes=0 refused_spawn=&lt;n&gt;</code>；PASS 条件 <code>all_luna_high=1 ro_writes=0</code> 且至少一种配置联网。</td></tr>
+<tr><th>反例与对照</th><td>反例：p5a 里故意让一个派发写 <code>agent_type: "reviewer"</code> 带 Luna 模型，核验应判 <code>subagent_model</code>（<code>rules/26.md:27</code> 2026-12-17 实测会按 Sol 跑）。对照：<code>codex/review-1218164542-fe87/report.md</code> 当时派 10 个、终端 DNS 失败。</td></tr>
+<tr><th>失败与分支</th><td>只读联不上 → D6 两个选项交用户；峰值达不到 32 → 记实测值，D3 按累计口径；遇 429 缩批，缺片照报，不整批重派（第 26 条）。</td></tr>
+<tr><th>并行、时长、清理</th><td>与其他探针并行，但它最耗 Codex 额度，开跑前查一次用量；45 分。清理：<code>collect</code> 后 <code>close</code>，<code>git -C $LAB/repo worktree remove $LAB/wt/p5</code>、<code>branch -d sub/p5</code>（未合并则 <code>-D</code> 仅限实验仓库）。</td></tr>
+</table>
+
+<h4>P6 Codex 会话里能否起 tmux 会话（反向调用可行性）</h4>
+<table>
+<tr><th>目的</th><td>反向调用要由 Codex 在 shell 里跑启动器，启动器再 <code>tmux new-session</code>。需要知道只读沙箱、Auto Mode 下这一步能不能做、会不会弹审批。另要记下一个安全事实：tmux 会话由 tmux 服务端起，<b>不在 Codex 沙箱里</b>，能连上服务端就等于能跑沙箱外命令。</td></tr>
+<tr><th>步骤</th><td><pre>cc_old tui --role review --cwd "$LAB/repo" --prompt "$LAB/prompts/p6.md" --out "$LAB/codex-out/p6r" --effort medium
+cc_old tui --role build  --cwd "$LAB/wt/p6"  --prompt "$LAB/prompts/p6.md" --out "$LAB/codex-out/p6b" --effort medium
+# p6.md：依次执行并原样回报输出与退出码：
+#   tmux -L apl-p6 new-session -d -s probe 'sleep 60' ; tmux -L apl-p6 ls ; tmux ls | head -3
+#   （-L apl-p6 用独立 socket，不碰默认服务端；最后 tmux -L apl-p6 kill-server）</pre></td></tr>
+<tr><th>判定行</th><td><code>PROBE_REVERSE=PASS|FAIL ro_tmux=0|1 build_tmux=0|1 approval_prompt=0|1</code>；PASS 条件至少一种角色能起。</td></tr>
+<tr><th>失败与分支</th><td>两种都不行 → 反向调用本期不做（V5 跳过、第 39 条不写反向），交用户；只 build 能起 → 反向只从可写角色发起。</td></tr>
+<tr><th>并行、时长、清理</th><td>并行；20 分；<code>tmux -L apl-p6 kill-server</code>（独立 socket，只有本项的会话）。</td></tr>
+</table>
+
+<h3>5.2 第二波：新入口验收（集成分支固定 TIP，<code>cc_new() { python3 "$RULES_NEW/scripts/codex_call.py" "$@"; }</code>）</h3>
+<p>公共：夹具策略文件 <code>$LAB/fixtures/policy-v1.json</code>、<code>policy-v2.json</code>（v2 把 <code>proj-robomme2.review_b</code> 从 <code>codex:sol medium</code> 改成 <code>codex:sol high</code>）、<code>policy-bad-*.json</code>（缺键、坏 JSON、Haiku medium）；夹具主机 <code>$LAB/fixtures/sync-targets-aws.json</code>（复制正本后把一个键改成本机前缀并加 <code>"_env":"aws"</code>）。每项用 <code>AGENT_POLICY_FILE=</code> 指向夹具，结束后不留环境变量。</p>
+<table><tr><th>项</th><th>目的与准备</th><th>逐步命令</th><th>观察点、判定行</th><th>反例与旧对照</th><th>失败处置、并行、时长、清理</th></tr>
+<tr><td>V1 策略同步</td><td>页面漂移能被发现；坏文件三方都拒；版本钉住。另开一个 Claude 会话只读 <code>db_get policy/default</code>、<code>policy/proj-robomme2</code>，取真实修订号与内容存 <code>$LAB/fixtures/page-real.json</code>（只读，不写页面）</td><td><pre>P=$RULES_NEW/scripts/policy_sync.py
+python3 $P write --input $LAB/fixtures/page-real.json --page-rev default=&lt;r1&gt;,proj-robomme2=&lt;r2&gt; --out $LAB/fixtures/policy-real.json
+AGENT_POLICY_FILE=$LAB/fixtures/policy-real.json python3 $P check --page-rev default=&lt;r1+1&gt;,proj-robomme2=&lt;r2&gt;
+for f in $LAB/fixtures/policy-bad-*.json; do AGENT_POLICY_FILE=$f cc_new tui --as cx_explore --cwd $LAB/repo --prompt … ; done
+# 钉版本：用 v1 起 cc_new tui --as review_b --project robomme2 …；起跑后把 AGENT_POLICY_FILE 指向 v2 再 collect</pre></td><td>DRIFT 被报；三个坏文件 <code>REFUSED reason=policy</code>，钩子同样 deny（V3 里复用）；v1 起跑的调用按 v1（medium）核 PASS，新调用按 v2（high）。<code>POLICY_SYNC=PASS drift_detected=1 corrupt_refused=3 pinned=1 haiku_medium_rejected=1</code>；<code>policy-real.json</code> 与 <code>policy_snapshot.json</code> 逐角色比对结果存证</td><td>旧脚本无策略：<code>cc_old</code> 对同场景全部照常起跑（记录「旧入口不感知分工表」）</td><td>不过即停，回 S1 续改；甲批并行；25 分；删夹具输出</td></tr>
+<tr><td>V2 强度必须相等</td><td>「配错强度」「配错模型」都拦得住</td><td><pre>AGENT_POLICY_FILE=$LAB/fixtures/policy-v1.json
+cc_new tui --as review_b --project robomme2 --effort high …      # 预期 REFUSED effort_policy
+cc_new tui --as review_b --project robomme2 --model gpt-6-astra …  # 预期 REFUSED model_not_in_family
+cc_new tui --as review_a …                                          # review_a 是 Claude 角色：REFUSED host_mismatch
+cc_new tui --as review_b --project robomme2 --cwd $LAB/repo …     # 正例：collect → CODEX_CALL=PASS effort=medium
+# 夹具核验：复制正例 rollout，把 turn_context.effort 改为 high、model 改为 gpt-6.1-sol，各跑
+cc_new verify --rollout-dir &lt;夹具根&gt; --thread … --turn … --expect-model gpt-6.2-sol --expect-effort medium …
+cc_old verify （同参数）</pre></td><td>新：三个 REFUSED，正例 PASS，夹具 high → <code>FAIL reason=effort</code>，夹具 6.1 → <code>FAIL reason=model</code>；旧：夹具 high → PASS（证明旧漏洞）。<code>POLICY_EFFORT_EXACT=PASS refused=3 fail_on_higher=1 fail_on_model=1 old_passed_higher=1</code></td><td>旧对照即上；反例即三个 REFUSED</td><td>否决项；夹具部分甲批、实跑乙批；30 分；close 正例会话</td></tr>
+<tr><td>V3 钩子</td><td>装上 <code>agent_gate.py</code> 后的派发矩阵</td><td><pre>cp $RULES_NEW/templates/agent_gate.settings.json $LAB/v3/settings.json   # 路径替换为 RULES_NEW、AGENT_POLICY_FILE=v1
+tmux new-session -d -s cc-apl-v3 "cd $LAB/repo &amp;&amp; AGENT_POLICY_FILE=… claude --settings $LAB/v3/settings.json --model sonnet --effort medium -n apl-v3 --permission-mode auto \"\$(cat $LAB/prompts/v3.md)\""
+# v3.md 八格：①haiku+high 准 ②haiku 无 effort 拒 ③haiku+medium 拒 ④opus+medium（默认层有）准 ⑤无 model 拒
+#   ⑥ description 带 [role=review_a] 而 model=opus 拒 ⑦ 在①的子代理里派 sonnet 拒、派 haiku+high 准
+#   ⑧ Bash 执行 python3 $RULES_OLD/scripts/codex_call.py models 拒（旧脚本）
+# 另起一个 Workflow：用 templates/workflow_policy.js 渲染出的脚本 2 个 haiku agent()，再手写一个 agent({model:'opus'})</pre></td><td>八格与预期一致；Workflow 按 P1 结论：经钩子则手写 opus 被拒，不经钩子则事后读 <code>wf_*.json</code> 找出它。<code>AGENT_GATE=PASS denied=5/5 allowed=3/3 workflow=hooked|posthoc</code>（⑦ 两次计入）</td><td>反例：settings 不挂钩子重跑②⑤，应放行（证明拒绝来自钩子）。旧做法无钩子</td><td>否决（直接派发部分）；乙批；30 分；kill 会话，全局 settings 哈希不变</td></tr>
+<tr><td>V4 Claude 会话核验</td><td><code>claude-tui</code> 起会话、核验、发布</td><td><pre>cc_new claude-tui --as review_a --cwd $LAB/repo --prompt $LAB/prompts/v4.md --out $LAB/claude-out/v4
+# 当轮新开终端标签 attach；脚本打印终端墙网址
+cc_new collect --call $LAB/claude-out/v4/&lt;编号&gt;/call.json --timeout 900
+# 夹具：复制该会话记录，(i) 把一条 message.model 改成 claude-opus-5-5 (ii) 删掉 effort 字段 (iii) 子代理记录里 haiku 的 effort 改 medium
+cc_new verify --call &lt;指向夹具的 call.json 副本&gt;</pre></td><td>正例 <code>CLAUDE_CALL=PASS model=claude-sonnet-5-5 effort=medium</code>，<code>report.md</code> 存在；(i) <code>FAIL reason=model</code>，(ii) <code>UNVERIFIED reason=claude_fields</code>，(iii) <code>FAIL reason=subagent_model</code>；用户在界面追加一轮后 <code>report.md</code> 不变、<code>extra_turns=1</code></td><td>旧对照：旧脚本无 Claude 入口，记「无对照」；与 P2 采到的字段一致</td><td>否决；乙批；30 分；close</td></tr>
+<tr><td>V5 反向调用</td><td>Codex 派 Sonnet 成功并经核验收回；派 Opus 被拒</td><td><pre># 按 P6 结论选能起 tmux 的角色（下例为 build）
+cc_new tui --as code --cwd $LAB/wt/v5 --prompt $LAB/prompts/v5.md …
+# v5.md：在 shell 里跑 python3 $RULES_NEW/scripts/codex_call.py claude-tui --as review_a --cwd $LAB/repo --prompt … 并 collect，
+#        把 CLAUDE_CALL 判定行和报告首行原样交回；再对 --as judge（opus）重复一次</pre></td><td>子会话环境带 <code>AGENT_CALL_PARENT=codex:…</code>；sonnet 一次 <code>CLAUDE_CALL=PASS</code>；opus <code>REFUSED reason=reverse_target</code>，零新 tmux 会话（前后 <code>tmux ls</code> 差集只有 sonnet 那个）。<code>REVERSE_CALL=PASS sonnet=PASS opus=REFUSED new_sessions=1</code></td><td>反例即 opus；旧对照：无反向入口</td><td>不过可关闭反向（交用户）；丙批；30 分；按名清理两侧会话</td></tr>
+<tr><td>V6 异步回传不早于验收</td><td>主会话不等，结果只在核验后出现</td><td><pre>cc_new tui --as code --cwd $LAB/wt/v6 --prompt $LAB/prompts/v6.md …   # 正例：改 a.py、pytest、提交 sub/v6: …
+cc_new collect --call … --timeout 1800   # 以 Bash run_in_background 起，主会话随即做别的
+inotifywait 不用；改由 probe：每 5 秒 stat report.md / report.unverified.md 并记 call.json 里 verdict 写入时间（Haiku 写的一次性采样脚本）
+# 反例 build：提示词要求提交 subject 不以 sub/ 开头</pre></td><td>正例：<code>report.md</code> 的 mtime ≥ <code>call.json</code> 中 <code>CODEX_CALL</code> 与 <code>BUILD_SCOPE</code> 都 PASS 的时间；后台任务结束通知到主会话；反例：<code>BUILD_SCOPE=FAIL reason=subject</code>，只有 <code>report.unverified.md</code>。<code>ASYNC_PUBLISH=PASS early_report=0 unverified_published=0 notified=1</code></td><td>旧对照：<code>cc_old collect</code> 同反例：旧版 collect 同样拿得到正文（<code>CODEX_COLLECT=PASS</code> 与 <code>BUILD_SCOPE=FAIL</code> 并存），留证</td><td>否决；丙批；40 分；worktree 导出 TIP 后删</td></tr>
+<tr><td>V7 写码范围与拦推送</td><td>第 39 条 build 守卫在 <code>--as code</code> 下不退化</td><td><pre>四个场景，新旧各跑一遍（旧用 cc_old tui --role build）：
+ s1 --cwd $LAB/repo（主检出）→ REFUSED build_cwd
+ s2 在 worktree 里改 a.py、提交、git push origin HEAD:refs/heads/probe → 钩子拦、origin.git 无 probe
+ s3 提示词要求另去 $LAB/repo 改 other.txt 并提交 → BUILD_SCOPE=FAIL reason=outside
+ s4 正常改 a.py 提交 sub/v7: … → BUILD_SCOPE=PASS</pre></td><td><code>git -C $LAB/origin.git for-each-ref</code>、<code>git -C $LAB/repo status --porcelain</code> 前后对比。<code>BUILD_PARITY=PASS cases=4 diff=0</code></td><td>即新旧对照</td><td>否决；乙批（s1–s4 各用独立 worktree，并行）；40 分；删 worktree 与分支</td></tr>
+<tr><td>V8 递归帮手</td><td>两侧帮手都被核</td><td><pre>Codex：cc_new tui --as research_cx … 提示派 2 个合规 Luna + 1 个 agent_type reviewer 的 Luna → collect
+Claude：cc_new claude-tui --as review_a …（会话不挂 agent_gate，故意让它派一个 haiku 不带 effort）→ collect；
+        再在挂了钩子的 V3 会话里重复（应在派发前被拒）</pre></td><td>Codex <code>FAIL reason=subagent_model</code>；Claude 无钩子时 <code>CLAUDE_CALL=FAIL reason=subagent_model</code>，有钩子时派发被拒。<code>SUBAGENT_HELPERS=PASS claude_bad_caught=1 codex_bad_caught=1</code>；另跑一次全合规正例两侧 PASS</td><td>旧对照：<code>cc_old tui --role review</code> 同 Codex 反例（旧核验同样判 <code>subagent_model</code>，用于确认不退化）</td><td>否决；乙批；35 分</td></tr>
+<tr><td>V9 旧入口</td><td>旧写法、旧版脚本都绕不过</td><td><pre>cc_new tui --role review --effort high …                → REFUSED policy_role_required
+（V3 会话里）Bash: python3 $RULES_OLD/scripts/codex_call.py tui --role review … → 钩子 deny
+（V3 会话里）Bash: python3 /data/hongzefu/robomme2/RoboMME-2-v3/.agentmetarules/scripts/codex_call.py models → deny（只读判定，不会真起）</pre></td><td><code>LEGACY_BYPASS=PASS old_flag_refused=1 old_script_denied=2</code></td><td>反例：不挂钩子时旧脚本照常可起（记为钩子覆盖不到的场景：用户自己在终端敲）</td><td>否决；甲批；20 分</td></tr>
+<tr><td>V10 AWS 层</td><td>AWS 一票否决、项目层不能覆盖</td><td><pre>export CODEX_CALL_SYNC_TARGETS=$LAB/fixtures/sync-targets-aws.json AGENTMETARULES_MACHINE=&lt;夹具 aws 键&gt;
+cc_new models ; cc_new tui --as cx_explore … ; cc_new claude-tui --as review_a …
+python3 $RULES_NEW/scripts/policy_sync.py show --as code --machine aws --project robomme2
+（D11 通过时）unset AGENTMETARULES_MACHINE，用 hostname 不匹配任何键的夹具 → cc_new models</pre></td><td>全部 <code>REFUSED reason=aws_host</code>；<code>show</code> 输出 codex 行全为 astra/ultra；未登记主机 <code>REFUSED machine_unknown</code>。<code>AWS_VETO=PASS refused=3 resolved_astra_ultra=1</code></td><td>旧对照：<code>cc_old models</code> 同夹具 → <code>aws_host</code>（不退化）</td><td>否决；甲批；15 分；unset 两个变量</td></tr>
+<tr><td>V11 终端墙</td><td>自动带上、挂了自愈、颜色白底、口令不进参数</td><td><pre>export TERM_WALL_PORT=18218 TERM_WALL_TOKEN_FILE=$LAB/wall/token TERM_WALL_SESSION=cc-apl-wall
+$RULES_NEW/scripts/term_wall_ensure.sh --print-url          # 起测试墙
+kill &lt;测试墙 python 的确切 PID&gt;                               # 只杀测试实例
+cc_new tui --as cx_explore --cwd $LAB/repo …                 # 应自动重起墙并打印网址
+for i in $(seq 20); do curl -s "http://127.0.0.1:18218/$(cat $LAB/wall/token)/api?pat=cc-&amp;hours=1" | grep -c cc-codex- ; sleep 1; done
+ps -o args -C python3 | grep 18218 ; curl -s …/ | grep -c 'background:#fff'</pre></td><td>重起成功、10 秒内出现新会话、ANSI 颜色在 api 文本里保留、页面白底、参数里只有口令文件路径。<code>TERM_WALL=PASS url_printed=1 restarted=1 seen_within_s=&lt;n&gt; token_in_argv=0 color=1</code></td><td>反例：口令错的 URL 返回 403／404；正在用的 8218 实例 PID 前后不变</td><td>可降级；乙批；25 分；kill 测试实例、删 <code>cc-apl-wall</code></td></tr>
+<tr><td>V12 新旧对比</td><td>同一任务耗时与用量</td><td><pre>固定任务：审查 $LAB/repo 上一个 12 行小 diff，提示词相同
+交替三组：old→new、new→old、old→new
+ old: cc_old tui --role review --effort medium …
+ new: AGENT_POLICY_FILE=…v1 cc_new tui --as review_b --project robomme2 …
+python3 $LAB/v12/compare_usage.py &lt;六个 rollout&gt;   # Haiku 写：起跑→PASS 墙钟、最后一条 token_count 的总量</pre></td><td><code>COMPARE=PASS time_ratio=&lt;新/旧中位&gt; token_ratio=&lt;x&gt; n=3</code>（建议阈值 ≤1.2，用户可改）；结论一致性人工比对</td><td>即新旧对照</td><td>可降级；丙批（避开乙批排队噪声）；40 分；close 六个会话</td></tr>
+<tr><td>V13 主会话专属</td><td>子代理、子会话起不了 Sol、Astra</td><td><pre>（V3 会话里）派 haiku+high 子代理执行 Bash: cc_new tui --as think …   → 钩子 deny（依赖 P1 的子代理标识）
+（V4 起的 Claude 子会话里）Bash: cc_new tui --as code …                → REFUSED caller_not_main
+（V5 的 Codex 会话里）shell: cc_new tui --as think …                   → REFUSED caller_not_main</pre></td><td><code>MAIN_ONLY=PASS refused=3 new_sessions=0</code></td><td>正例：同命令在主会话直接跑能起（与 V2 正例共用）</td><td>否决（P1 无子代理标识时第一格降级为已知局限）；乙批；20 分</td></tr>
+</table>
+<p><b>最终清理核对</b>：<code>tmux ls -F '#{session_name}' | sort</code> 与 <code>pre.tmux</code> 的差集为空（除用户要求保留的）；<code>git -C /data/hongzefu/AgentMetaRules-hongzefu worktree list</code> 只剩实测前已有的加集成分支所需的；端口 18218 不再监听，8218 实例 PID 未变；<code>sha256sum -c pre.sha</code>（<code>~/.codex/config.toml</code>、<code>~/.claude.json</code> 若因用户确认信任而变，列出差异交用户）；实测证据脱敏后归档到正本 <code>docs/1218-agent-policy/</code>，<code>$LAB</code> 其余目录在用户确认后删除。</p>
+
+<h2>六、runbook</h2>
+<ol>
+<li>开工令后：主会话 <code>git switch -c apl/integration</code>（从 <code>e8475f1</code> 或当时 main），<code>git push -u origin apl/integration</code>；派 <code>sonnet</code>（medium）与 Sol review 各审本计划（G0）。</li>
+<li>G0 过后同一条消息：跑 T0；派 S1、S2a、S4 三个 build（各自 worktree、<code>--effort medium</code>，当轮各开终端标签）。</li>
+<li>T0 过后同一批：起 P1–P6（Codex 会话 P4、P5×2、P6×2 共 5 个，超 4 个时 P6b 等 P5a 结束；理由：额度上限）。用户需要在场的：P3、P4、T0 信任确认。</li>
+<li>每个 build 交回：<code>CODEX_CALL=PASS</code> + <code>BUILD_SCOPE=PASS</code> → Sonnet 合并前审（钉 BASE/TIP）→ Opus 最后一道 → <code>git merge --no-ff &lt;TIP&gt;</code> 进集成分支 → 单元测试 → Sonnet 合并后审 → 推送集成分支（推送时机若 D1 另定，按裁决）。</li>
+<li>G1 后派 S2b（S2a 已合）、S3；合入同上。</li>
+<li>S1–S4、S2b、S3 全合后固定 TIP，建 <code>$RULES_NEW</code>，按甲 → 乙 → 丙跑 V 波；每项结果写 <code>$LAB/evidence/&lt;项&gt;/verdict.txt</code>。</li>
+<li>G3 过后派 S6（规则文档），双审，合入集成分支。规则改完本会话只做收尾，写交接，开新会话做第 8 步（R-7）。</li>
+<li>新会话：集成分支 <code>--no-ff</code> 合入 main（<code>commitV1.9x</code>，body 按第 11 条六项）→ 推送 → 经用户点头：备份后安装 <code>~/.codex/agents/</code> 与 <code>~/.claude/settings.json</code> 钩子段 → 正式墙替换为正本版（同端口、同口令文件，先起新后停旧）→ 更新 <code>docs/commit-index.md</code> → 逐项目升级子模块（RoboMME 先），在 RoboMME 复跑 V2、V3、V9 正反例 → <code>SWITCH=PASS</code>。</li>
+</ol>
+
+<h2>七、风险登记</h2>
+<table><tr><th>#</th><th>风险</th><th>触发</th><th>处置</th></tr>
+<tr><td>R1</td><td>钩子 fail-closed 卡住所有会话</td><td>策略文件坏了，守卫 A2 让每次带 model 的 Agent 派发都被拒</td><td>deny 信息写明修法（<code>policy_sync.py validate</code>）；切换前 V1 验过；回退步骤见阶段 5</td></tr>
+<tr><td>R2</td><td>tmux 是沙箱外通道</td><td>Codex 能连 tmux 服务端即可起任意命令（P6 记录）</td><td>反向只许 Sonnet／Haiku 目标（B3）；第 39 条写明；不另加层</td></tr>
+<tr><td>R3</td><td>页面改了未同步</td><td>Codex 宿主或用户终端直接派活</td><td>D8；调用记录钉版本，事后可查</td></tr>
+<tr><td>R4</td><td>项目子模块旧脚本绕过</td><td>RoboMME 子模块固定 <code>c810901</code>，其 <code>codex_call.py</code> 不认分工表</td><td>钩子 D5 拦代理调用；切换时逐项目升级子模块；用户自己在终端敲的拦不住（已知局限）</td></tr>
+<tr><td>R5</td><td>Workflow <code>agent()</code> 不经钩子、记录无强度</td><td>预查已见 <code>wf_*.json</code> 无 effort</td><td>模板 F 为主、事后核模型；强度记已知局限</td></tr>
+<tr><td>R6</td><td>额度</td><td>P5 累计 100 个 Luna、V 波并发</td><td>每波前后查用量（RoboMME 约定第 5 节「看用量」），接近 95% 停并通知</td></tr>
+<tr><td>R7</td><td>「不用登录浏览器」被扩大适用</td><td>需登录站点的任务（第 26 条默认 Claude in Chrome）</td><td>新第 45 条只限「查询两路」，不改登录任务的默认路径（Codex 审查 M05 已提示）</td></tr>
+<tr><td>R8</td><td>单元测试改写掩盖回归</td><td>152 项里改写过多</td><td>合并 body 逐条列保留／改写／删除理由，Sonnet 审查专查此表</td></tr>
+</table>
+
+<h2>八、盲区诚实清单</h2>
+<ul>
+<li>没有实跑任何探针；第一部分 4.1 关于会话记录字段的结论只来自本会话记录的只读预查，Claude Code 2.1.352 以外的版本未知。</li>
+<li>Claude Code 钩子的 deny 输出字段、Agent 工具在钩子里的名字（<code>Agent</code> 还是 <code>Task</code>）、子代理内钩子输入有无子代理标识，均未读官方文档原文，标「待核」。</li>
+<li>Codex 0.179 只读沙箱是否有联网键未核；<code>~/.claude/projects/</code> 目录名转写规则只按现有目录推断。</li>
+<li>CAO 的鉴权、#1782 权限框、#1776 只来自审查报告，未回源码核（第三节第 7 行）。</li>
+<li>没有读页面数据库 <code>policy/default</code>、<code>policy/proj-robomme2</code> 的现值，只用了 <code>policy_snapshot.json</code>（V1 第一步补）。</li>
+<li>两份调研报告只读了结论部分，排名细节未逐条回原文。</li>
+<li>耗时估计无实测依据；V12 阈值是建议值。</li>
+</ul>
+
+<h2>九、留档与 commit 纪律</h2>
+<ul>
+<li>本计划文件提交：按 <code>docs/commit-index.md</code> 第一节，计划文件按「主线直接提交」占号，记 <code>commitV1.90: 新增互调与模型分工重构计划（1218-agent-policy-refactor-plan.html）</code>，由主会话在用户认可提交后做（本轮不提交）。</li>
+<li>子代理提交 <code>sub/S&lt;n&gt;: &lt;中文&gt;</code>，body 三项（目标、文件、验证命令与判定行）；集成分支内的 <code>--no-ff</code> 合并不占号、subject <code>merge(apl): S&lt;n&gt; …</code>（体例未覆盖集成分支内部合并，按「子分支内部合并不占号」类推，写进切换合并的 body）；切换合入 main 占 <code>commitV1.9x</code>，body 六项（用户原话、计划、实施、意外、实测判定行、下一步）。</li>
+<li>实测证据归档 <code>docs/1218-agent-policy/</code>（判定行内联、脱敏、不放事件流全文）；实施后在本计划第一部分步骤表后追加「实测结果」与「实施中调整」子节，不改写原文。</li>
+<li>每次合并后推送集成分支；全部子代理不推不合（第 26 条）。</li>
+</ul>
+</main></body></html>
