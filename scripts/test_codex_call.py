@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""codex_call.py 的单测（只用 unittest，不起真实 codex 与 tmux）。
+"""codex_call.py 的单测（用 unittest，不起真实 codex 或 Claude）。
 
 运行：``uv run --no-project python scripts/test_codex_call.py``，末行打印
 ``CODEX_CALL_TESTS=PASS n=<用例数>`` 或 ``CODEX_CALL_TESTS=FAIL ...``。
@@ -9,6 +9,7 @@
   task_complete），支持 ``debug models``、``--version``、``exec``、``exec resume`` 与交互方式；
 - 假 tmux 不执行命令：new-session 只记录参数并立即返回，has-session 按「存活标记文件」是否存在回答。
   后台与交互界面的时序（日志追加、退出码写回、会话消失）由测试分步驱动。
+- 长提示词回归另用私有 tmux socket 执行启动脚本，Claude 由 printf 桩替代。
 """
 
 from __future__ import annotations
@@ -18,11 +19,13 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import uuid
@@ -84,7 +87,7 @@ args = sys.argv[1:]
 log = os.environ.get("FAKE_CODEX_LOG")
 if log:
     with open(log, "a") as f:
-        f.write(json.dumps({"argv": args, "cwd": os.getcwd()}) + "\n")
+        f.write(json.dumps({"argv": args, "cwd": os.getcwd(), "parent": os.environ.get("AGENT_CALL_PARENT")}) + "\n")
 if args[:1] == ["--version"]:
     print("codex-cli 9.9.9-fake"); sys.exit(0)
 if args[:2] == ["debug", "models"]:
@@ -199,6 +202,8 @@ if log:
         f.write(json.dumps(args) + "\n")
 if args[:1] == ["has-session"]:
     sys.exit(0 if os.path.exists(os.environ.get("FAKE_TMUX_ALIVE_FILE", "/nonexistent")) else 1)
+if args[:1] == ["capture-pane"]:
+    print("Ask Codex\n❯")
 sys.exit(int(os.environ.get("FAKE_TMUX_RC", "0")))
 '''
 
@@ -987,8 +992,13 @@ class TestRunEndToEnd(Base):
         rc, out = self.cli(*self.run_args("review", "--effort", "medium"))
         self.assertEqual(rc, 0, out)
         cpath = self.only_call_json()
+        self.assertEqual(self.codex_calls()[-1]["parent"], f"codex:{cc.read_json(cpath)['call_id']}")
         p2 = self.tmp / "p2.md"
         p2.write_text("旧 sha 1111111 新 sha 2222222\n")
+        with mock.patch.dict(os.environ, {"AGENT_CALL_PARENT": "claude:outer"}):
+            rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(p2))
+        self.assert_line(out, r"CODEX_CALL=REFUSED reason=caller_not_main", rc, 2)
+        self.assertEqual(len(self.exec_calls()), 1)
         rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(p2), "--effort", "high")
         self.assert_line(out, r"CODEX_CALL=REFUSED reason=effort_policy", rc, 2)
         rc, out = self.cli("resume", "--call", str(cpath), "--prompt", str(p2), "--subagent-wait", "0")
@@ -996,6 +1006,7 @@ class TestRunEndToEnd(Base):
                               rf"sandbox=read-only .*", rc, 0)
         argv = self.exec_calls()[-1]
         call = cc.read_json(cpath)
+        self.assertEqual(self.codex_calls()[-1]["parent"], f"codex:{call['call_id']}.r1")
         self.assertEqual(argv[:3], ["exec", "resume", call["turns"][0]["thread_id"]])
         self.assertIn('sandbox_mode="read-only"', argv)
         self.assertEqual([t["effort"] for t in call["turns"]], ["medium", "medium"])
@@ -1148,11 +1159,19 @@ class TestTui(Base):
             self.assertEqual(raw.read_text(), "待核验报告")
 
     def test_research_overrides_pass_through(self):
-        with mock.patch.object(cc, "RESEARCH_EXTRA_CONFIG", ["probe=true"]):
-            cpath = self.start("research")
+        cpath = self.start("research")
         script = (cpath.parent / "tui.sh").read_text()
-        for field in ("gpt-6.2-sol", "read-only", 'approval_policy="never"', "-c probe=true"):
-            self.assertIn(field, script)
+        argv = shlex.split(script.splitlines()[2])
+        for field in ("gpt-6.2-sol", 'approval_policy="never"', *cc.RESEARCH_EXTRA_CONFIG):
+            self.assertIn(field, argv)
+        self.assertNotIn("-s", argv)
+        self.assertFalse(any(item.startswith("sandbox_mode=") for item in argv))
+
+    def test_project_lookup_does_not_fall_back(self):
+        self.policy.project_for = mock.Mock(return_value=None)
+        self.start()
+        self.policy.project_for.assert_called_once_with(str(self.work))
+        self.policy.resolve.assert_called_once_with("review_plan_cx", machine_key="Some-Other-Host", project="")
 
     def test_terminal_wall_output_after_attach(self):
         wall = self.bin / "term_wall_ensure.sh"
@@ -1716,6 +1735,241 @@ class TestPostMerge(Base):
         cc.update_call(cpath, lambda c: c.update(exit_code=2))
         rc, out = self.cli("verify", "--call", str(cpath))
         self.assert_line(out, rf"CODEX_CALL=FAIL reason=exit call={ID} role=review exit_code=2", rc, 1)
+
+
+class TestTrustAuto(Base):
+    def check_trust(self, host, panes, expected, keys=()):
+        name = f"cc-{host}-explore-1218200432-12c3"
+        path = self.tmp / "call.json"
+        cc.write_json(path, {})
+        screens = iter(panes)
+        captured, sent = [], []
+
+        def tmux(argv, **kwargs):
+            self.assertEqual(argv[0], cc.tmux_bin())
+            self.assertEqual(argv[-2 if argv[1] == "send-keys" else -1], f"{name}:")
+            if argv[1] == "capture-pane":
+                captured.append(argv)
+                pane = next(screens)
+                return subprocess.CompletedProcess(argv, int(pane is None), pane or "")
+            self.assertEqual(argv[1:3], ["send-keys", "-t"])
+            sent.append(argv[-1])
+            return subprocess.CompletedProcess(argv, 0)
+
+        with mock.patch.object(cc.subprocess, "run", side_effect=tmux), \
+                mock.patch.object(cc.time, "sleep") as sleep, mock.patch.object(cc, "emit") as emit:
+            cc.auto_trust(path, name, host)
+        emit.assert_called_once_with(f"TRUST_AUTO={expected}")
+        self.assertEqual(sent, list(keys))
+        trust = cc.read_json(path)["trust_auto"]
+        self.assertEqual(trust["ok"], expected != "FAIL")
+        self.assertEqual(trust["seen"], bool(keys))
+        self.assertEqual(bool(trust["pressed_at"]), bool(keys))
+        if "Down" in keys:
+            sleep.assert_any_call(0.5)
+        self.assertEqual(len(captured), len(panes))
+
+    def test_new_claude_directory(self):
+        self.check_trust("claude", ["Yes, I trust this folder", "❯"], "PASS", ["Down", "Enter"])
+
+    def test_already_trusted(self):
+        self.check_trust("codex", ["Ask Codex"], "SKIP")
+
+    def test_slow_start(self):
+        self.check_trust("codex", ["", "", "Trust and continue", "• 正在读取"], "PASS", ["Enter"])
+
+    def test_prompt_does_not_disappear(self):
+        self.check_trust("codex", ["Trust and continue"] * 6, "FAIL", ["Enter"])
+
+    def test_session_unavailable(self):
+        self.check_trust("claude", [None], "FAIL")
+
+
+class TestClaude(Base):
+    def args(self, role="explore", *extra):
+        return ["claude-tui", "--as", role, "--prompt", str(self.prompt),
+                "--cwd", str(self.work), "--out", str(self.out), *extra]
+
+    def start(self):
+        rc, out = self.cli(*self.args())
+        self.assert_line(out, rf"CLAUDE_CALL=STARTED call={ID} role=explore mode=tui .*", rc, 0)
+        cpath = self.only_call_json()
+        call = cc.read_json(cpath)
+        project = str(self.work).replace("/", "-").replace(".", "-").replace("_", "-")
+        transcript = self.tmp / ".claude" / "projects" / project / f"{call['session_id']}.jsonl"
+        patch = mock.patch.object(cc.Path, "home", return_value=self.tmp)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return cpath, call, transcript
+
+    def assistant(self, model="claude-haiku-5-5", effort="high", text="首轮报告", stop="end_turn", blocks=None):
+        record = {"type": "assistant", "message": {"model": model, "stop_reason": stop,
+                  "content": blocks if blocks is not None else [{"type": "text", "text": text}]}}
+        if effort:
+            record["effort"] = effort
+        return record
+
+    def write_log(self, path, *rows):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+
+    def user(self, content, **extra):
+        return {"type": "user", "message": {"content": content}, **extra}
+
+    def test_launch_collect_verify_close(self):
+        cpath, call, transcript = self.start()
+        name = call["tmux_session"]
+        args = json.loads(self.tmux_log.read_text().splitlines()[0])
+        self.assertEqual(args[:-1], ["new-session", "-d", "-s", name, "-c", str(self.work), "-e",
+                                     f"AGENT_CALL_PARENT=claude:{call['call_id']}"])
+        self.assertEqual(shlex.split(args[-1]), ["bash", str(cpath.parent / "claude.sh")])
+        script = (cpath.parent / "claude.sh").read_text(encoding="utf-8")
+        argv = shlex.split(script.splitlines()[-1])
+        self.assertEqual(argv[:-1], ["exec", "claude", "--session-id", call["session_id"],
+                                     "--remote-control", call["call_id"], "-n", call["call_id"],
+                                     "--model", "haiku", "--effort", "high", "--permission-mode", "auto"])
+        prompt = (cpath.parent / "prompt.full.md").read_text(encoding="utf-8")
+        self.assertEqual(prompt.splitlines()[0], f"AGENT_CALL_ID={call['call_id']}")
+        self.assertEqual(str(uuid.UUID(call["session_id"])), call["session_id"])
+        self.policy.resolve.side_effect = AssertionError("核验只用钉住的策略")
+        self.write_log(transcript, self.user("元数据", isMeta=True), self.user(prompt),
+                       dict(self.assistant(effort=None), output_config={"effort": "high"}),
+                       self.user("追问"), self.assistant(model="claude-opus-5-5", text="第二轮"))
+        for command in (("collect", "--timeout", "0"), ("verify",)):
+            rc, out = self.cli(*command, "--call", str(cpath))
+            self.assert_line(out, rf"CLAUDE_CALL=PASS call={ID} role=explore model=claude-haiku-5-5 "
+                                  rf"effort=high session={UUIDR} subagents=0 sub_bad=0 workflows=0", rc, 0)
+            self.assertEqual((cpath.parent / "report.md").read_text(), "首轮报告")
+        rc, out = self.cli("close", "--call", str(cpath))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(self.tmux_log.read_text().splitlines()[-1]),
+                         ["kill-session", "-t", f"={name}"])
+
+    def test_long_prompt_uses_short_tmux_command(self):
+        self.out = self.tmp / "out 'quoted'"
+        body = "中文 \" ' $(false)\n".encode()
+        body = body + b"x" * (50 * 1024 - len(body) - 2) + b"\n\n"
+        self.prompt.write_bytes(body)
+        cpath, _, _ = self.start()
+        args = json.loads(self.tmux_log.read_text().splitlines()[0])
+        script = cpath.parent / "claude.sh"
+        prompt = cpath.parent / "prompt.full.md"
+        self.assertLess(len(args[-1].encode()), 1024)
+        self.assertEqual(shlex.split(args[-1]), ["bash", str(script)])
+        self.assertIn(f"cat {shlex.quote(str(prompt))}", script.read_text(encoding="utf-8"))
+        self.assertTrue(prompt.read_bytes().endswith(body))
+
+        tmux_bin = shutil.which("tmux")
+        if tmux_bin is None:
+            self.skipTest("本机未安装 tmux")
+        received = self.tmp / "received"
+        pending = self.tmp / "received.tmp"
+        stub = self.bin / "claude"
+        stub.write_text(
+            "#!/bin/bash\n"
+            f'printf %s "${{@: -1}}" > {shlex.quote(str(pending))} && '
+            f"mv {shlex.quote(str(pending))} {shlex.quote(str(received))}\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        env = dict(os.environ, TMUX_TMPDIR=str(self.tmp), PATH=f"{self.bin}:{os.environ['PATH']}")
+        tmux = [tmux_bin, "-L", f"s2bfix{os.getpid()}", "-f", "/dev/null"]
+        try:
+            result = subprocess.run([*tmux, *args], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            deadline = time.monotonic() + 5
+            while not received.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(received.is_file(), "Claude 桩未收到提示词")
+            self.assertEqual(received.read_bytes(), prompt.read_bytes())
+        finally:
+            subprocess.run([*tmux, "kill-server"], env=env, capture_output=True, timeout=5)
+
+    def test_launch_refusals(self):
+        self.policy_rows["plan"] = ("claude", "opus", "high")
+        os.environ["AGENT_CALL_PARENT"] = "codex:outer"
+        for args, reason in ((self.args("plan"), "reverse_target"),
+                             (self.args("review_plan_cx"), "host_mismatch"),
+                             (self.args("explore", "--effort", "medium"), "effort_policy")):
+            rc, out = self.cli(*args)
+            self.assert_line(out, f"CODEX_CALL=REFUSED reason={reason}", rc, 2)
+        self.assertFalse(self.tmux_log.exists())
+
+    def test_first_turn_models_efforts_and_publish_gate(self):
+        cpath, call, transcript = self.start()
+        begin = self.user(f"AGENT_CALL_ID={call['call_id']}\n任务")
+        report = cpath.parent / "report.md"
+        for model, effort, verdict in (
+            ("claude-haiku-5-5", "high", "PASS"),
+            ("claude-sonnet-5-5", "high", "FAIL reason=model"),
+            ("claude-haiku-5-5", "xhigh", "FAIL reason=effort"),
+            ("claude-haiku-5-5", None, "UNVERIFIED reason=claude_fields"),
+        ):
+            self.write_log(transcript, begin, self.assistant(model, effort, stop=None), self.assistant())
+            rc, out = self.cli("verify", "--call", str(cpath))
+            passed = verdict == "PASS"
+            self.assert_line(out, rf"CLAUDE_CALL={verdict} .*", rc, int(not passed))
+            self.assertEqual(report.exists(), passed)
+            self.assertEqual((report if passed else cc.unverified_report(report)).read_text(), "首轮报告")
+
+    def test_first_turn_waits_for_internal_messages_in_underscored_project(self):
+        self.work = self.work / "claude_work"
+        self.work.mkdir()
+        cpath, call, transcript = self.start()
+        self.assertTrue(transcript.parent.name.endswith("-claude-work"))
+        begin = self.user(f"AGENT_CALL_ID={call['call_id']}", origin={"kind": "human"})
+        provisional = self.assistant(text="阶段报告")
+        notification = self.user("后台任务已结束", origin={"kind": "task-notification"})
+        handback = self.user("子代理交回", origin={"kind": "peer"})
+        collect = ("collect", "--call", str(cpath), "--timeout", "0")
+        self.write_log(transcript, begin, provisional, notification, handback)
+        rc, out = self.cli(*collect)
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+
+        final = self.assistant(text="P2-DONE 最终报告")
+        self.write_log(transcript, begin, provisional, notification, handback, final,
+                       {"type": "system", "subtype": "turn_duration"},
+                       self.user("追问", origin={"kind": "human"}), self.assistant(text="第二轮"))
+        rc, out = self.cli(*collect)
+        self.assert_line(out, r"CLAUDE_CALL=PASS .*", rc, 0)
+        self.assertEqual((cpath.parent / "report.md").read_text(), "P2-DONE 最终报告")
+
+    def test_waits_for_tool_and_async_agent_then_checks_workflow(self):
+        cpath, call, transcript = self.start()
+        begin = self.user(f"AGENT_CALL_ID={call['call_id']}")
+        tool = self.assistant(stop="tool_use", blocks=[{"type": "tool_use", "id": "tool", "name": "Agent"}])
+        result = self.user([{"type": "tool_result", "tool_use_id": "tool"}],
+                           toolUseResult={"status": "async_launched", "agentId": "agent1"})
+        collect = ("collect", "--call", str(cpath), "--timeout", "0")
+        for rows in ((begin, tool, self.assistant()), (begin, tool, result, self.assistant())):
+            self.write_log(transcript, *rows)
+            rc, out = self.cli(*collect)
+            self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+        directory = transcript.with_suffix("")
+        sub = directory / "subagents" / "agent-agent1.jsonl"
+        self.write_log(sub, self.assistant(effort="medium"))
+        pending = sub.parent / "agent-pending.meta.json"
+        for meta in ({}, {"finished": False}):
+            cc.write_json(pending, meta)
+            self.write_log(transcript, begin, self.assistant())
+            rc, out = self.cli(*collect)
+            self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+        pending.unlink()
+        self.write_log(transcript, begin, tool, result, self.assistant())
+        cc.write_json(sub.with_suffix(".meta.json"), {"finished": True, "toolUseId": "tool"})
+        workflow = directory / "workflows" / "wf_test.json"
+        workflow.parent.mkdir()
+        cc.write_json(workflow, {"status": "completed", "defaultModel": "claude-sonnet-5-5",
+                                 "workflowProgress": [{"type": "workflow_agent", "model": "claude-haiku-5-5"}]})
+        rc, out = self.cli(*collect)
+        self.assert_line(out, r"CLAUDE_CALL=FAIL reason=subagent_model .* subagents=1 sub_bad=1 workflows=1", rc, 1)
+        self.write_log(sub, self.assistant())
+        rc, out = self.cli(*collect)
+        self.assert_line(out, r"CLAUDE_CALL=PASS .* subagents=1 sub_bad=0 workflows=1", rc, 0)
+        cc.write_json(workflow, {"status": "completed",
+                                 "workflowProgress": [{"type": "workflow_agent", "model": "claude-sonnet-5-5"}]})
+        rc, out = self.cli(*collect)
+        self.assert_line(out, r"CLAUDE_CALL=FAIL reason=subagent_model .* subagents=1 sub_bad=0 workflows=1", rc, 1)
 
 
 class TestClose(Base):

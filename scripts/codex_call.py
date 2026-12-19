@@ -44,6 +44,7 @@ import subprocess
 import sys
 import time
 import traceback
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
@@ -80,10 +81,11 @@ ROLES: Dict[str, Dict[str, Any]] = {
 POLICY_TO_MECH = {
     "code": "build", "think": "think", "operate": "operate", "run": "operate",
     "cx_explore": "explore", "cx_web": "explore", "research_cx": "research",
-    "review_plan_cx": "review", "review_b": "review", "chat": "chat", "draw_cx": "draw",
+    "review_plan_cx": "review", "chat": "chat", "draw_cx": "draw",
 }
-# 待 P5 探针确认联网配置键。
-RESEARCH_EXTRA_CONFIG: List[str] = []
+RESEARCH_EXTRA_CONFIG = ["-c", 'default_permissions="ro_net"',
+                         "-c", 'permissions.ro_net.extends=":read-only"',
+                         "-c", "permissions.ro_net.network.enabled=true"]
 
 SUBCOMMAND_ROLES: Dict[str, Tuple[str, ...]] = {
     "run": ("review", "think", "explore", "research", "draw", "operate", "build"),
@@ -412,7 +414,7 @@ def check_caller(family: Optional[str]) -> None:
         raise Refused("caller_not_main")
 
 
-def check_args(sub: str, args: argparse.Namespace) -> str:
+def resolve_call_policy(args: argparse.Namespace, host: str) -> str:
     machine = host_check()
     if not args.policy_role:
         raise Refused("policy_role_required")
@@ -422,15 +424,29 @@ def check_args(sub: str, args: argparse.Namespace) -> str:
         raise Refused("policy", "policy_missing")
     try:
         project = policy_sync.project_for(args.cwd) if hasattr(policy_sync, "project_for") else None
-        row = policy_sync.resolve(args.policy_role, machine_key=machine, project=project)
+        row = policy_sync.resolve(args.policy_role, machine_key=machine, project=project or "")
     except policy_sync.PolicyError as e:
         reason = getattr(e, "reason", None) or str(e)
         if reason == "unknown_role":
             raise Refused("unknown_role")
         raise Refused("policy", reason)
-    if row["host"] != "codex":
+    if row["host"] != host:
         raise Refused("host_mismatch")
-    check_caller(row["family"])
+    args.policy = {"version": row["version"], "digest": row["digest"], "role": args.policy_role,
+                   "resolved": {k: row[k] for k in ("host", "family", "effort")},
+                   "project": project, "machine": machine}
+    return row["effort"]
+
+
+def check_effort(args: argparse.Namespace, effort: str) -> None:
+    if args.effort is not None and args.effort != effort:
+        raise Refused("effort_policy")
+
+
+def check_args(sub: str, args: argparse.Namespace) -> str:
+    effort = resolve_call_policy(args, "codex")
+    family = args.policy["resolved"]["family"]
+    check_caller(family)
     require_interactive(sub)
     role = POLICY_TO_MECH.get(args.policy_role)
     if args.role is not None and args.role != role:
@@ -438,14 +454,10 @@ def check_args(sub: str, args: argparse.Namespace) -> str:
     if role not in SUBCOMMAND_ROLES[sub]:
         raise Refused("role_mode")
     args.role = role
-    args.policy = {"version": row["version"], "digest": row["digest"], "role": args.policy_role,
-                   "resolved": {k: row[k] for k in ("host", "family", "effort")},
-                   "project": project, "machine": machine}
-    if args.effort is not None and args.effort != row["effort"]:
-        raise Refused("effort_policy")
-    if args.model is not None and not in_family(args.model, row["family"]):
+    check_effort(args, effort)
+    if args.model is not None and not in_family(args.model, family):
         raise Refused("model_not_in_family")
-    return row["effort"]
+    return effort
 
 
 # ---------------------------------------------------------------- 时间、编号、文件
@@ -1252,10 +1264,10 @@ def exec_argv(model: str, effort: str, sandbox: Optional[str], workdir: str, sch
     argv = [codex_bin(), "exec", "-m", model, "-c", f'model_reasoning_effort="{effort}"']
     if auto:
         argv += ["--approve-for-me"]
+    elif extra_config:
+        argv += ["-c", 'approval_policy="never"', *extra_config]
     elif sandbox is not None:
         argv += ["-c", 'approval_policy="never"', "-s", sandbox]
-    for config in extra_config:
-        argv += ["-c", config]
     argv += ["-C", workdir, "--skip-git-repo-check", "--json"]
     if schema:
         argv += ["--output-schema", schema]
@@ -1923,11 +1935,10 @@ def cmd_tui(args: argparse.Namespace) -> int:
             "export GIT_CONFIG_COUNT=$((n + 1))",
             f"export GIT_COMMITTER_EMAIL={q(build_email(call_id))}",
         ]
+    elif args.role == "research":
+        parts += [q(a) for a in ["-c", 'approval_policy="never"', *RESEARCH_EXTRA_CONFIG]]
     elif spec["sandbox"] is not None:
         parts += ["-c", q('approval_policy="never"'), "-s", q(spec["sandbox"])]
-    if args.role == "research":
-        for config in RESEARCH_EXTRA_CONFIG:
-            parts += ["-c", q(config)]
     parts += ["-C", q(call["workdir"]), f'"$(cat {q(str(out / "prompt.full.md"))})"']
     (out / "tui.sh").write_text("\n".join([
         "#!/bin/bash",
@@ -1948,12 +1959,115 @@ def cmd_tui(args: argparse.Namespace) -> int:
     rc = run_tmux(["new-session", "-d", "-x", "120", "-y", "40", "-s", name,
                    "-e", f"AGENT_CALL_PARENT=codex:{call_id}", f"bash {q(str(out / 'tui.sh'))}"])
     if rc != 0:
+        record_trust(cpath, "FAIL")
         emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} detail=tmux_new_session_rc_{rc}")
         return 1
+    auto_trust(cpath, name, "codex")
     emit(f"CODEX_CALL=STARTED call={call_id} role={args.role} mode=tui session={name} call_json={q(str(cpath))}")
     emit(f"ATTACH: tmux attach -t '={name}'")
     print_term_wall_url()
     return 0
+
+
+def cmd_claude_tui(args: argparse.Namespace) -> int:
+    effort = resolve_call_policy(args, "claude")
+    model = args.policy["resolved"]["family"]
+    if os.environ.get("AGENT_CALL_PARENT", "").startswith("codex:") and model not in ("sonnet", "haiku"):
+        raise Refused("reverse_target")
+    check_effort(args, effort)
+    check_inputs(args)
+    role = args.policy_role
+    call_id = new_call_id(role)
+    session_id = str(uuid.uuid4())
+    name = f"cc-claude-{call_id}"
+    out = Path(args.out) / call_id
+    header = (templates_dir() / "claude_call_header.md").read_text(encoding="utf-8")
+    body = Path(args.prompt).read_text(encoding="utf-8")
+    prompt = f"AGENT_CALL_ID={call_id}\n{header.rstrip()}\n\n{body}"
+    if len(prompt.encode()) > TUI_PROMPT_LIMIT:
+        raise Refused("prompt_too_large", f"bytes={len(prompt.encode())}")
+    out.mkdir(parents=True, exist_ok=False)
+    prompt_path = out / "prompt.full.md"
+    prompt_path.write_text(prompt, encoding="utf-8")
+    cpath = out / "call.json"
+    write_json(cpath, {"host": "claude", "mode": "tui", "call_id": call_id, "role": role,
+                      "session_id": session_id, "cwd": args.cwd, "out_dir": str(out),
+                      "policy": args.policy, "model": model, "effort": effort, "tmux_session": name,
+                      "started_at_et": now_et().isoformat(timespec="seconds"), "turns": [{}]})
+    script = out / "claude.sh"
+    command = shlex.join(["claude", "--session-id", session_id, "--remote-control", call_id,
+                          "-n", call_id, "--model", model, "--effort", effort,
+                          "--permission-mode", "auto"])
+    # 末尾的点避免命令替换吃掉提示词末尾的换行，传参前再去掉它。
+    script.write_text(
+        f"#!/bin/bash\nprompt=\"$(cat {shlex.quote(str(prompt_path))} && printf .)\" || exit $?\n"
+        f'exec {command} "${{prompt%.}}"\n',
+        encoding="utf-8",
+    )
+    rc = run_tmux(["new-session", "-d", "-s", name, "-c", args.cwd,
+                   "-e", f"AGENT_CALL_PARENT=claude:{call_id}", f"bash {shlex.quote(str(script))}"])
+    if rc:
+        record_trust(cpath, "FAIL")
+        emit(f"CLAUDE_CALL=FAIL reason=exit call={call_id} role={role} detail=tmux_new_session_rc_{rc}")
+        return 1
+    auto_trust(cpath, name, "claude")
+    emit(f"CLAUDE_CALL=STARTED call={call_id} role={role} mode=tui session={name} call_json={shlex.quote(str(cpath))}")
+    emit(f"ATTACH: tmux attach -t '={name}'")
+    print_term_wall_url()
+    return 0
+
+
+def record_trust(cpath: Path, status: str, seen: bool = False, pressed_at: Optional[str] = None) -> None:
+    update_call(cpath, lambda c: c.update(trust_auto={"seen": seen, "pressed_at": pressed_at,
+                                                     "ok": status != "FAIL"}))
+    emit(f"TRUST_AUTO={status}")
+
+
+def capture_trust_pane(target: str) -> Optional[str]:
+    try:
+        result = subprocess.run([tmux_bin(), "capture-pane", "-p", "-t", target],
+                                capture_output=True, text=True)
+    except OSError:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def auto_trust(cpath: Path, name: str, host: str) -> None:
+    target = f"{name}:"
+    marker = "Yes, I trust this folder" if host == "claude" else "Trust and continue"
+    ready = r"(?m)^\s*❯" if host == "claude" else r"(?m)Ask Codex|^\s*[•›]\s+\S"
+    for attempt in range(30):
+        if attempt:
+            time.sleep(1)
+        pane = capture_trust_pane(target)
+        if pane is None:
+            record_trust(cpath, "FAIL")
+            return
+        if marker in pane:
+            break
+        if re.search(ready, pane):
+            record_trust(cpath, "SKIP")
+            return
+    else:
+        record_trust(cpath, "SKIP")
+        return
+
+    if host == "claude":
+        if run_tmux(["send-keys", "-t", target, "Down"]):
+            record_trust(cpath, "FAIL", seen=True)
+            return
+        time.sleep(0.5)
+    pressed_at = now_et().isoformat(timespec="seconds")
+    if run_tmux(["send-keys", "-t", target, "Enter"]) == 0:
+        for _ in range(5):
+            time.sleep(1)
+            pane = capture_trust_pane(target)
+            if pane is None:
+                break
+            if marker not in pane:
+                record_trust(cpath, "PASS", seen=True, pressed_at=pressed_at)
+                return
+    record_trust(cpath, "FAIL", seen=True, pressed_at=pressed_at)
 
 
 def print_term_wall_url() -> None:
@@ -1962,8 +2076,9 @@ def print_term_wall_url() -> None:
         emit("TERM_WALL=WARN reason=missing")
         return
     try:
-        result = subprocess.run([str(script), "--print-url"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
+        result = subprocess.run([str(script), "--print-url"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
         emit("TERM_WALL=WARN reason=exit")
         return
     if result.returncode:
@@ -1997,8 +2112,173 @@ def _persisted_exit(cpath: Path) -> Optional[int]:
         return read_json(cpath).get("exit_code")
 
 
+def claude_jsonl(path: Path) -> List[dict]:
+    try:
+        data = path.read_bytes()
+        if data and not data.endswith(b"\n"):
+            return []
+        return [json.loads(line) for line in data.splitlines() if line]
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def claude_blocks(record: dict) -> List[dict]:
+    content = record.get("message", {}).get("content")
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return content if isinstance(content, list) else []
+
+
+def claude_text(blocks: List[dict]) -> str:
+    return "\n".join(block["text"] for block in blocks if block.get("type") == "text")
+
+
+def claude_model_matches(model: Any, family: str) -> bool:
+    return isinstance(model, str) and (model == family or model.startswith(f"claude-{family}-"))
+
+
+def claude_effort(record: dict) -> Optional[str]:
+    return record.get("effort") or (record.get("output_config") or {}).get("effort")
+
+
+def claude_first_turn(records: List[dict], call_id: str) -> List[dict]:
+    start = None
+    for index, record in enumerate(records):
+        if (record.get("type") != "user" or record.get("isMeta") or record.get("isSidechain")
+                or record.get("queueTranscriptOnly")):
+            continue
+        origin = record.get("origin")
+        if origin is not None and origin.get("kind") != "human":
+            continue
+        blocks = claude_blocks(record)
+        if any(block.get("type") == "tool_result" for block in blocks):
+            continue
+        text = claude_text(blocks)
+        if not text.strip():
+            continue
+        if start is not None:
+            return records[start:index]
+        if text.splitlines()[0] != f"AGENT_CALL_ID={call_id}":
+            return []
+        start = index + 1
+    return records[start:] if start is not None else []
+
+
+def claude_turn_result(path: Path, call: dict) -> Optional[Tuple[str, str, str, dict]]:
+    records = claude_jsonl(path)
+    turn = claude_first_turn(records, call["call_id"])
+    assistant = [r for r in turn if r.get("type") == "assistant" and not r.get("isSidechain")]
+    # 计时和路由等记账记录可跟在回复后面，后到的通知或交回仍属于本轮。
+    messages = [r for r in turn if r.get("type") in ("user", "assistant")]
+    if (not assistant or messages[-1] is not assistant[-1]
+            or assistant[-1]["message"].get("stop_reason") != "end_turn"):
+        return None
+    # 日志把 thinking 和文本分开写，两条都可能带 end_turn。
+    report = next((text for r in reversed(assistant) if (text := claude_text(claude_blocks(r)))), "")
+    if not claude_text(claude_blocks(assistant[-1])) and not any(
+            r.get("subtype") == "turn_duration" for r in turn):
+        return None
+
+    tools = {b["id"] for r in assistant for b in claude_blocks(r) if b.get("type") == "tool_use"}
+    completed = {b["tool_use_id"] for r in turn if r.get("type") == "user"
+                 for b in claude_blocks(r) if b.get("type") == "tool_result"}
+    if tools - completed:
+        return None
+    launched = [r["toolUseResult"] for r in turn if isinstance(r.get("toolUseResult"), dict)]
+    base = path.with_suffix("")
+    workflow_dir = base / "workflows"
+    sub_dir = base / "subagents"
+    try:
+        sub_meta = {p: read_json(p) for p in sub_dir.glob("*.meta.json")}
+    except (FileNotFoundError, ValueError):
+        return None
+    if any(meta.get("finished") is not True for meta in sub_meta.values()):
+        return None
+    for result in launched:
+        if result.get("status") != "async_launched":
+            continue
+        if result.get("agentId"):
+            agent = sub_dir / f"agent-{result['agentId']}"
+            if agent.with_suffix(".meta.json") not in sub_meta or not read_text(agent.with_suffix(".jsonl")):
+                return None
+        elif result.get("runId") and not (workflow_dir / f"{result['runId']}.json").is_file():
+            return None
+
+    # 正式样本中元数据的 toolUseId 和 Workflow 的 runId 用于排除后续轮次。
+    first_runs = {r["runId"] for r in launched if r.get("runId")}
+    later_runs = {r["toolUseResult"].get("runId") for r in records
+                  if isinstance(r.get("toolUseResult"), dict)} - first_runs
+    workflows = [read_json(p) for p in sorted(workflow_dir.glob("*.json")) if p.stem not in later_runs]
+    if any(w.get("status") in ("running", "pending") for w in workflows):
+        return None
+    sub_count = sub_bad = 0
+    for p in sorted(sub_dir.glob("*.jsonl")):
+        meta = sub_meta.get(p.with_suffix(".meta.json"), {})
+        if meta.get("toolUseId") and meta["toolUseId"] not in tools:
+            continue
+        sub_count += 1
+        rows = [r for r in claude_jsonl(p) if r.get("type") == "assistant"]
+        if not rows or any(not claude_model_matches(r["message"].get("model"), "haiku")
+                           or claude_effort(r) != "high" for r in rows):
+            sub_bad += 1
+    workflow_bad = any(not claude_model_matches(agent.get("model"), "haiku")
+                       for w in workflows for agent in w.get("workflowProgress", [])
+                       if agent.get("type") == "workflow_agent")
+
+    policy = call["policy"]["resolved"]
+    stats = {"model": assistant[-1]["message"].get("model") or "-", "effort": claude_effort(assistant[-1]) or "-",
+             "subagents": sub_count, "sub_bad": sub_bad, "workflows": len(workflows)}
+    if any(not claude_model_matches(r["message"].get("model"), policy["family"]) for r in assistant):
+        return "FAIL", "model", report, stats
+    efforts = [claude_effort(r) for r in assistant]
+    if any(e is not None and e != policy["effort"] for e in efforts):
+        return "FAIL", "effort", report, stats
+    if sub_bad or workflow_bad:
+        return "FAIL", "subagent_model", report, stats
+    if None in efforts:
+        return "UNVERIFIED", "claude_fields", report, stats
+    return "PASS", "", report, stats
+
+
+def verify_claude(cpath: Path, call: dict, timeout: Optional[float] = None) -> int:
+    session = call["session_id"]
+    call_id = call["call_id"]
+    project = re.sub(r"[^A-Za-z0-9]", "-", call["cwd"])
+    path = Path.home() / ".claude" / "projects" / project / f"{session}.jsonl"
+    deadline = time.monotonic() + (timeout or 0)
+    while (result := claude_turn_result(path, call)) is None:
+        if time.monotonic() >= deadline:
+            if timeout is not None:
+                emit(f"CODEX_COLLECT=FAIL reason=timeout call={call_id}")
+            else:
+                emit(f"CLAUDE_CALL=UNVERIFIED reason=claude_fields call={call_id} role={call['role']} "
+                     f"model=- effort=- session={session} subagents=0 sub_bad=0 workflows=0")
+            return 1
+        time.sleep(min(poll_interval() or 0.05, max(0, deadline - time.monotonic())))
+
+    verdict, reason, text, stats = result
+    report = cpath.parent / "report.md"
+    raw = unverified_report(report)
+    with call_lock(cpath):
+        saved = read_json(cpath)
+        publish, stale = (report, raw) if verdict == "PASS" else (raw, report)
+        stale.unlink(missing_ok=True)
+        publish.write_text(text, encoding="utf-8")
+        saved["turns"][0].update(verdict=verdict, reason=reason, **stats)
+        write_json(cpath, saved)
+    if timeout is not None:
+        emit(f"CODEX_COLLECT=PASS call={call_id} session={session}")
+    why = f" reason={reason}" if reason else ""
+    emit(f"CLAUDE_CALL={verdict}{why} call={call_id} role={call['role']} model={stats['model']} "
+         f"effort={stats['effort']} session={session} subagents={stats['subagents']} "
+         f"sub_bad={stats['sub_bad']} workflows={stats['workflows']}")
+    return 0 if verdict == "PASS" else 1
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
     cpath, call = load_call(args.call)
+    if call.get("host") == "claude":
+        return verify_claude(cpath, call, args.timeout)
     call_id = call["call_id"]
     role = call.get("role", "-")
     root = Path(call["sessions_root"])
@@ -2266,6 +2546,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             raise Refused("bad_args", f"turn={args.turn}")
         if idx < 0:
             raise Refused("bad_args", f"turn={idx}")
+        if call.get("host") == "claude" and idx == 0:
+            return verify_claude(cpath, call)
         turns = call.get("turns") or []
         if idx >= len(turns):
             emit(f"CODEX_CALL=UNVERIFIED reason=no_turn call={call.get('call_id')}")
@@ -2390,6 +2672,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--send-task", action="store_true",
                    help="仅 operate：本任务即主会话下达的、带用户已确认终稿的发送任务")
 
+    p = sub.add_parser("claude-tui", help="在 tmux 启动 Claude 交互会话")
+    p.add_argument("--as", dest="policy_role", help="分工表角色（必填）")
+    p.add_argument("--prompt", required=True)
+    p.add_argument("--cwd", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--effort")
+
     p = sub.add_parser("collect", help="绑定交互界面或 --detach 的调用并取结果")
     p.add_argument("--call", required=True)
     p.add_argument("--timeout", type=nonneg_float, default=1800.0)
@@ -2438,7 +2727,8 @@ def absolutize(args: argparse.Namespace) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    handlers = {"models": cmd_models, "run": cmd_run, "tui": cmd_tui, "collect": cmd_collect,
+    handlers = {"models": cmd_models, "run": cmd_run, "tui": cmd_tui, "claude-tui": cmd_claude_tui,
+                "collect": cmd_collect,
                 "resume": cmd_resume, "verify": cmd_verify, "close": cmd_close, "record-exit": cmd_record_exit}
     try:
         args = build_parser().parse_args(argv)
