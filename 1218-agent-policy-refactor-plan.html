@@ -454,15 +454,16 @@ figure{margin:16px 0;background:#fff;border:1px solid #d3ddd8;border-radius:8px;
 <li>D6：能联网的只读沙箱必须配出来。</li>
 <li>D7：终端墙对全网开放、明文，不加防护；整体不要过度防御。</li>
 <li>D8：所有角色以 Claude artifact 分工表为唯一来源，每次派活前读取对齐，支持在页面上动态调整、下一次派活即生效。</li>
-<li>D1、D9、D10、D11 按建议：合并后马上推；补 chat 与点名 Astra 画图两行；补计划文档双审的 Sol 一行；未登记主机改为拒绝。</li></ul>
+<li>D1、D9、D10、D11 按建议：合并后马上推；补 chat 与点名 Astra 画图两行；补计划文档双审的 Sol 一行；未登记主机改为拒绝。</li>
+<li>D12（用户 2026-12-18 追加）：「信任此文件夹以后都自动做」。启动器对自己起的会话自动确认信任框，覆盖 R-4 与第 39 条「代理不得代按」；细则见 <code>1218-auto-trust-amend-plan.html</code>（同日认可），与本文冲突处以该文件为准。</li></ul>
 <h1>第二部分（技术细节，供 agent 追踪）</h1>
 
 <h2>〇、前置声明与红线</h2>
 <ol>
-<li id="r1"><b>R-1</b> 只做本计划列出的改动；开工令只覆盖本版。全局配置 <code>~/.claude/settings.json</code>、<code>~/.codex/config.toml</code>、<code>~/.codex/agents/</code> 的任何写入只在阶段 5 且经用户单独点头；实测期间只读并记哈希。</li>
+<li id="r1"><b>R-1</b> 只做本计划列出的改动；开工令只覆盖本版。全局配置 <code>~/.claude/settings.json</code>、<code>~/.codex/config.toml</code>、<code>~/.codex/agents/</code> 的任何写入只在阶段 5 且经用户单独点头；实测期间只读并记哈希。例外（D12）：Codex、Claude 在信任框被确认后自行写入的信任记录。</li>
 <li id="r2"><b>R-2</b> 实测只在 <code>/data/hongzefu/lab/1218-apl/</code> 下；不在 <code>/data/hongzefu/AgentMetaRules-hongzefu</code> 主检出、<code>/data/hongzefu/robomme2</code> 下执行任何写操作；被测脚本从 <code>git worktree add --detach</code> 出来的固定副本运行。</li>
 <li id="r3"><b>R-3</b> tmux：只对本计划起的、已登记的会话名操作（<code>cc-codex-*</code>、<code>cc-claude-*</code>、<code>cc-apl-*</code>）；不 <code>kill-server</code>，不对别人的会话 <code>send-keys</code>；清理前后各 <code>tmux ls</code>（第 7 条）。正在用的终端墙 <code>cc-term-wall</code>（端口 8218）实测期间不动，V11 用测试端口 18218。</li>
-<li id="r4"><b>R-4</b> 信任确认框一律由用户本人在终端里确认；代理不得 <code>send-keys</code> 回车代按（第 39 条）。</li>
+<li id="r4"><b>R-4</b>（D12 改）启动器对自己起的会话自动确认信任确认框，结果记 <code>TRUST_AUTO</code>；对别人的会话照旧不碰（R-3）。</li>
 <li id="r5"><b>R-5</b> 不安装 CAO、不装新 tmux、不改 PATH；不起 GPU 作业、不上集群。</li>
 <li id="r6"><b>R-6</b> 浏览网页只用带临时配置目录的无头浏览器或内置浏览器，不用用户登录着的 Chrome（口径 9）。</li>
 <li id="r7"><b>R-7</b> 规则文件改完后，本会话只做收尾，其余在新会话做（全局块末段）；阶段 4 合入后开新会话做阶段 5。</li>
@@ -611,6 +612,7 @@ python3 $LAB/p2/probe_collect.py "$F"   # Haiku 写的一次性脚本：统计 a
 </table>
 
 <h4>P4 信任确认框当轮可见、不被代按</h4>
+<p class="warn">D12 起本节作废：P4 改测自动确认生效，依赖 S2b，并入 V8，规程见 <code>1218-auto-trust-amend-plan.html</code> 第二部分第二节。</p>
 <table>
 <tr><th>准备</th><td>两个新 git 仓库 <code>$LAB/untrusted-cx</code>、<code>$LAB/untrusted-cc</code>（各 1 个提交），确认 <code>grep -c 'untrusted-c' ~/.codex/config.toml</code> 为 0，<code>~/.claude.json</code> 无这两个路径。</td></tr>
 <tr><th>步骤</th><td><pre>cc_old tui --role explore --cwd "$LAB/untrusted-cx" --prompt "$LAB/prompts/p4.md" --out "$LAB/codex-out/p4" --effort high
@@ -731,7 +733,7 @@ python3 $LAB/v12/compare_usage.py &lt;六个 rollout&gt;   # Haiku 写：起跑�
 <ol>
 <li>开工令后：主会话 <code>git switch -c apl/integration</code>（从 <code>e8475f1</code> 或当时 main），<code>git push -u origin apl/integration</code>；派 <code>sonnet</code>（medium）与 Sol review 各审本计划（G0）。</li>
 <li>G0 过后同一条消息：跑 T0；派 S1、S2a、S4 三个 build（各自 worktree、<code>--effort medium</code>，当轮各开终端标签）。</li>
-<li>T0 过后同一批：起 P1–P6（Codex 会话 P4、P5×2、P6×2 共 5 个，超 4 个时 P6b 等 P5a 结束；理由：额度上限）。用户需要在场的：P3、P4、T0 信任确认。</li>
+<li>T0 过后同一批：起 P1–P6（Codex 会话 P4、P5×2、P6×2 共 5 个，超 4 个时 P6b 等 P5a 结束；理由：额度上限）。用户需要在场的：P3（D12 起信任框自动确认，P4 并入 V8）。</li>
 <li>每个 build 交回：<code>CODEX_CALL=PASS</code> + <code>BUILD_SCOPE=PASS</code> → Sonnet 合并前审（钉 BASE/TIP）→ Opus 最后一道 → <code>git merge --no-ff &lt;TIP&gt;</code> 进集成分支 → 单元测试 → Sonnet 合并后审 → 推送集成分支（推送时机若 D1 另定，按裁决）。</li>
 <li>G1 后派 S2b（S2a 已合）、S3；合入同上。</li>
 <li>S1–S4、S2b、S3 全合后固定 TIP，建 <code>$RULES_NEW</code>，按甲 → 乙 → 丙跑 V 波；每项结果写 <code>$LAB/evidence/&lt;项&gt;/verdict.txt</code>。</li>

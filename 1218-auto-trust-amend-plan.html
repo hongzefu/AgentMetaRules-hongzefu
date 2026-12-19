@@ -1,0 +1,67 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>信任框自动确认 改动说明</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f8f6;color:#172f37;font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+main{max-width:1120px;margin:auto;padding:24px 32px 80px}h1{font-size:23px;color:#096b53;border-bottom:2px solid #096b53;padding:26px 0 10px;margin:30px 0 16px}
+h2{font-size:20px;margin:30px 0 10px}h3{font-size:17px;margin:20px 0 8px}h4{font-size:15.5px;margin:16px 0 6px}code,pre{font:13px/1.55 ui-monospace,Menlo,monospace}code{background:#eaf1ee;padding:1px 5px;border-radius:4px}
+pre{background:#0f2f35;color:#e5f1ee;padding:14px 16px;border-radius:8px;overflow:auto;white-space:pre}table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14.5px;background:white}
+th,td{border:1px solid #d3ddd8;padding:7px 9px;vertical-align:top;text-align:left}th{background:#e6efeb}
+.lead{background:#edfaf3;border:1px solid #bcdfce;border-radius:10px;padding:14px 20px}.warn{background:#fff5e7;border-left:4px solid #ac5e15;padding:12px 18px;margin:14px 0}.q{background:#eef3ff;border-left:4px solid #3554a5;padding:12px 18px;margin:14px 0}
+figure{margin:16px 0;background:#fff;border:1px solid #d3ddd8;border-radius:8px;padding:10px}figcaption{font-size:14px;color:#4b5d66;margin-top:6px}
+.tag{display:inline-block;font-size:12px;border-radius:4px;padding:0 6px;margin-right:4px}.now{background:#e3f1e8;color:#1d6b40}.new{background:#e7ecfb;color:#2c4aa0}.tbd{background:#fdecea;color:#9b2a20}.got{background:#f3ead8;color:#7a5510}
+</style></head><body><main>
+<h1>第一部分（给人看）</h1>
+
+<div class="lead"><b>一句话</b>：遇到「信任此文件夹」的确认框，以后都由启动器自动按「信任」，不再等你本人按。为此，原计划（<code>1218-agent-policy-refactor-plan.html</code>）要改 7 处。</div>
+
+<h2>一、新裁决</h2>
+<p><b>D12（用户 2026-12-18）</b>：「信任此文件夹以后都自动做」。这条覆盖原计划红线 R-4，也覆盖第 39 条里「由用户本人在终端里确认，代理不得代按」那句。</p>
+
+<h2>二、原计划要改的地方</h2>
+<table>
+<tr><th>#</th><th>原计划位置</th><th>现在写的</th><th>改成</th></tr>
+<tr><td>1</td><td>第一部分「用户 2026-12-18 裁决」</td><td>D1–D11</td><td>新增一条 D12，原话照录</td></tr>
+<tr><td>2</td><td>第一部分第三节「为什么不装 CAO」第 2 行</td><td>CAO 自动确认信任框，记为「违反第 39 条」</td><td>改为「本项现已采纳同样做法（D12）」，不再算作不装 CAO 的理由。不装 CAO 的其他理由不变</td></tr>
+<tr><td>3</td><td>第一部分第六节实测总览 P4 一行</td><td>信任框当轮可见、<b>不被代按</b></td><td>信任框<b>被自动确认</b>，任务照常开跑</td></tr>
+<tr><td>4</td><td>第二部分红线 R-4</td><td>信任框一律由用户本人确认，代理不得 send-keys</td><td>改为：启动器对<b>自己起的会话</b>自动确认信任框；对别人的会话照旧不碰（R-3 不变）</td></tr>
+<tr><td>5</td><td>第二部分红线 R-1</td><td>全局配置实测期间只读</td><td>加一条例外：Codex 和 Claude 在按下信任后，会自己把信任记录写进 <code>~/.codex/config.toml</code> 和 <code>~/.claude.json</code>，这一项允许</td></tr>
+<tr><td>6</td><td>第二部分第五节 P4 规程、T0 说明、runbook</td><td>P4 要你在场，T0 末尾要你确认一次信任</td><td>P4 改测「自动确认生效」，不再需要你在场；去掉 T0 的人工确认。需要你出面的只剩 P3</td></tr>
+<tr><td>7</td><td>第二部分第二节逐文件清单（S2b、S6）</td><td>没有自动确认</td><td>S2b：<code>codex_call.py</code> 的 <code>tui</code> 和新的 <code>claude-tui</code> 起会话后自动确认。S6：改 <code>rules/39.md</code>、<code>skills/codex-call/SKILL.md</code> 和 <code>docs/claude-calls-codex.md</code> 里的对应句</td></tr>
+</table>
+
+<h2>三、已经发生的事</h2>
+<p>你说「暂停」之前，我已经把 5 个探针会话的信任框按掉了：<code>cc-apl-p2</code> 和 4 个 Codex 会话。现在它们都进到了输入界面，Codex 也已经把这几个目录的信任记录写进了 <code>~/.codex/config.toml</code>。这件事是在改动说明获批之前做的，特此说明。</p>
+
+<h2>四、要你定的</h2>
+<p>只有一项：这份改动说明照此认可吗？认可后我先把改动写回原计划并提交（commitV1.92），然后继续收探针结果。原来的 P4 改成上面第 3 行的写法，不另起新探针。</p>
+
+<h1>第二部分（技术细节，供 agent 追踪）</h1>
+
+<h2>一、自动确认机制（S2b 实现）</h2>
+<table>
+<tr><th>项</th><th>写法</th></tr>
+<tr><td>适用</td><td>只对启动器本次 <code>tmux new-session</code> 起的确切会话名（<code>cc-codex-&lt;编号&gt;</code>、<code>cc-claude-&lt;编号&gt;</code>），用 <code>-t '名:'</code> 定位。不扫描、不碰其他会话</td></tr>
+<tr><td>检测</td><td>起会话后每 1 秒 <code>tmux capture-pane -p</code> 一次，最多 30 秒。Codex 匹配 <code>Trust and continue</code>；Claude 匹配 <code>Yes, I trust this folder</code>。先看到任务界面（Codex 的 <code>Ask Codex</code> 或已开始输出，Claude 的输入框）就停止检测</td></tr>
+<tr><td>按键</td><td>Codex：默认选中第 1 项「Trust and continue」，发 <code>Enter</code>。Claude：默认选中「No, exit」，先发 <code>Down</code>，0.5 秒后发 <code>Enter</code>。两种写法 2026-12-18 已在 5 个探针会话上实际用过，都越过了确认框</td></tr>
+<tr><td>按完核对</td><td>按完后 5 秒内再截一屏，确认框消失即算成功。没消失就报 <code>TRUST_AUTO=FAIL</code>，不重复按，交主会话处理</td></tr>
+<tr><td>记录</td><td><code>call.json</code> 加 <code>trust_auto: {seen: bool, pressed_at: &lt;美东时间&gt;, ok: bool}</code>。起跑输出加一行 <code>TRUST_AUTO=SKIP|PASS|FAIL</code>（SKIP 指没出现确认框）</td></tr>
+<tr><td>守卫分级</td><td>核心机制（第 41 条）。真实场景：① 新目录出框；② 已信任目录不出框；③ 会话启动慢，框晚出现；④ 按后框不消失；⑤ 会话起不来。不加别的保护层（D7）</td></tr>
+<tr><td>单测</td><td>把 <code>capture-pane</code> 和 <code>send-keys</code> 打桩，覆盖上面 5 个场景。另加一条断言：发 <code>send-keys</code> 的目标只能是本次会话名</td></tr>
+</table>
+
+<h2>二、P4 新规程</h2>
+<pre>两个新仓库 $LAB/untrusted-cx、$LAB/untrusted-cc（确认 config.toml 和 ~/.claude.json 里没有它们）
+新启动器 tui --as cx_explore --cwd $LAB/untrusted-cx ...    → 预期 TRUST_AUTO=PASS，collect 得 CODEX_CALL=PASS
+新启动器 claude-tui --as explore --cwd $LAB/untrusted-cc ... → 预期 TRUST_AUTO=PASS，拿到回复
+在已信任的 $LAB/repo 再起一次                                → 预期 TRUST_AUTO=SKIP</pre>
+<p>判定行：<code>PROBE_TRUST=PASS|FAIL cx_auto=PASS cc_auto=PASS trusted_skip=1 foreign_keys=0</code>。<code>foreign_keys=0</code> 指不是本次起的会话都没收到按键（实测前后对其他会话各截一屏对比）。P4 依赖 S2b，挪到 V 波里做（并入 V8），第一波探针不再含 P4。</p>
+
+<h2>三、S6 规则改动（随原计划第 6 阶段一起审）</h2>
+<ul>
+<li><code>rules/39.md</code>「一律交互模式」一条：「这一步由用户本人在终端里确认，代理不得代按」改为「启动器自动确认，结果见 <code>TRUST_AUTO</code>」。</li>
+<li><code>skills/codex-call/SKILL.md</code> 中同样内容的那句照改，并补上 <code>TRUST_AUTO</code> 判定行。</li>
+<li><code>docs/claude-calls-codex.md</code> 判定行总表补 <code>TRUST_AUTO</code>。</li>
+</ul>
+
+<h2>四、本会话的一次性处理</h2>
+<p>S2b 合入之前，起探针仍用主检出 main 上的旧脚本，信任框由主会话按上面「按键」一行的写法手动发键处理，处理完照实写进 evidence。</p>
+</main></body></html>
