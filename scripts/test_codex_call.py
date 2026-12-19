@@ -32,15 +32,40 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import codex_call as cc  # noqa: E402
+import policy_sync  # noqa: E402
 
 SAMPLES = HERE / "testdata" / "codex_rollouts"
 SCRIPT = HERE / "codex_call.py"
 PRINT_TERM_WALL_URL = cc.print_term_wall_url
 POLICY_ROLE = {"review": "review_plan_cx", "build": "code", "explore": "cx_explore", "draw": "draw_cx",
                "research": "research_cx"}
+DEFAULT_POLICY_PATH = HERE.parent / "policy" / "model-policy.json"
+
+
+@pytest.mark.parametrize("policy_role", sorted(policy_sync.load_policy(DEFAULT_POLICY_PATH)["layers"]["default"]))
+def test_tui_accepts_each_policy_role_on_codex(policy_role, tmp_path, monkeypatch):
+    repo = tmp_path / "RoboMME-2-v3"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    model = "codex:luna" if policy_role in {"cx_explore", "cx_web", "explore", "research_web"} else "codex:sol"
+    effort = "high" if policy_role in policy_sync.HIGH_ROLES else "medium"
+    policy = policy_sync.load_policy(DEFAULT_POLICY_PATH)
+    policy["layers"]["projects"]["robomme2"][policy_role] = {"m": model, "e": effort}
+    policy_path = tmp_path / "model-policy.json"
+    policy_path.write_text(json.dumps(policy), encoding="utf-8")
+    monkeypatch.setenv("AGENT_POLICY_FILE", str(policy_path))
+    monkeypatch.delenv("AGENT_CALL_PARENT", raising=False)
+    monkeypatch.setattr(cc, "host_check", lambda: "test-machine")
+    args = cc.build_parser().parse_args([
+        "tui", "--as", policy_role, "--cwd", str(repo), "--prompt", "x", "--out", "y",
+    ])
+
+    assert cc.check_args("tui", args) == effort
+    assert args.policy["resolved"]["host"] == "codex"
 
 
 class StubPolicyError(Exception):
@@ -203,7 +228,7 @@ if log:
 if args[:1] == ["has-session"]:
     sys.exit(0 if os.path.exists(os.environ.get("FAKE_TMUX_ALIVE_FILE", "/nonexistent")) else 1)
 if args[:1] == ["capture-pane"]:
-    print("Ask Codex\n❯")
+    print("  GPT-6-Luna high · /x\n❯")
 sys.exit(int(os.environ.get("FAKE_TMUX_RC", "0")))
 '''
 
@@ -1738,6 +1763,8 @@ class TestPostMerge(Base):
 
 
 class TestTrustAuto(Base):
+    CODEX_STARTUP = "› Ask Codex to do anything\n? for shortcuts"
+
     def check_trust(self, host, panes, expected, keys=()):
         name = f"cc-{host}-explore-1218200432-12c3"
         path = self.tmp / "call.json"
@@ -1773,10 +1800,22 @@ class TestTrustAuto(Base):
         self.check_trust("claude", ["Yes, I trust this folder", "❯"], "PASS", ["Down", "Enter"])
 
     def test_already_trusted(self):
-        self.check_trust("codex", ["Ask Codex"], "SKIP")
+        for ready in ("esc to interrupt\n  GPT-6-Luna high · /x",
+                      "esc to interrupt", "  GPT-6-Luna high · /x"):
+            with self.subTest(ready=ready):
+                self.check_trust("codex", [self.CODEX_STARTUP, ready], "SKIP")
 
     def test_slow_start(self):
         self.check_trust("codex", ["", "", "Trust and continue", "• 正在读取"], "PASS", ["Enter"])
+
+    def test_codex_startup_lines_before_trust_prompt(self):
+        self.check_trust(
+            "codex",
+            [self.CODEX_STARTUP, self.CODEX_STARTUP, "Trust this folder?\n› 1. Trust and continue",
+             "› Ask Codex to do anything"],
+            "PASS",
+            ["Enter"],
+        )
 
     def test_prompt_does_not_disappear(self):
         self.check_trust("codex", ["Trust and continue"] * 6, "FAIL", ["Enter"])
@@ -1850,7 +1889,7 @@ class TestClaude(Base):
         body = "中文 \" ' $(false)\n".encode()
         body = body + b"x" * (50 * 1024 - len(body) - 2) + b"\n\n"
         self.prompt.write_bytes(body)
-        cpath, _, _ = self.start()
+        cpath, call, _ = self.start()
         args = json.loads(self.tmux_log.read_text().splitlines()[0])
         script = cpath.parent / "claude.sh"
         prompt = cpath.parent / "prompt.full.md"
@@ -1883,7 +1922,8 @@ class TestClaude(Base):
             self.assertTrue(received.is_file(), "Claude 桩未收到提示词")
             self.assertEqual(received.read_bytes(), prompt.read_bytes())
         finally:
-            subprocess.run([*tmux, "kill-server"], env=env, capture_output=True, timeout=5)
+            subprocess.run([*tmux, "kill-session", "-t", f"={call['tmux_session']}"],
+                           env=env, capture_output=True, timeout=5)
 
     def test_launch_refusals(self):
         self.policy_rows["plan"] = ("claude", "opus", "high")
@@ -1933,6 +1973,32 @@ class TestClaude(Base):
         rc, out = self.cli(*collect)
         self.assert_line(out, r"CLAUDE_CALL=PASS .*", rc, 0)
         self.assertEqual((cpath.parent / "report.md").read_text(), "P2-DONE 最终报告")
+
+    def completed_turn_with_notifications(self):
+        _, call, transcript = self.start()
+        begin = self.user(f"AGENT_CALL_ID={call['call_id']}\n任务", origin={"kind": "human"})
+        handback = self.user("Haiku 子代理交回", origin={"kind": "peer"})
+        final = self.assistant(text="最终答复")
+        duration = {"type": "system", "subtype": "turn_duration"}
+        reminder = self.user([
+            {"type": "text", "text": "<system-reminder>\ntools-used-before-summary\n</system-reminder>"},
+        ])
+        notification = self.user("子代理已完成", origin={"kind": "task-notification"})
+        rows = (begin, handback, final, duration, reminder, notification, {"type": "data-flow-records"})
+        return call, transcript, rows
+
+    def test_turn_result_accepts_notifications_after_turn_duration(self):
+        call, transcript, rows = self.completed_turn_with_notifications()
+        self.write_log(transcript, *rows)
+        self.assertEqual(cc.claude_first_turn(list(rows), call["call_id"]), list(rows[1:]))
+        result = cc.claude_turn_result(transcript, call)
+        self.assertIsNotNone(result)
+        self.assertEqual(result[:3], ("PASS", "", "最终答复"))
+
+    def test_turn_result_waits_for_assistant_after_notification(self):
+        call, transcript, rows = self.completed_turn_with_notifications()
+        self.write_log(transcript, *rows, self.assistant(text="处理通知中", stop=None))
+        self.assertIsNone(cc.claude_turn_result(transcript, call))
 
     def test_waits_for_tool_and_async_agent_then_checks_workflow(self):
         cpath, call, transcript = self.start()
