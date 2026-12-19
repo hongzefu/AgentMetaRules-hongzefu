@@ -2145,20 +2145,27 @@ def claude_effort(record: dict) -> Optional[str]:
     return record.get("effort") or (record.get("output_config") or {}).get("effort")
 
 
+def claude_system_reminder(blocks: List[dict]) -> bool:
+    return all(block.get("type") == "text" for block in blocks) and re.fullmatch(
+        r"<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>",
+        claude_text(blocks).strip(), re.DOTALL,
+    ) is not None
+
+
 def claude_first_turn(records: List[dict], call_id: str) -> List[dict]:
     start = None
     for index, record in enumerate(records):
         if (record.get("type") != "user" or record.get("isMeta") or record.get("isSidechain")
                 or record.get("queueTranscriptOnly")):
             continue
-        origin = record.get("origin")
-        if origin is not None and origin.get("kind") != "human":
+        kind = (record.get("origin") or {}).get("kind")
+        if kind not in (None, "human"):
             continue
         blocks = claude_blocks(record)
         if any(block.get("type") == "tool_result" for block in blocks):
             continue
         text = claude_text(blocks)
-        if not text.strip():
+        if not text.strip() or (kind is None and claude_system_reminder(blocks)):
             continue
         if start is not None:
             return records[start:index]
@@ -2172,11 +2179,23 @@ def claude_turn_result(path: Path, call: dict) -> Optional[Tuple[str, str, str, 
     records = claude_jsonl(path)
     turn = claude_first_turn(records, call["call_id"])
     assistant = [r for r in turn if r.get("type") == "assistant" and not r.get("isSidechain")]
-    # 计时和路由等记账记录可跟在回复后面，后到的通知或交回仍属于本轮。
     messages = [r for r in turn if r.get("type") in ("user", "assistant")]
-    if (not assistant or messages[-1] is not assistant[-1]
-            or assistant[-1]["message"].get("stop_reason") != "end_turn"):
+    if not assistant or assistant[-1]["message"].get("stop_reason") != "end_turn":
         return None
+    if messages[-1] is not assistant[-1]:
+        final_index = next(i for i, record in enumerate(turn) if record is assistant[-1])
+        duration = turn[final_index + 1]
+        if duration.get("type") != "system" or duration.get("subtype") != "turn_duration":
+            return None
+        # 计时落盘后，未触发新回复的通知和提醒可留在本轮末尾。
+        for record in turn[final_index + 2:]:
+            if record.get("type") == "assistant":
+                return None
+            if record.get("type") == "user":
+                kind = (record.get("origin") or {}).get("kind")
+                if kind not in ("task-notification", "peer") and not (
+                        kind is None and claude_system_reminder(claude_blocks(record))):
+                    return None
     # 日志把 thinking 和文本分开写，两条都可能带 end_turn。
     report = next((text for r in reversed(assistant) if (text := claude_text(claude_blocks(r)))), "")
     if not claude_text(claude_blocks(assistant[-1])) and not any(

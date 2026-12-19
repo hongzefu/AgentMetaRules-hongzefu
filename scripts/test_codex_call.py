@@ -1884,7 +1884,7 @@ class TestClaude(Base):
         body = "中文 \" ' $(false)\n".encode()
         body = body + b"x" * (50 * 1024 - len(body) - 2) + b"\n\n"
         self.prompt.write_bytes(body)
-        cpath, _, _ = self.start()
+        cpath, call, _ = self.start()
         args = json.loads(self.tmux_log.read_text().splitlines()[0])
         script = cpath.parent / "claude.sh"
         prompt = cpath.parent / "prompt.full.md"
@@ -1917,7 +1917,8 @@ class TestClaude(Base):
             self.assertTrue(received.is_file(), "Claude 桩未收到提示词")
             self.assertEqual(received.read_bytes(), prompt.read_bytes())
         finally:
-            subprocess.run([*tmux, "kill-server"], env=env, capture_output=True, timeout=5)
+            subprocess.run([*tmux, "kill-session", "-t", f"={call['tmux_session']}"],
+                           env=env, capture_output=True, timeout=5)
 
     def test_launch_refusals(self):
         self.policy_rows["plan"] = ("claude", "opus", "high")
@@ -1967,6 +1968,32 @@ class TestClaude(Base):
         rc, out = self.cli(*collect)
         self.assert_line(out, r"CLAUDE_CALL=PASS .*", rc, 0)
         self.assertEqual((cpath.parent / "report.md").read_text(), "P2-DONE 最终报告")
+
+    def completed_turn_with_notifications(self):
+        _, call, transcript = self.start()
+        begin = self.user(f"AGENT_CALL_ID={call['call_id']}\n任务", origin={"kind": "human"})
+        handback = self.user("Haiku 子代理交回", origin={"kind": "peer"})
+        final = self.assistant(text="最终答复")
+        duration = {"type": "system", "subtype": "turn_duration"}
+        reminder = self.user([
+            {"type": "text", "text": "<system-reminder>\ntools-used-before-summary\n</system-reminder>"},
+        ])
+        notification = self.user("子代理已完成", origin={"kind": "task-notification"})
+        rows = (begin, handback, final, duration, reminder, notification, {"type": "data-flow-records"})
+        return call, transcript, rows
+
+    def test_turn_result_accepts_notifications_after_turn_duration(self):
+        call, transcript, rows = self.completed_turn_with_notifications()
+        self.write_log(transcript, *rows)
+        self.assertEqual(cc.claude_first_turn(list(rows), call["call_id"]), list(rows[1:]))
+        result = cc.claude_turn_result(transcript, call)
+        self.assertIsNotNone(result)
+        self.assertEqual(result[:3], ("PASS", "", "最终答复"))
+
+    def test_turn_result_waits_for_assistant_after_notification(self):
+        call, transcript, rows = self.completed_turn_with_notifications()
+        self.write_log(transcript, *rows, self.assistant(text="处理通知中", stop=None))
+        self.assertIsNone(cc.claude_turn_result(transcript, call))
 
     def test_waits_for_tool_and_async_agent_then_checks_workflow(self):
         cpath, call, transcript = self.start()
