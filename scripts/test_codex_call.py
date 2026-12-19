@@ -32,15 +32,40 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import codex_call as cc  # noqa: E402
+import policy_sync  # noqa: E402
 
 SAMPLES = HERE / "testdata" / "codex_rollouts"
 SCRIPT = HERE / "codex_call.py"
 PRINT_TERM_WALL_URL = cc.print_term_wall_url
 POLICY_ROLE = {"review": "review_plan_cx", "build": "code", "explore": "cx_explore", "draw": "draw_cx",
                "research": "research_cx"}
+DEFAULT_POLICY_PATH = HERE.parent / "policy" / "model-policy.json"
+
+
+@pytest.mark.parametrize("policy_role", sorted(policy_sync.load_policy(DEFAULT_POLICY_PATH)["layers"]["default"]))
+def test_tui_accepts_each_policy_role_on_codex(policy_role, tmp_path, monkeypatch):
+    repo = tmp_path / "RoboMME-2-v3"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    model = "codex:luna" if policy_role in {"cx_explore", "cx_web", "explore", "research_web"} else "codex:sol"
+    effort = "high" if policy_role in policy_sync.HIGH_ROLES else "medium"
+    policy = policy_sync.load_policy(DEFAULT_POLICY_PATH)
+    policy["layers"]["projects"]["robomme2"][policy_role] = {"m": model, "e": effort}
+    policy_path = tmp_path / "model-policy.json"
+    policy_path.write_text(json.dumps(policy), encoding="utf-8")
+    monkeypatch.setenv("AGENT_POLICY_FILE", str(policy_path))
+    monkeypatch.delenv("AGENT_CALL_PARENT", raising=False)
+    monkeypatch.setattr(cc, "host_check", lambda: "test-machine")
+    args = cc.build_parser().parse_args([
+        "tui", "--as", policy_role, "--cwd", str(repo), "--prompt", "x", "--out", "y",
+    ])
+
+    assert cc.check_args("tui", args) == effort
+    assert args.policy["resolved"]["host"] == "codex"
 
 
 class StubPolicyError(Exception):

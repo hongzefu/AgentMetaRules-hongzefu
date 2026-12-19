@@ -82,6 +82,10 @@ POLICY_TO_MECH = {
     "code": "build", "think": "think", "operate": "operate", "run": "operate",
     "cx_explore": "explore", "cx_web": "explore", "research_cx": "research",
     "review_plan_cx": "review", "chat": "chat", "draw_cx": "draw",
+    "review_a": "review", "review_b": "review", "judge": "review", "research_sum": "review",
+    "think2": "think", "draw": "draw",
+    "explore": "explore", "research_web": "explore", "research": "research",
+    "operate_cc": "operate", "orchestrator": "operate", "watch": "operate",
 }
 RESEARCH_EXTRA_CONFIG = ["-c", 'default_permissions="ro_net"',
                          "-c", 'permissions.ro_net.extends=":read-only"',
