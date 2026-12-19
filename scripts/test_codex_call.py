@@ -1793,7 +1793,7 @@ class TestClaude(Base):
         self.assert_line(out, rf"CLAUDE_CALL=STARTED call={ID} role=explore mode=tui .*", rc, 0)
         cpath = self.only_call_json()
         call = cc.read_json(cpath)
-        project = str(self.work).replace("/", "-").replace(".", "-")
+        project = str(self.work).replace("/", "-").replace(".", "-").replace("_", "-")
         transcript = self.tmp / ".claude" / "projects" / project / f"{call['session_id']}.jsonl"
         patch = mock.patch.object(cc.Path, "home", return_value=self.tmp)
         patch.start()
@@ -1868,6 +1868,28 @@ class TestClaude(Base):
             self.assertEqual(report.exists(), passed)
             self.assertEqual((report if passed else cc.unverified_report(report)).read_text(), "首轮报告")
 
+    def test_first_turn_waits_for_internal_messages_in_underscored_project(self):
+        self.work = self.work / "claude_work"
+        self.work.mkdir()
+        cpath, call, transcript = self.start()
+        self.assertTrue(transcript.parent.name.endswith("-claude-work"))
+        begin = self.user(f"AGENT_CALL_ID={call['call_id']}", origin={"kind": "human"})
+        provisional = self.assistant(text="阶段报告")
+        notification = self.user("后台任务已结束", origin={"kind": "task-notification"})
+        handback = self.user("子代理交回", origin={"kind": "peer"})
+        collect = ("collect", "--call", str(cpath), "--timeout", "0")
+        self.write_log(transcript, begin, provisional, notification, handback)
+        rc, out = self.cli(*collect)
+        self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+
+        final = self.assistant(text="P2-DONE 最终报告")
+        self.write_log(transcript, begin, provisional, notification, handback, final,
+                       {"type": "system", "subtype": "turn_duration"},
+                       self.user("追问", origin={"kind": "human"}), self.assistant(text="第二轮"))
+        rc, out = self.cli(*collect)
+        self.assert_line(out, r"CLAUDE_CALL=PASS .*", rc, 0)
+        self.assertEqual((cpath.parent / "report.md").read_text(), "P2-DONE 最终报告")
+
     def test_waits_for_tool_and_async_agent_then_checks_workflow(self):
         cpath, call, transcript = self.start()
         begin = self.user(f"AGENT_CALL_ID={call['call_id']}")
@@ -1882,6 +1904,14 @@ class TestClaude(Base):
         directory = transcript.with_suffix("")
         sub = directory / "subagents" / "agent-agent1.jsonl"
         self.write_log(sub, self.assistant(effort="medium"))
+        pending = sub.parent / "agent-pending.meta.json"
+        for meta in ({}, {"finished": False}):
+            cc.write_json(pending, meta)
+            self.write_log(transcript, begin, self.assistant())
+            rc, out = self.cli(*collect)
+            self.assert_line(out, rf"CODEX_COLLECT=FAIL reason=timeout call={ID}", rc, 1)
+        pending.unlink()
+        self.write_log(transcript, begin, tool, result, self.assistant())
         cc.write_json(sub.with_suffix(".meta.json"), {"finished": True, "toolUseId": "tool"})
         workflow = directory / "workflows" / "wf_test.json"
         workflow.parent.mkdir()

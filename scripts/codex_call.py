@@ -2139,6 +2139,9 @@ def claude_first_turn(records: List[dict], call_id: str) -> List[dict]:
         if (record.get("type") != "user" or record.get("isMeta") or record.get("isSidechain")
                 or record.get("queueTranscriptOnly")):
             continue
+        origin = record.get("origin")
+        if origin is not None and origin.get("kind") != "human":
+            continue
         blocks = claude_blocks(record)
         if any(block.get("type") == "tool_result" for block in blocks):
             continue
@@ -2157,7 +2160,10 @@ def claude_turn_result(path: Path, call: dict) -> Optional[Tuple[str, str, str, 
     records = claude_jsonl(path)
     turn = claude_first_turn(records, call["call_id"])
     assistant = [r for r in turn if r.get("type") == "assistant" and not r.get("isSidechain")]
-    if not assistant or assistant[-1]["message"].get("stop_reason") != "end_turn":
+    # 计时和路由等记账记录可跟在回复后面，后到的通知或交回仍属于本轮。
+    messages = [r for r in turn if r.get("type") in ("user", "assistant")]
+    if (not assistant or messages[-1] is not assistant[-1]
+            or assistant[-1]["message"].get("stop_reason") != "end_turn"):
         return None
     # 日志把 thinking 和文本分开写，两条都可能带 end_turn。
     report = next((text for r in reversed(assistant) if (text := claude_text(claude_blocks(r)))), "")
@@ -2174,14 +2180,18 @@ def claude_turn_result(path: Path, call: dict) -> Optional[Tuple[str, str, str, 
     base = path.with_suffix("")
     workflow_dir = base / "workflows"
     sub_dir = base / "subagents"
+    try:
+        sub_meta = {p: read_json(p) for p in sub_dir.glob("*.meta.json")}
+    except (FileNotFoundError, ValueError):
+        return None
+    if any(meta.get("finished") is not True for meta in sub_meta.values()):
+        return None
     for result in launched:
         if result.get("status") != "async_launched":
             continue
         if result.get("agentId"):
             agent = sub_dir / f"agent-{result['agentId']}"
-            if not read_text(agent.with_suffix(".jsonl")) or not read_text(agent.with_suffix(".meta.json")):
-                return None
-            if not read_json(agent.with_suffix(".meta.json")).get("finished"):
+            if agent.with_suffix(".meta.json") not in sub_meta or not read_text(agent.with_suffix(".jsonl")):
                 return None
         elif result.get("runId") and not (workflow_dir / f"{result['runId']}.json").is_file():
             return None
@@ -2195,12 +2205,9 @@ def claude_turn_result(path: Path, call: dict) -> Optional[Tuple[str, str, str, 
         return None
     sub_count = sub_bad = 0
     for p in sorted(sub_dir.glob("*.jsonl")):
-        meta_path = p.with_suffix(".meta.json")
-        meta = read_json(meta_path) if meta_path.is_file() else {}
+        meta = sub_meta.get(p.with_suffix(".meta.json"), {})
         if meta.get("toolUseId") and meta["toolUseId"] not in tools:
             continue
-        if meta.get("finished") is False:
-            return None
         sub_count += 1
         rows = [r for r in claude_jsonl(p) if r.get("type") == "assistant"]
         if not rows or any(not claude_model_matches(r["message"].get("model"), "haiku")
@@ -2228,7 +2235,7 @@ def claude_turn_result(path: Path, call: dict) -> Optional[Tuple[str, str, str, 
 def verify_claude(cpath: Path, call: dict, timeout: Optional[float] = None) -> int:
     session = call["session_id"]
     call_id = call["call_id"]
-    project = call["cwd"].replace("/", "-").replace(".", "-")
+    project = re.sub(r"[^A-Za-z0-9]", "-", call["cwd"])
     path = Path.home() / ".claude" / "projects" / project / f"{session}.jsonl"
     deadline = time.monotonic() + (timeout or 0)
     while (result := claude_turn_result(path, call)) is None:
