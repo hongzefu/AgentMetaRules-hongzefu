@@ -5,8 +5,10 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
+import tempfile
 import time
 
 import pytest
@@ -39,7 +41,8 @@ def wall_env(tmp_path):
         TERM_WALL_SESSION=SESSION,
         TERM_WALL_LOG=str(tmp_path / "wall.log"),
         TERM_WALL_TMUX_SOCKET="apl-s4-test",
-        TMUX_TMPDIR=str(tmp_path),
+        # macOS 的 Unix 套接字路径限 104 字节，tmux 套接字放进 /tmp 下的短目录。
+        TMUX_TMPDIR=tempfile.mkdtemp(prefix="tw", dir="/tmp"),
     )
     tmux = ["tmux", "-L", env["TERM_WALL_TMUX_SOCKET"]]
     try:
@@ -50,6 +53,7 @@ def wall_env(tmp_path):
                 [*tmux, "kill-session", "-t", f"={session}"],
                 env=env, capture_output=True, timeout=5,
             )
+        shutil.rmtree(env["TMUX_TMPDIR"], ignore_errors=True)
 
 
 def request(port, path):
@@ -62,8 +66,55 @@ def request(port, path):
         connection.close()
 
 
-def test_wall_start_and_restart(wall_env):
+def process_tree_commands(pid):
+    """用 ps 列出 pid 及其全部子孙进程的命令行（Linux 与 macOS 通用）。"""
+    rows = subprocess.check_output(
+        ["ps", "-ax", "-o", "pid=,ppid=,command="], text=True, timeout=5
+    ).splitlines()
+    table = {}
+    for row in rows:
+        child, parent, command = (row.split(None, 2) + [""])[:3]
+        table[child] = (parent, command)
+    wanted, frontier = {str(pid)}, [str(pid)]
+    while frontier:
+        current = frontier.pop()
+        for child, (parent, _) in table.items():
+            if parent == current and child not in wanted:
+                wanted.add(child)
+                frontier.append(child)
+    return [table[p][1] for p in wanted if p in table]
+
+
+def listening(port):
+    with socket.socket() as probe:
+        probe.settimeout(1)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def without_ss_path(tmp_path):
+    """造一个不含 ss 的 PATH：把原 PATH 里除 ss 外要用到的命令软链进来。"""
+    bin_dir = tmp_path / "bin_no_ss"
+    bin_dir.mkdir()
+    for name in ("bash", "tmux", "python3", "lsof", "hostname", "uname",
+                 "dirname", "sleep", "mktemp", "mkdir", "mv", "tee"):
+        found = shutil.which(name)
+        if found:
+            (bin_dir / name).symlink_to(found)
+    return str(bin_dir)
+
+
+@pytest.fixture(params=["default", "lsof"])
+def wall_env_variant(request, wall_env, tmp_path):
     env, tmux, port, token = wall_env
+    if request.param == "lsof":
+        if not shutil.which("lsof"):
+            pytest.skip("本机没有 lsof")
+        env = dict(env, PATH=without_ss_path(tmp_path))
+    return env, tmux, port, token
+
+
+def test_wall_start_and_restart(wall_env_variant):
+    env, tmux, port, token = wall_env_variant
 
     def run_tmux(*args):
         return subprocess.check_output([*tmux, *args], env=env, text=True, timeout=5)
@@ -86,10 +137,11 @@ def test_wall_start_and_restart(wall_env):
     pid = ensure()
     assert ensure() == pid
 
-    children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
-    cmdlines = [Path(f"/proc/{child}/cmdline").read_bytes() for child in [pid, *children]]
-    assert any(b"python3\0-I\0" in line and os.fsencode(WALL) in line for line in cmdlines)
-    assert all(token.encode() not in line for line in cmdlines)
+    cmdlines = process_tree_commands(pid)
+    assert any(
+        line.split()[:2] == ["python3", "-I"] and str(WALL) in line for line in cmdlines
+    )
+    assert all(token not in line for line in cmdlines)
 
     status, page = request(port, f"/{token}/")
     assert status == 200
@@ -103,9 +155,7 @@ def test_wall_start_and_restart(wall_env):
 
     run_tmux("kill-session", "-t", f"={SESSION}")
     deadline = time.monotonic() + 3
-    while subprocess.check_output(
-        ["ss", "-H", "-ltn", f"sport = :{port}"], text=True, timeout=3
-    ).strip():
+    while listening(port):
         assert time.monotonic() < deadline, "测试墙退出后端口仍在监听"
         time.sleep(0.05)
     run_tmux("new-session", "-d", "-s", SESSION, "sleep", "60")
