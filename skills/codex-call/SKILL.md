@@ -9,7 +9,7 @@ description: 在非 AWS 机器上经启动器 codex_call.py 按模型分工表�
 
 ## 脚本定位
 
-按顺序找：① 当前仓库 `.agentmetarules/scripts/codex_call.py`；② 全局 `CLAUDE.md` 本机专属段写明的正本 clone 路径下的 `scripts/codex_call.py`。都没有就停下告诉用户。同目录的 `policy_sync.py` 读写分工表同步副本（`<规则根>/policy/model-policy.json`）。
+按顺序找：① 全局 `CLAUDE.md` 本机专属段写明的本机正本 clone 下的 `scripts/codex_call.py` 与 `scripts/policy_sync.py`；② 只有本机没有正本 clone 时，才用当前仓库 `.agentmetarules/scripts/` 里的同名脚本。都没有就停下告诉用户。分工表同步副本只有正本 clone 里的 `policy/model-policy.json` 一份，派发钩子也读它；`<CC>`、`<POL>` 的规则根一律取正本 clone，不用子模块里的副本做 `check`／`write`／`show`（否则改的是子模块里的副本，钩子仍读正本旧表）。
 
 下文命令里的 `<CC>` 代表 `uv run --no-project python <规则根绝对路径>/scripts/codex_call.py`，`<POL>` 代表 `uv run --no-project python <规则根绝对路径>/scripts/policy_sync.py`。实际执行时每条都把它整段写出，不要包成 shell 函数或别名：派发钩子只认直接写出 `codex_call.py` 路径的调用，`cc() { …; }` 一类封装它识别不了，会被放行（2026-12-18 审查实测）。
 

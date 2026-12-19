@@ -18,6 +18,6 @@
 - 项目未另定时，仓库的提交信息、PR 与注释语言按项目既有惯例。用户明确要求其他交流语言时按其当前要求；技术术语、命令和错误原文仍保持原样。内部英文产出开头标「[内部产出，英文]」，并提醒消费方仍用中文向用户汇报。
 - Python 的 `pyproject.toml` 和 `uv.lock` 纳入 Git，`.venv` 忽略。用 `uv python pin`／`requires-python` 固定解释器版本，删除声明用 `uv remove`。临时工具可用 `uv run --no-project --with <pkg> ...`。
 - `tmux` 缺失先提示用户安装，禁止改用 nohup。全局适用场景下，收尾在本轮回复列已启动的 tmux 会话清单，清理以该清单为依据。
-- 接入项目使用 `.agentmetarules/scripts/codex_call.py`，未接入时用本机正本根的 `scripts/codex_call.py`。缺同版入口或脚本时停止受影响调用并报告。运行前同版技能校对见[第 29 条](../29.md)。
+- 启动器与分工表同步脚本的定位顺序：① 全局 `CLAUDE.md` 本机专属段写明的本机正本 clone 下的 `scripts/codex_call.py` 与 `scripts/policy_sync.py`；② 只有本机没有正本 clone 时，才用当前仓库 `.agentmetarules/scripts/` 里的同名脚本（第 39、44 条；2026-12-18 改，分工表同步副本只有正本 clone 里的一份）。缺同版入口或脚本时停止受影响调用并报告。运行前同版技能校对见[第 29 条](../29.md)。
 
 冻结版本的全局摘录与其迁移索引见[历史档案](../../docs/decisions/legacy.md#claude-全局摘录)。

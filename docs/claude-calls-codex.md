@@ -360,6 +360,7 @@ uv run --no-project python scripts/test_codex_call.py
 - 钩子只认直接执行、`python`／`python3`（只跳过不带值的 `-B -E -I -s -S -u`）与 `uv run` 三种写法，`env`、`bash -c` 包装、shell 函数或别名封装（如 `cc() { … codex_call.py "$@"; }`，审查实测放行）与带值的解释器选项可绕过；用户在终端里自己敲的命令也管不到。
 - Workflow 的 `agent()` 不经钩子，Workflow 记录没有强度，只能靠模板与事后核模型名。
 - `claude-tui` 起的 Claude 会话核验要求本轮 Workflow 的每个 `agent()` 都是 Haiku：在那里跑含 `research_sum`（Sonnet）或 Opus 汇总的 Workflow 会判 `CLAUDE_CALL=FAIL reason=subagent_model`，所以这类 Workflow 放在主会话里跑。
+- 文档与实际拒绝原因的细小出入（审查第二轮判为极端，不修）：「三、脚本接口」的检查顺序没有列出 `claude-tui` 同样会报 `prompt_too_large`；历史 `run --role …` 写法实际先报 `policy_role_required`，带了有效 `--as` 时才是 `role_mode`。脚本会打印实际的 `reason=`，以判定行为准。
 - `close` 不检查 `kill-session` 的返回码，`CODEX_CLOSE=PASS` 只表示已记录并已尝试关闭，以前后 `tmux ls` 为准。
 - 钩子只认带 `agent_id` 的子代理；被派 Claude 会话主线程再起 Claude 会话不受 `caller_not_main` 限制，子代理之下的再下一层不逐层核。
 - Claude 会话的轮末通知已落盘而助手尚未回应的瞬间，`collect` 可能取到上一条答复。
