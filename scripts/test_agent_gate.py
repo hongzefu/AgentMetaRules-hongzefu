@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
@@ -24,6 +25,8 @@ def policy_file(tmp_path, monkeypatch):
                 "review_a": {"m": "claude:sonnet", "e": "medium"},
                 "judge": {"m": "claude:opus", "e": "low"},
                 "code": {"m": "codex:sol", "e": "medium"},
+                "think": {"m": "codex:sol", "e": "medium"},
+                "cx_explore": {"m": "codex:luna", "e": "high"},
             },
             "projects": {"robomme2": {"review_a": {"m": "claude:fable", "e": "high"}}},
         },
@@ -91,6 +94,57 @@ def test_bash(policy_file, tmp_path, command, denied):
         assert "旧 规则/codex_call.py" in reason
     else:
         assert reason is None
+
+
+@pytest.mark.parametrize(("command", "child", "denied"), [
+    ("python3 {script} tui --as think --prompt x", True, True),
+    ("pwd && uv run --no-project python3 -I {script} tui --as=code", True, True),
+    ("{script} claude-tui --as review_a", True, True),
+    ("python3 {script} tui --as cx_explore", True, False),
+    ("python3 {script} claude-tui --as=explore", True, False),
+    ("python3 {script} tui --as think", False, False),
+    ("python3 {script} collect --call x", True, False),
+    ("python3 {script} tui --prompt x", True, False),
+    ("python3 {script} models", True, False),
+    ("python3 {script} verify --call x", True, False),
+    ("python3 {script} close --call x", True, False),
+])
+def test_bash_launcher_hook(policy_file, tmp_path, command, child, denied):
+    hook = Path(agent_gate.__file__).resolve()
+    script = shlex.quote(str(hook.with_name("codex_call.py")))
+    event = {
+        "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp_path),
+        "tool_input": {"command": command.format(script=script)},
+    }
+    if child:
+        event.update(agent_id="a1", agent_type="general-purpose")
+    result = subprocess.run(
+        [sys.executable, "-I", str(hook)],
+        input=json.dumps(event), text=True, capture_output=True, check=True,
+    )
+    assert result.stderr == ""
+    if denied:
+        output = json.loads(result.stdout)["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny"
+        assert output["permissionDecisionReason"].startswith("D3：子代理只能调用探索角色（Luna 或 Haiku）")
+    else:
+        assert result.stdout == ""
+
+
+def test_bash_launcher_uses_project_from_hook_cwd(policy_file, tmp_path):
+    policy = json.loads(policy_file.read_text(encoding="utf-8"))
+    policy["layers"]["projects"]["robomme2"]["think"] = {"m": "codex:luna", "e": "high"}
+    policy_file.write_text(json.dumps(policy), encoding="utf-8")
+    repo = tmp_path / "RoboMME-2-v3"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    script = shlex.quote(str(Path(agent_gate.__file__).resolve().with_name("codex_call.py")))
+    event = {
+        "tool_name": "Bash", "cwd": str(repo), "agent_id": "a1",
+        "tool_input": {"command": f"python3 {script} tui --as think"},
+    }
+    assert agent_gate.denial(event) is None
+    event["cwd"] = str(tmp_path)
+    assert agent_gate.denial(event).startswith("D3：")
 
 
 @pytest.mark.parametrize("contents", [None, "{", "{}"])

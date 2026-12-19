@@ -41,9 +41,9 @@ def agent_denial(event, policy, cwd):
     return None
 
 
-def legacy_launcher(command, cwd):
+def launcher_invocations(command, cwd):
     if "codex_call.py" not in command:
-        return None
+        return
 
     # 只识别直接执行、Python 和仓库文档中的 uv run 启动方式。
     separators = ";&|\n"
@@ -53,7 +53,7 @@ def legacy_launcher(command, cwd):
     try:
         tokens = list(lexer)
     except ValueError:
-        return None
+        return
 
     for is_separator, words in groupby(tokens, key=lambda word: bool(word) and set(word) <= set(separators)):
         if is_separator:
@@ -73,8 +73,32 @@ def legacy_launcher(command, cwd):
                 source = script.read_text(encoding="utf-8")
             except (OSError, UnicodeError):
                 continue
-            if "POLICY_TO_MECH" not in source:
-                return script
+            yield script, args[1:], "POLICY_TO_MECH" not in source
+
+
+def startup_role(args):
+    if not args or args[0] not in {"tui", "claude-tui"}:
+        return None
+    role = None
+    options = iter(args[1:])
+    for option in options:
+        if option == "--as":
+            role = next(options, None)
+        elif option.startswith("--as="):
+            role = option.partition("=")[2]
+    return role
+
+
+def subagent_launcher_denial(invocations, cwd):
+    roles = [role for _, args, _ in invocations if (role := startup_role(args))]
+    if not roles:
+        return None
+    project = policy_sync.project_for(cwd) or ""
+    table = policy_sync._resolve_table(policy_sync.load_policy(), machine_key=None, project=project)
+    for role in roles:
+        row = table.get(role)
+        if row is not None and row["family"] not in {"luna", "haiku"}:
+            return f'D3：子代理只能调用探索角色（Luna 或 Haiku）。角色 {role} 解析为 {row["family"]}。'
     return None
 
 
@@ -86,10 +110,13 @@ def denial(event):
     try:
         if tool == "Agent":
             return agent_denial(event, policy_sync.load_policy(), cwd)
-        script = legacy_launcher(event["tool_input"]["command"], cwd)
-        if script is not None:
-            policy_sync.load_policy()
-            return f"D5：{script} 不支持 --as。请升级规则子模块，并用支持 --as 的 codex_call.py。"
+        invocations = list(launcher_invocations(event["tool_input"]["command"], cwd))
+        for script, _, legacy in invocations:
+            if legacy:
+                policy_sync.load_policy()
+                return f"D5：{script} 不支持 --as。请升级规则子模块，并用支持 --as 的 codex_call.py。"
+        if "agent_id" in event:
+            return subagent_launcher_denial(invocations, cwd)
     except policy_sync.PolicyError:
         return None
     return None
