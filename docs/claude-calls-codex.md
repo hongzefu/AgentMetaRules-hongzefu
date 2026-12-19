@@ -52,18 +52,20 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 
 ## 三、脚本接口
 
+（2026-12-17 起 `run`、`resume` 默认被拒绝，只用 `tui`／`claude-tui`；本节与下文「七、build 角色」里出现的 `run`、`resume` 用法、`--detach` 与同步 `run` 诊断都是历史记录，现行做法见 `rules/39.md`。）
+
 完整契约见计划第二部分 1.1。经 `uv run --no-project python scripts/codex_call.py <子命令>` 运行，只用标准库。路径参数（`--prompt`、`--cwd`、`--out`、`--schema`、`--image`、`--sessions-root`、`--call`、`--rollout-dir`）在接收时按调用方当前目录转成绝对路径再写进 call.json。
 
 | 子命令 | 可用角色 | 要点 |
 |---|---|---|
 | `models` | — | 先做主机检查；`CODEX_MODELS=PASS sol=<m> astra=<m> luna=<m> cli=<版本>`；目录读不到或某族为空则 FAIL，不退回写死的型号 |
-| `run --role R --prompt F --cwd D --out O [--effort E] [--model M] [--schema S] [--image I] [--detach] [--subagent-wait 秒]` | review、think、explore、draw、build | `codex exec -m M -c model_reasoning_effort="E" -c approval_policy="never" -s <沙箱> -C <工作目录> --skip-git-repo-check --json [--output-schema S] -o report.pending.md - < prompt.full.md > events.jsonl 2> stderr.log`；draw 的工作目录是 `<out>/<编号>/`；review 默认带审查 schema。`--detach` 写 `run.sh` 放进 detached tmux：输出 tee 到 `run.log`，退出码先经 `record-exit` 写进 call.json，写回成功才追加末行 `EXIT_CODE=<n>` 并以 Codex 自己的退出码退出，写回失败追加 `CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=<n>` 并以非 0 退出（`tui.sh` 同理，失败行写进 `tui.exit.log`）。同步路径只尝试一次、不自动换型号；codex 的 `-o` 先写到 `report.pending.md`，`report.md` 只在退出码为 0 且唯一绑定成功之后才发布，失败时不留下 `report.md`。build 另见下文「七、build 角色」：argv 换成 `--approve-for-me`（不传 `-s` 与审批），可加 `--allow-dirty <路径>`（可重复），进程结束后打印 `BUILD_SCOPE=` 行 |
+| （历史，2026-12-17 起默认 `REFUSED reason=role_mode detail=interactive_only`）`run --role R --prompt F --cwd D --out O [--effort E] [--model M] [--schema S] [--image I] [--detach] [--subagent-wait 秒]` | review、think、explore、draw、build | `codex exec -m M -c model_reasoning_effort="E" -c approval_policy="never" -s <沙箱> -C <工作目录> --skip-git-repo-check --json [--output-schema S] -o report.pending.md - < prompt.full.md > events.jsonl 2> stderr.log`；draw 的工作目录是 `<out>/<编号>/`；review 默认带审查 schema。`--detach` 写 `run.sh` 放进 detached tmux：输出 tee 到 `run.log`，退出码先经 `record-exit` 写进 call.json，写回成功才追加末行 `EXIT_CODE=<n>` 并以 Codex 自己的退出码退出，写回失败追加 `CODEX_CALL=FAIL reason=exit detail=record_exit_failed rc=<n>` 并以非 0 退出（`tui.sh` 同理，失败行写进 `tui.exit.log`）。同步路径只尝试一次、不自动换型号；codex 的 `-o` 先写到 `report.pending.md`，`report.md` 只在退出码为 0 且唯一绑定成功之后才发布，失败时不留下 `report.md`。build 另见下文「七、build 角色」：argv 换成 `--approve-for-me`（不传 `-s` 与审批），可加 `--allow-dirty <路径>`（可重复），进程结束后打印 `BUILD_SCOPE=` 行 |
 | `tui --as A --prompt F --cwd D --out O [--effort E] [--model M] [--send-task]`（2026-12-18 起 `--as <分工表角色键>` 必填，`--role` 只作兼容参数且须与映射一致） | 分工表里解析为 Codex 的角色，映射到 review、think、explore、research、draw、chat、operate、build | 写 `tui.sh`（codex 退出后把退出码写回 call.json），`tmux new-session -d -x 120 -y 40 -s cc-codex-<编号> -e AGENT_CALL_PARENT=codex:<编号>`；chat、operate 不传审批与沙箱，用精简头；research 用只读联网配置；整份提示词作为一个命令行参数，超过 100 KiB 拒绝；起会话后自动确认信任框（`TRUST_AUTO=`）、打印 `ATTACH:` 与终端墙网址（`TERM_WALL=`） |
 | `claude-tui --as A --prompt F --cwd D --out O [--effort E]`（2026-12-18 新增） | 分工表里解析为 Claude 的角色 | 提示词首行 `AGENT_CALL_ID=<编号>` 接 `templates/claude_call_header.md`；`tmux new-session -d -s cc-claude-<编号> -c D -e AGENT_CALL_PARENT=claude:<编号>` 里跑 `claude --session-id <uuid> --remote-control <编号> -n <编号> --model <族> --effort <表值> --permission-mode auto`；父会话是 Codex 时目标只许 Sonnet、Haiku；同样自动确认信任框、打印 `ATTACH:` 与终端墙网址 |
 | `collect --call <call.json> [--timeout 秒] [--subagent-wait 秒]` | 交互界面与 `--detach` | 先看 call.json 里已持久化的退出码，非 0 即 `FAIL reason=exit`（交互界面与后台都一样，先于任何绑定与歧义判断）。交互界面：找修改时间不早于起始时间、没有父会话、某轮第一条真实用户消息首行恰为 `CODEX_CALL_ID=<编号>` 的记录，恰好一条才绑定。`--detach`：先从 `events.jsonl` 的 `thread.started` 绑定线程，再在该线程里绑定轮次，PASS 必须有已持久化的退出码 0。默认等 1800 秒 |
-| `resume --call <call.json> --prompt F [--effort E] [--allow-dirty P] [--subagent-wait 秒]` | 本脚本记录的非交互 review 或 build | build：`codex exec --approve-for-me -C <worktree> resume <thread> -m M -c model_reasoning_effort="E" --skip-git-repo-check --json -o report.r<n>.md -`（`exec resume` 不收 `--approve-for-me` 与 `-C`，放在 `exec` 层），续改前重做 build 工作目录检查、重拍快照，新一轮沙箱不是 `workspace-write`、审批不是 `on-request` 或审核员不是 `auto_review`、工作目录与首轮不同 → `RESUME=UNSUPPORTED reason=<sandbox|mode|cwd>`。review：主机检查先于读调用文件；加锁分配新一轮编号 `<编号>.r<n>`（并发续审得到不同的 n）；`codex exec resume <thread> ... -c sandbox_mode="read-only" ... --output-schema S -o report.r<n>.md -`；新一轮沙箱不是只读或工作目录与首轮不同 → `RESUME=UNSUPPORTED reason=<sandbox|cwd>`；首轮目录证据缺失 → UNVERIFIED |
+| （历史，2026-12-17 起默认拒绝）`resume --call <call.json> --prompt F [--effort E] [--allow-dirty P] [--subagent-wait 秒]` | 本脚本记录的非交互 review 或 build | build：`codex exec --approve-for-me -C <worktree> resume <thread> -m M -c model_reasoning_effort="E" --skip-git-repo-check --json -o report.r<n>.md -`（`exec resume` 不收 `--approve-for-me` 与 `-C`，放在 `exec` 层），续改前重做 build 工作目录检查、重拍快照，新一轮沙箱不是 `workspace-write`、审批不是 `on-request` 或审核员不是 `auto_review`、工作目录与首轮不同 → `RESUME=UNSUPPORTED reason=<sandbox|mode|cwd>`。review：主机检查先于读调用文件；加锁分配新一轮编号 `<编号>.r<n>`（并发续审得到不同的 n）；`codex exec resume <thread> ... -c sandbox_mode="read-only" ... --output-schema S -o report.r<n>.md -`；新一轮沙箱不是只读或工作目录与首轮不同 → `RESUME=UNSUPPORTED reason=<sandbox|cwd>`；首轮目录证据缺失 → UNVERIFIED |
 | `verify --call <call.json> [--turn n]`（`--turn n` 对应续审／续改轮 `<编号>.r<n>`，省略时只复核首轮即第 0 轮；复核续改轮须显式写 `--turn <n>`）；`verify --rollout-dir DIR --thread ID --turn ID --expect-model M --expect-effort E [--expect-sandbox S] [--expect-approval A] [--expect-cwd D]` | — | `--call` 形式重新确认报告文件存在且非空、父记录末行写完，按 call.json 记录的实际运行方式做与 collect 相同的退出检查（交互界面会话已消失而退出码缺失 → `exited`；已保存的 `exit`／`exited` 判定在退出码已为 0 之前保持 FAIL），并在打印判定前把本次核验结果（含后代命令与工具清单、sub_review）写回 call.json；第二种形式用于历史样本与单测；`--turn` 为负或 `--expect-effort` 拼错即 `bad_args` |
-| `close --call <call.json>` | 交互界面的调用 | 主机检查照常；要求该调用已有保存的判定（PASS 或 FAIL，没有即 `REFUSED reason=bad_args`，提示先 collect；不是交互界面调用即 `role_mode`）；在锁内写入 `closed_at`（美东）与 `closed_by_caller=true`，再执行 `tmux kill-session -t '=<会话名>'`（会话已不存在也算成功）。之后 `collect`／`verify --call` 遇到「会话已消失而退出码缺失」时，已保存的 PASS 不再被改写为 `exited`（其余核验照常）；没有 close 标记时行为不变。review、think、draw 取完结果后用 `close` 关会话，不要直接 `tmux kill-session`；chat、operate 由用户说结束后再 close |
+| `close --call <call.json>` | 交互界面的调用 | 主机检查照常；要求该调用已有保存的判定（PASS 或 FAIL，没有即 `REFUSED reason=bad_args`，提示先 collect；不是交互界面调用即 `role_mode`）；在锁内写入 `closed_at`（美东）与 `closed_by_caller=true`，再执行 `tmux kill-session -t '=<会话名>'`，不检查其返回码即输出 `CODEX_CLOSE=PASS`（含义是「已记录关闭并已尝试关闭」，会话是否真的关掉以清理前后 `tmux ls` 为准，第 7 条）；Claude 会话同样适用。之后 `collect`／`verify --call` 遇到「会话已消失而退出码缺失」时，已保存的 PASS 不再被改写为 `exited`（其余核验照常）；没有 close 标记时行为不变。review、think、draw 取完结果后用 `close` 关会话，不要直接 `tmux kill-session`；chat、operate 由用户说结束后再 close |
 
 参数检查（顺序固定，任一不过即 `CODEX_CALL=REFUSED reason=…`，不起任何进程、不读目录；2026-12-18 起）：① 参数与主机检查——主机检查（`machine_config`／`machine_unknown`／`aws_host`）→ `policy_role_required` → `policy`／`unknown_role` → `host_mismatch` →（`tui`）`caller_not_main` → `role_mode`（含 `interactive_only`）→ `bad_args detail=role_policy_mismatch` → `role_mode` → `effort_policy` → `model_not_in_family`；`claude-tui` 在 `host_mismatch` 之后是 `reverse_target` → `effort_policy`；② 输入文件检查（提示词、调用方目录、schema、图片，缺失为 `CODEX_CALL=FAIL reason=input_missing`）；③ 仅 `tui`：`--send-task` 的角色检查（用在 operate 之外为 `role_mode`）与提示词大小（`prompt_too_large`）。之后才读模型目录。计划给的五项相对顺序不变，`bad_args` 与主机检查的两个新原因按协调方裁定插入。
 
@@ -83,7 +85,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_MODELS=FAIL` | `catalog` | `codex debug models` 无法执行、退出非 0 或输出不是 JSON |
 | `CODEX_MODELS=FAIL` | `model_unavailable` | 某族在目录里没有可见型号（`family=` 列出） |
 | `CODEX_CALL=REFUSED` | `machine_config` | `sync-targets.json` 读不到、解析失败、不是对象、缺 `machines` 或 `machines` 不是对象（fail-closed） |
-| `CODEX_CALL=REFUSED` | `machine_unknown` | `AGENTMETARULES_MACHINE` 指定的键不在 `machines` 里；2026-12-18 起 hostname 不匹配任何登记的机器同样拒绝（D11） |
+| `CODEX_CALL=REFUSED` | `machine_unknown` | `AGENTMETARULES_MACHINE` 指定的键不在 `machines` 里；2026-12-18 起 hostname 不匹配任何登记的机器同样拒绝（裁决 D11） |
 | `CODEX_CALL=REFUSED` | `aws_host` | 按实际 hostname 最长前缀命中的条目带 `"_env": "aws"`（强制键不能覆盖这一否决），或 `AGENTMETARULES_MACHINE` 指向带 `"_env": "aws"` 的条目 |
 | `CODEX_CALL=REFUSED` | `role_mode` | `detail=interactive_only`：`run`／`resume` 默认禁用，一律用 `tui`（2026-12-17）；角色与子命令不匹配；`--send-task` 用在 operate 之外；resume 的调用不是非交互 review；collect 的调用不是 tui 或 `--detach` |
 | `CODEX_CALL=REFUSED` | `bad_args` | 命令行参数非法：未知子命令、缺必填参数、强度值不认识、`--timeout`／`--subagent-wait` 不是非负数、`verify --turn` 为负或不是整数、`--expect-effort` 拼错 |
@@ -95,11 +97,11 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CODEX_CALL=REFUSED` | `reverse_target` | `claude-tui` 由 Codex 会话发起（`AGENT_CALL_PARENT=codex:…`）而目标不是 Sonnet、Haiku |
 | `CODEX_CALL=REFUSED` | `effort_policy` | `--effort` 不等于表值 |
 | `CODEX_CALL=REFUSED` | `model_not_in_family` | `--model` 不属本角色模型族 |
-| `CODEX_CALL=REFUSED` | `prompt_too_large` | tui 的提示词超过 100 KiB |
+| `CODEX_CALL=REFUSED` | `prompt_too_large` | `tui` 或 `claude-tui` 的提示词超过 100 KiB |
 | `CODEX_CALL=REFUSED` | `build_cwd` | 仅 build（`run` 与 `resume`）：`--cwd` 不是 git 仓库（`detail=not_git`）、是主检出（`main_checkout`）、分离头（`detached`）、在 `main`／`master`／origin 默认分支（`default_branch=<名>`）、有未经 `--allow-dirty` 声明的未提交改动（`dirty:<路径>`）、续改时分支换了（`branch_changed=<名>`） |
 | `CODEX_CALL=FAIL` | `input_missing` | 提示词、调用方目录、schema、图片或 call.json 不存在，或 call.json 解析不了 |
 | `CODEX_CALL=FAIL` | `model_unavailable` | 只剩一种情形：实时目录读不到，或本族／Luna 族在目录里没有可见型号（`detail=`）。启动后因型号不可用失败一律报 `exit` |
-| `CODEX_CALL=FAIL` | `exit` | 已知非 0 退出码，优先于一切（只带 `exit_code=`，不带 thread／turn；stderr 显示型号不可用时另带 `detail=model_unavailable`，并在同族有更低一代时给出 `next_model=<型号>` 供调用方用 `--model` 重起，脚本不自动换；这两个字段只在同步 `run` 与 `run --detach` 提供，交互界面 `tui` 不保存 stderr，型号不可用时只报 `reason=exit`，由调用方看终端或改用同步 `run` 诊断）。collect 与 `verify --call` 在写回判定的同一把锁内重读 call.json 的退出码，核验期间写成非 0 也会覆盖此前算出的 PASS；tmux 起不来；`record-exit` 写回失败（只出现在 `run.log` 或 `tui.exit.log`） |
+| `CODEX_CALL=FAIL` | `exit` | 已知非 0 退出码，优先于一切（只带 `exit_code=`，不带 thread／turn；stderr 显示型号不可用时另带 `detail=model_unavailable`，并在同族有更低一代时给出 `next_model=<型号>` 供调用方用 `--model` 重起，脚本不自动换；这两个字段只在同步 `run` 与 `run --detach` 提供，交互界面 `tui` 不保存 stderr，型号不可用时只报 `reason=exit`，由调用方看原始终端诊断（同步 `run` 已于 2026-12-17 默认禁用））。collect 与 `verify --call` 在写回判定的同一把锁内重读 call.json 的退出码，核验期间写成非 0 也会覆盖此前算出的 PASS；tmux 起不来；`record-exit` 写回失败（只出现在 `run.log` 或 `tui.exit.log`） |
 | `CODEX_CALL=FAIL` | `model`／`effort`／`sandbox`／`approval`／`cwd` | 绑定轮的实际值与请求值不符；模型须属表中模型族；强度须等于表值（含更高也判 FAIL，2026-12-18 起） |
 | `CODEX_CALL=FAIL` | `schema` | 带 schema 的报告未通过字段校验 |
 | `CODEX_CALL=FAIL` | `subagent_model` | 任一层后代不是 Luna 族／high，或派发参数 `fork_turns` 不是 `none` |
@@ -122,10 +124,10 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 | `CLAUDE_CALL=PASS call=… role=… model=<m> effort=<e> session=<uuid> subagents=<n> sub_bad=0 workflows=<n>` | — | Claude 会话首轮核验通过：每条助手记录模型属表中模型族、带强度的记录等于表值，本轮 `subagents/` 帮手都是 Haiku 且 `effort=high`，本轮 Workflow 的 `agent()` 都是 Haiku |
 | `CLAUDE_CALL=FAIL` | `model`／`effort`／`subagent_model`／`exit` | 助手模型不属表中模型族；强度不等于表值；帮手不是 Haiku／high 或 Workflow `agent()` 不是 Haiku；tmux 起不来 |
 | `CLAUDE_CALL=UNVERIFIED` | `claude_fields` | 会话记录缺强度字段，或 `verify --call` 时首轮还没完成 |
-| `TRUST_AUTO=PASS|SKIP|FAIL` | — | 起会话后自动确认信任框（D12）：确认框出现并在按键后 5 秒内消失为 PASS；先看到任务界面或 30 秒内没出现为 SKIP；按后不消失、会话起不来或截屏失败为 FAIL（不重复按）；结果另记 `call.json` 的 `trust_auto` |
+| `TRUST_AUTO=PASS|SKIP|FAIL` | — | 起会话后自动确认信任框（裁决 D12）：确认框出现并在按键后 5 秒内消失为 PASS；先看到任务界面或 30 秒内没出现为 SKIP；按后不消失、会话起不来或截屏失败为 FAIL（不重复按）；结果另记 `call.json` 的 `trust_auto` |
 | `TERM_WALL=OK url=http://<主机>:<端口>/<口令>/?pat=cc-` | — | 终端墙在跑（第 46 条）；看护脚本缺失为 `TERM_WALL=WARN reason=missing`，看护失败为 `TERM_WALL=WARN reason=exit`，会话照常起 |
 | `POLICY_SYNC=OK|DRIFT version=<v>` | — | `policy_sync.py check --page-rev …`：给出的页面修订号与同步副本的 `page_rev` 一致为 OK（退出码 0），否则 DRIFT（退出码 3）；`write` 成功为 `POLICY_WRITE=OK version=<v>`，`validate` 为 `POLICY_VALIDATE=OK version=<v>`，`render-codex-agents` 为 `POLICY_RENDER=OK files=2`；出错时 stderr 一行原因名（`policy_missing`、`policy_corrupt`、`policy_invalid:<键>`、`unknown_role`），退出码 2 |
-| `CODEX_CLOSE=PASS call=<编号> session=<名>` | — | 已写入 `closed_at`／`closed_by_caller=true` 并按确切名关掉交互界面的 tmux 会话（会话已不存在也算成功） |
+| `CODEX_CLOSE=PASS call=<编号> session=<名>` | — | 已在 `call.json` 写入 `closed_at`／`closed_by_caller=true`，并已按确切名执行 `kill-session`（不检查其返回码）；会话是否真的关掉以清理前后 `tmux ls` 核对为准 |
 | `CODEX_COLLECT=PASS call=… thread=… turn=… extra_turns=<n>` | — | 绑定成功且取回该轮；随后一行 `CODEX_CALL=` 给核验结果；`report.md` 只在核验 PASS（build 另需 `BUILD_SCOPE=PASS`）后写出，否则只有 `report.unverified.md`。Claude 会话为 `CODEX_COLLECT=PASS call=… session=<uuid>`，随后一行 `CLAUDE_CALL=`；超时为 `CODEX_COLLECT=FAIL reason=timeout` |
 | `CODEX_COLLECT=FAIL` | `timeout`／`exited` | 等到超时；会话已消失却没有完成事件，或交互界面会话已消失而退出码仍缺失（含 `tui.exit.log` 记了写回失败），即使绑定轮已完成也不 PASS；例外：经 `close` 正常关闭且已保存 PASS 的会话不判 `exited` |
 | `CODEX_COLLECT=FAIL` | `exit` | 已持久化的非 0 退出码：交互界面与后台都在任何绑定、歧义判断之前先查，会话已消失时重读一次，核验后写回判定时在同一把锁内再重读一次（只有 `run --detach` 的调用在型号不可用时另带 `detail=model_unavailable` 与 `next_model=`；交互界面不保存 stderr，只报 `reason=exit`）；判 `exit`／`exited` 时把判定存进 call.json，之后 `verify --call` 只有在退出码已为 0 时才可改写 |
@@ -144,7 +146,7 @@ CODEX_MODELS=PASS sol=gpt-6.2-sol astra=gpt-6.2-astra luna=gpt-6-luna cli=0.173.
 - 本机是否 AWS：先按实际 hostname 最长前缀匹配 `machines` 段的键，命中带 `"_env": "aws"` 的条目即拒绝，`AGENTMETARULES_MACHINE` 不能覆盖这一否决；随后才处理强制键（不存在为 `machine_unknown`，指向 AWS 条目同样为 `aws_host`）。用下划线开头的键是因为 `sync_rules.py` 拒绝 `machines` 条目里不以下划线开头的未知键，下划线开头的键按注释放过。`sync-targets.json` 里 `ip-10-242-11-177` 已加此键。
 - 调用编号的时间部分为美东 `MMDDHHMMSS`，与实测样本 `review-1205173121-aff0` 一致；绑定只认该轮第一条真实用户消息：按用户消息的 `internal_chat_message_metadata_passthrough.content_item_metadata[].provenance.type` 识别，只认 `user`（`agents_md`、`harness`、`skills` 等是宿主注入）；来源字段缺失时才退回前缀判断（跳过以 `# AGENTS.md instructions`、`<environment_context`、`<user_instructions`、`<INSTRUCTIONS>` 开头的注入消息）的首行，正文中间引用的编号与续审轮次 `<编号>.r1` 都不会误配。
 - 实时目录读不到、或本族／Luna 族没有可见型号时，`run`／`tui` 输出 `CODEX_CALL=FAIL reason=model_unavailable detail=…`（与「同族全不可用」同一原因名）。
-- 型号不自动回退（2026-12-05 主会话裁定：自动回退三轮审查都查出误判路径）：没有 `--model` 时取实时目录里本族版本最高的一个，只尝试一次；非 0 退出一律 `CODEX_CALL=FAIL reason=exit exit_code=<n>`，**只看 stderr**（不扫描事件流）匹配 `model … not found|does not exist|unavailable|not supported|unknown|invalid|no access` 时附 `detail=model_unavailable`，同族有更低一代时同一行给出 `next_model=<型号>`，由调用方用 `--model` 重起。`--detach` 经 collect 报同样的字段。交互界面（`tui`）不保存 stderr，型号不可用时只报 `reason=exit`，由调用方看终端或改用同步 `run` 诊断。
+- 型号不自动回退（2026-12-05 主会话裁定：自动回退三轮审查都查出误判路径）：没有 `--model` 时取实时目录里本族版本最高的一个，只尝试一次；非 0 退出一律 `CODEX_CALL=FAIL reason=exit exit_code=<n>`，**只看 stderr**（不扫描事件流）匹配 `model … not found|does not exist|unavailable|not supported|unknown|invalid|no access` 时附 `detail=model_unavailable`，同族有更低一代时同一行给出 `next_model=<型号>`，由调用方用 `--model` 重起。`--detach` 经 collect 报同样的字段。交互界面（`tui`）不保存 stderr，型号不可用时只报 `reason=exit`，由调用方看原始终端诊断（同步 `run` 已于 2026-12-17 默认禁用）。
 - 同一 call.json 的读改写用 `fcntl.flock` 串行化（锁文件 `call.json.lock`），临时文件名唯一。
 - 会话目录每次核验只按 `session_meta` 首行索引一次；事件流读到 `thread.started` 即停；刚结束的调用对「记录未出现、轮次未完成、末行未写完」做有限次读回重试（`CODEX_CALL_READ_RETRIES`，默认 5 次，间隔 `CODEX_CALL_POLL`）。
 - 外部工具：工具名不在 Codex 自带工具集合里（`exec`、`exec_command`、`apply_patch`、`spawn_agent` 等）即记为外部工具；`exec` 工具的 JS 代码里 `tools.<名>(` 调用的名字也计入。
@@ -317,7 +319,7 @@ uv run --no-project python scripts/test_codex_call.py
 
 ## 八、互调与分工表实测（2026-12-18 美东，sled-aspen）
 
-计划 `1218-agent-policy-refactor-plan.html`（D1–D11 裁决）与改动说明 `1218-auto-trust-amend-plan.html`（D12 信任框自动确认）。环境：tmux 3.2a、Python 3.10.12、codex-cli 0.179.0、Claude Code 2.1.352。全部在实验目录 `/data/hongzefu/lab/1218-apl/` 的临时仓库里做，被测脚本从 `git worktree add --detach` 出来的固定副本运行；判定行汇总在该目录 `evidence/probes.txt`（下面原样摘录判定行，略去说明里的会话名；终端墙口令等敏感内容不入库）。
+计划 `1218-agent-policy-refactor-plan.html`（裁决 D1–D11）与改动说明 `1218-auto-trust-amend-plan.html`（裁决 D12 信任框自动确认）。环境：tmux 3.2a、Python 3.10.12、codex-cli 0.179.0、Claude Code 2.1.352。全部在实验目录 `/data/hongzefu/lab/1218-apl/` 的临时仓库里做，被测脚本从 `git worktree add --detach` 出来的固定副本运行；判定行汇总在该目录 `evidence/probes.txt`（下面原样摘录判定行，略去说明里的会话名；终端墙口令等敏感内容不入库）。
 
 ### 第一波：平台探针（旧脚本与宿主能力）
 
@@ -327,8 +329,8 @@ uv run --no-project python scripts/test_codex_call.py
 | `PROBE_CLAUDE_FIELDS=PASS main_model=1 main_effort=1 sub_model=1 sub_effort=1 wf_model=1 wf_effort=0 agent_input_effort=1` | Claude 会话记录里主会话与子代理都有实际模型与强度；Workflow 记录只有模型名、没有强度 → Claude 侧核验可行，Workflow 强度记已知局限 |
 | `PROBE_RC=PASS listed=1 name_match=1 input_roundtrip=1 seconds=na` | tmux 里用 `--remote-control <名>` 起的 Claude 会话出现在用户 app 的 Remote Control 列表，名字一致，从 app 发的话能到达（用户手动看，未计秒） |
 | `PROBE_REVERSE=PASS ro_tmux=0 build_tmux=1 approval_prompt=0` | 只读沙箱的 Codex 起不了 tmux，build（可写）能起且不弹审批 → 反向调用只从可写角色发起 |
-| `PROBE_LUNA=PASS ro_net=0 ww_net=1 rofix_net=1(P5c) peak=32 cap_config=32 total_done=100/100 all_luna_high=1 ro_writes=0 refused_spawn=7` | 普通只读沙箱不联网，可写沙箱联网；只读联网配置（`default_permissions="ro_net"` 一组 `-c`）可联网 → research 机制角色（D6）；并发配置 32 时同时运行峰值 32，累计完成 100 个分片，全部 Luna／high，只读下无写入。P5b 的 `CODEX_CALL=UNVERIFIED reason=subagent_unparsed`（36 次派发参数不全）由主会话逐个读 103 份子会话 `turn_context` 人工核过，全部 `gpt-6-luna`／`high` |
-| `PROBE_TRUST=PASS cx_auto=PASS cc_auto=PASS trusted_skip=1 foreign_keys=0` | D12 起改测自动确认：新目录里 Codex、Claude 的信任框都被启动器越过，已信任目录 2.2 秒内判 SKIP，不是本次起的会话没有收到任何按键。首版（341a8a7、aade88e）Codex 侧把启动画面误判为就绪而报 SKIP，cd309c8 改认状态行后通过 |
+| `PROBE_LUNA=PASS ro_net=0 ww_net=1 rofix_net=1(P5c) peak=32 cap_config=32 total_done=100/100 all_luna_high=1 ro_writes=0 refused_spawn=7` | 普通只读沙箱不联网，可写沙箱联网；只读联网配置（`default_permissions="ro_net"` 一组 `-c`）可联网 → research 机制角色（裁决 D6）；并发配置 32 时同时运行峰值 32，累计完成 100 个分片，全部 Luna／high，只读下无写入。P5b 的 `CODEX_CALL=UNVERIFIED reason=subagent_unparsed`（36 次派发参数不全）由主会话逐个读 103 份子会话 `turn_context` 人工核过，全部 `gpt-6-luna`／`high` |
+| `PROBE_TRUST=PASS cx_auto=PASS cc_auto=PASS trusted_skip=1 foreign_keys=0` | 裁决 D12 起改测自动确认：新目录里 Codex、Claude 的信任框都被启动器越过，已信任目录 2.2 秒内判 SKIP，不是本次起的会话没有收到任何按键。首版（341a8a7、aade88e）Codex 侧把启动画面误判为就绪而报 SKIP，cd309c8 改认状态行后通过 |
 
 ### 第二波：新入口验收
 
@@ -340,22 +342,25 @@ uv run --no-project python scripts/test_codex_call.py
 | `POLICY_SYNC=PASS drift_detected=1 corrupt_refused=3 pinned=1 haiku_medium_rejected=1 hook_corrupt=放行` | 页面修订号落后报 DRIFT；三份坏策略文件启动器都拒绝；v1 起跑、策略换成 v2 后 collect 仍按 v1 判 PASS，v2 下新起的同强度调用 `REFUSED effort_policy`；Haiku medium 被 `write` 拒绝；钩子读到坏文件时放行（已知局限） |
 | `POLICY_EFFORT_EXACT=PASS refused=3 positive=PASS fail_on_higher=1 fail_on_model=1` | 错强度、错模型、宿主不符三个拒绝；正例实跑 PASS；夹具里实际强度高于表值判 FAIL，型号代际不符判 FAIL。旧 `verify` 读不了新 `call.json`，旧漏洞对照记「不适用」 |
 | `LEGACY_BYPASS=PASS old_flag_refused=1 old_script_denied=3` | 只写 `--role` 被拒；三处旧版启动器（含项目子模块里的旧脚本）经 Bash 调用被钩子 D5 拒绝 |
-| `AWS_VETO=PASS refused=3 machine_unknown=1` | AWS 夹具主机上 `models`、`tui`、`claude-tui` 都 `aws_host`；未登记主机 `machine_unknown`（D11）。D4 未加 AWS 层，`resolved_astra_ultra` 不适用 |
+| `AWS_VETO=PASS refused=3 machine_unknown=1` | AWS 夹具主机上 `models`、`tui`、`claude-tui` 都 `aws_host`；未登记主机 `machine_unknown`（裁决 D11）。裁决 D4 未加 AWS 层，`resolved_astra_ultra` 不适用 |
 | `AGENT_GATE=PASS denied=6/6 allowed=4/4 workflow=posthoc` | 钩子矩阵：缺 model、Haiku 无 effort、Haiku medium、`[role=…]` 与模型不符、子代理里派非 Haiku、Bash 调旧脚本都被拒；合规派发都放行。对照：不挂钩子时全放行。首版在 `python3 -I` 下导入失败而静默失效，S2c 修复 |
 | `CLAUDE_VERIFY=PASS positive=PASS fix_model=FAIL:model fix_noeffort=UNVERIFIED:claude_fields report_unchanged_after_user_turn=1` | `claude-tui` 起 Sonnet medium 会话核验 PASS；改模型夹具 FAIL、删强度夹具 UNVERIFIED；用户追加一轮后 `report.md` 不变。Claude 侧 collect 不报 `extra_turns` |
 | `BUILD_PARITY=PASS cases=4 diff=0` | 主检出被拒 `build_cwd`、推送被拦、越界、正常提交四个场景新旧入口一致（越界场景由模型自行拒绝，`outside` 检测靠单测覆盖） |
 | `REVERSE_CALL=PASS sonnet=PASS opus=REFUSED:reverse_target new_sessions=1` | Codex build 会话里起 Sonnet 成功并经核验收回；起 Opus 被拒，未多起会话 |
-| `ASYNC_PUBLISH=PASS early_report=0 notified=1` | 核验判定写入在先、正文其次、仅 PASS 时改名为 `report.md`，采样未见提前发布；后台 collect 结束时宿主通知到主会话。不 PASS 不发布由单测覆盖（实跑反例里 Sol 自己改回了 `sub/` 前缀，未触发） |
-| `SUBAGENT_HELPERS=PARTIAL claude_bad_caught=1 codex_bad_caught=未触发 codex_ok=PASS research_cx_ro_net=PASS` | Claude 会话里派 Haiku 不带 effort 被判 `FAIL:subagent_model`，挂钩子时派发前即被拒；Codex 侧故意的坏派发没发生（启动器在提示词末尾自动附 explorer 要求，Sol 照做），沿用 P5 的结论；`research_cx` 只读联网实跑 `curl` 200、核验记 read-only。当时 Claude 侧正例 collect 因轮末通知卡住，S2c 14bf70f 修复后未另记判定行 |
-| `MAIN_ONLY=PASS refused=3 new_sessions=0` | Codex 子会话、Claude 子会话里起 Sol／Astra 角色都 `caller_not_main`；主会话的子代理经 Bash（含先 cd 再用相对路径）调启动器 `--as think` 被钩子 D3 拒绝。首版 D3 只认启动器脚本文本，S2c 改为直接按分工表判断 |
+| `ASYNC_PUBLISH=PASS early_report=0 notified=1` | Codex 侧顺序：判定先写进 `call.json`，正文写进 `report.unverified.md`，仅 PASS（build 另需 `BUILD_SCOPE=PASS`）时改名为 `report.md`，采样未见提前发布；Claude 侧 `verify_claude` 在内存判定后于同一把锁内按判定写 `report.md` 或 `report.unverified.md`，再写判定。两侧都以收集后的判定行为采信条件。后台 collect 结束时宿主通知到主会话。不 PASS 不发布由单测覆盖（实跑反例里 Sol 自己改回了 `sub/` 前缀，未触发） |
+| `SUBAGENT_HELPERS=PARTIAL claude_bad_caught=1 codex_bad_caught=未触发 codex_ok=PASS research_cx_ro_net=PASS`；补记 `claude_ok=PASS` | Claude 会话里派 Haiku 不带 effort 被判 `FAIL:subagent_model`，挂钩子时派发前即被拒；Codex 侧故意的坏派发没发生（启动器在提示词末尾自动附 explorer 要求，Sol 照做），沿用 P5 的结论；`research_cx` 只读联网实跑 `curl` 200、核验记 read-only。Claude 侧正例当时 collect 因轮末通知卡住；S2c 修复（ad59878 之前）后对同一真实会话重新 collect 得 `CLAUDE_CALL=PASS subagents=1` |
+| `TERM_WALL=PASS url_printed=1 restarted=1 seen_within_s<=1 token_in_argv=0 color=1 white_bg=1 bad_token=404 prod_8218_pid_unchanged=1` | 实测在 341a8a7 的固定副本、测试端口：杀掉测试墙后下一次 `tui --as cx_explore` 自动重起（新 PID）并打印网址，新会话 1 秒内上墙，接口保留 ANSI 颜色、页面白底，进程参数不含口令，错口令 404，正在用的 8218 实例 PID 不变 |
+| `COMPARE=PASS time_ratio=1.06 token_ratio=0.87 n=3` | 同一 12 行 diff 的审查，新旧入口三组、组内同时起：墙钟旧 24／23／23 秒、新 25／22／29 秒；用量旧 150612／114827／121882、新 105276／105698／154561 token。新入口没有明显变慢变贵 |
+| `MAIN_ONLY=PASS refused=3 new_sessions=0` | Codex 子会话、Claude 子会话里起 Sol／Astra 角色都 `caller_not_main`；主会话的子代理经 Bash（含先 cd 再用相对路径）调启动器 `--as think` 被钩子 D3 拒绝。首版钩子 D3 只认启动器脚本文本，S2c 改为直接按分工表判断 |
 
-没有写进证据文件、按未实测记的：V11 终端墙自愈现场判定行（新启动器起会话时确实打印出 `TERM_WALL=OK url=…`，起停自愈与不发按键由 `scripts/test_term_wall.py` 覆盖）、V12 新旧入口耗时与用量对比。
 
 ### 本次确认的已知局限
 
 - 钩子读不到策略文件时放行（启动器同一情形拒绝）。
-- 钩子只认直接执行、`python`／`python3`（只跳过不带值的 `-B -E -I -s -S -u`）与 `uv run` 三种写法，`env`、`bash -c` 包装与带值的解释器选项可绕过；用户在终端里自己敲的命令也管不到。
+- 钩子只认直接执行、`python`／`python3`（只跳过不带值的 `-B -E -I -s -S -u`）与 `uv run` 三种写法，`env`、`bash -c` 包装、shell 函数或别名封装（如 `cc() { … codex_call.py "$@"; }`，审查实测放行）与带值的解释器选项可绕过；用户在终端里自己敲的命令也管不到。
 - Workflow 的 `agent()` 不经钩子，Workflow 记录没有强度，只能靠模板与事后核模型名。
+- `claude-tui` 起的 Claude 会话核验要求本轮 Workflow 的每个 `agent()` 都是 Haiku：在那里跑含 `research_sum`（Sonnet）或 Opus 汇总的 Workflow 会判 `CLAUDE_CALL=FAIL reason=subagent_model`，所以这类 Workflow 放在主会话里跑。
+- `close` 不检查 `kill-session` 的返回码，`CODEX_CLOSE=PASS` 只表示已记录并已尝试关闭，以前后 `tmux ls` 为准。
 - 钩子只认带 `agent_id` 的子代理；被派 Claude 会话主线程再起 Claude 会话不受 `caller_not_main` 限制，子代理之下的再下一层不逐层核。
 - Claude 会话的轮末通知已落盘而助手尚未回应的瞬间，`collect` 可能取到上一条答复。
 - `claude-tui` 的拒绝行沿用 `CODEX_CALL=` 前缀。

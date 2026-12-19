@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"$AGENTMETARULES_ROOT/scripts/agent_gate.py\""
+            "command": "python3 -I \"<本机正本 clone>/scripts/agent_gate.py\""
           }
         ]
       }

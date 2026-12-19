@@ -229,6 +229,6 @@ def test_hook_settings_template(policy_file, tmp_path):
     assert entry["matcher"] == "Agent|Task|Bash"
     (hook,) = entry["hooks"]
     assert hook["type"] == "command"
-    assert hook["command"] == 'python3 -I "$AGENTMETARULES_ROOT/scripts/agent_gate.py"'
-    command = hook["command"].replace("$AGENTMETARULES_ROOT", str(root))
+    assert hook["command"] == 'python3 -I "<本机正本 clone>/scripts/agent_gate.py"'
+    command = hook["command"].replace("<本机正本 clone>", str(root))
     assert_isolated_hook_denies(command, tmp_path, shell=True)

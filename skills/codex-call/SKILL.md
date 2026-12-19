@@ -11,26 +11,23 @@ description: 在非 AWS 机器上经启动器 codex_call.py 按模型分工表�
 
 按顺序找：① 当前仓库 `.agentmetarules/scripts/codex_call.py`；② 全局 `CLAUDE.md` 本机专属段写明的正本 clone 路径下的 `scripts/codex_call.py`。都没有就停下告诉用户。同目录的 `policy_sync.py` 读写分工表同步副本（`<规则根>/policy/model-policy.json`）。
 
-```bash
-cc() { uv run --no-project python <规则根>/scripts/codex_call.py "$@"; }
-pol() { uv run --no-project python <规则根>/scripts/policy_sync.py "$@"; }
-```
+下文命令里的 `<CC>` 代表 `uv run --no-project python <规则根绝对路径>/scripts/codex_call.py`，`<POL>` 代表 `uv run --no-project python <规则根绝对路径>/scripts/policy_sync.py`。实际执行时每条都把它整段写出，不要包成 shell 函数或别名：派发钩子只认直接写出 `codex_call.py` 路径的调用，`cc() { …; }` 一类封装它识别不了，会被放行（2026-12-18 审查实测）。
 
 ## 派活前：同步分工表（每次）
 
 1. 用页面数据库工具读分工表 artifact `b666e2cb-661d-4dab-86e5-d809f78b5066` 的 `policy` 集合里 `default` 与各 `proj-*` 文档，记下各自修订号。
-2. `pol check --page-rev policy/default=<n>,policy/proj-robomme2=<m>`：
+2. `<POL> check --page-rev policy/default=<n>,policy/proj-robomme2=<m>`：
    - `POLICY_SYNC=OK version=<v>` → 直接派。
-   - `POLICY_SYNC=DRIFT version=<v>`（退出码 3）→ 把文档导出成 `{"docs": {"policy/default": {"version": <n>, "data": <文档内容>}, "policy/proj-robomme2": {…}}}` 写进临时文件，`pol write --input <文件>` → `POLICY_WRITE=OK version=<v+1>`，按第 11 条提交 `policy/model-policy.json`，再派。
-   - 报 `policy_missing`／`policy_corrupt`／`policy_invalid:<键>`（退出码 2）→ 先修好，`pol validate` 应为 `POLICY_VALIDATE=OK`。Haiku 或 Luna 行强度不是 `high` 时 `write` 会拒绝。
-3. 想知道某角色现在解析成什么：`pol show --as <角色键>`（输出 `<角色键> <宿主>:<族> <强度>`），全部：`pol show --json`。项目层按 `--cwd` 所在 git 仓库根的目录名识别。
+   - `POLICY_SYNC=DRIFT version=<v>`（退出码 3）→ 把文档导出成 `{"docs": {"policy/default": {"version": <n>, "data": <文档内容>}, "policy/proj-robomme2": {…}}}` 写进临时文件，`<POL> write --input <文件>` → `POLICY_WRITE=OK version=<v+1>`，按第 11 条提交 `policy/model-policy.json`，再派。
+   - 报 `policy_missing`／`policy_corrupt`／`policy_invalid:<键>`（退出码 2）→ 先修好，`<POL> validate` 应为 `POLICY_VALIDATE=OK`。Haiku 或 Luna 行强度不是 `high` 时 `write` 会拒绝。
+3. 想知道某角色现在解析成什么：`<POL> show --as <角色键>`（输出 `<角色键> <宿主>:<族> <强度>`），全部：`<POL> show --json`。项目层按 `--cwd` 所在 git 仓库根的目录名识别。
 
 Codex 宿主读不到页面，只能按同步副本走；页面改了而还没同步时它用旧版本。
 
 ## 会话首次调用前：主机检查、更新 CLI、报告版本
 
-1. `cc models` → 须 `CODEX_MODELS=PASS sol=<m> astra=<m> luna=<m> cli=<版本>`，否则停下。
-2. 独立安装的机器：先确认没有本会话在跑的 Codex 任务，再 `codex update`，然后再跑一次 `cc models` 报告更新后的版本与型号（第 42 条的例外）。MacBook：第 1 步的输出即为报告。
+1. `<CC> models` → 须 `CODEX_MODELS=PASS sol=<m> astra=<m> luna=<m> cli=<版本>`，否则停下。
+2. 独立安装的机器：先确认没有本会话在跑的 Codex 任务，再 `codex update`，然后再跑一次 `<CC> models` 报告更新后的版本与型号（第 42 条的例外）。MacBook：第 1 步的输出即为报告。
 
 ## 起会话
 
@@ -38,39 +35,39 @@ Codex 宿主读不到页面，只能按同步副本走；页面改了而还没�
 
 ```bash
 # Codex 行：起 tmux 会话 cc-codex-<编号>
-cc tui --as <角色键> --prompt <任务文件> --cwd <仓库根或 worktree> --out <输出根>
-cc tui --as code --prompt <任务文件> --cwd <worktree 绝对路径> --out <输出根（放 worktree 外）> [--allow-dirty <路径>]
-cc tui --as operate --send-task --prompt <带已确认终稿的任务> --cwd <目录> --out <输出根>   # 只用于用户点名经 Codex 发送
+<CC> tui --as <角色键> --prompt <任务文件> --cwd <仓库根或 worktree> --out <输出根>
+<CC> tui --as code --prompt <任务文件> --cwd <worktree 绝对路径> --out <输出根（放 worktree 外）> [--allow-dirty <路径>]
+<CC> tui --as operate --send-task --prompt <带已确认终稿的任务> --cwd <目录> --out <输出根>   # 只用于用户点名经 Codex 发送
 # Claude 行：起 tmux 会话 cc-claude-<编号>，带 --remote-control <编号>
-cc claude-tui --as <角色键> --prompt <任务文件> --cwd <仓库根> --out <输出根>
+<CC> claude-tui --as <角色键> --prompt <任务文件> --cwd <仓库根> --out <输出根>
 ```
 
 起跑输出依次是：`TRUST_AUTO=SKIP|PASS|FAIL`、`CODEX_CALL=STARTED …`（或 `CLAUDE_CALL=STARTED …`）、`ATTACH: tmux attach -t '=<会话名>'`、`TERM_WALL=OK url=http://<主机>:<端口>/<口令>/?pat=cc-`（看护脚本缺失或失败时为 `TERM_WALL=WARN reason=missing|exit`，会话照常起）。
 
 **起跑当轮必做**：在用户的终端面板新开标签执行 `ATTACH:` 那条命令（桌面应用用 `mcp__terminal__run_in_terminal`，再 `mcp__ccd_view__show_pane` 展开；没有这类工具就把命令给用户），同时把终端墙网址给用户（第 46 条；网址里有口令，只给用户本人，不写进仓库或提交说明）。`claude-tui` 起的会话还会出现在用户 app 的 Remote Control 列表里。
 
-**信任框自动确认（D12）**：没被信任过的目录会先弹「信任此文件夹」确认框，启动器自动确认，只对本次起的确切会话名按键：`TRUST_AUTO=PASS`（确认框出现并已越过）、`SKIP`（没出现）、`FAIL`（按后框没消失或会话起不来；不重复按，看终端后自行处理或告诉用户）。
+**信任框自动确认（裁决 D12）**：没被信任过的目录会先弹「信任此文件夹」确认框，启动器自动确认，只对本次起的确切会话名按键：`TRUST_AUTO=PASS`（确认框出现并已越过）、`SKIP`（没出现）、`FAIL`（按后框没消失或会话起不来；不重复按，看终端后自行处理或告诉用户）。
 
 **一律交互**：`run`、`run --detach`、`resume` 默认 `REFUSED reason=role_mode detail=interactive_only`，禁止使用；`CODEX_CALL_ALLOW_NONINTERACTIVE=1` 只供单测。`tui` 的提示词超过 100 KiB 即 `prompt_too_large`：大段内容写进文件、提示词里只给路径。
 
 ## 谁能起谁
 
-- **只有主会话能起 Sol、Astra**。启动器起的会话环境带 `AGENT_CALL_PARENT=<codex|claude>:<编号>`，在里面 `tui --as` 一个解析为 Sol／Astra 的角色即 `REFUSED reason=caller_not_main`；Claude 子代理经 Bash 调启动器起 Luna、Haiku 以外的角色，被派发钩子（D3）拒绝。子代理与被派会话只能调探索角色：`cx_explore`、`cx_web`（Luna），`explore`、`research`、`research_web`（Haiku）。
+- **只有主会话能起 Sol、Astra**。启动器起的会话环境带 `AGENT_CALL_PARENT=<codex|claude>:<编号>`，在里面 `tui --as` 一个解析为 Sol／Astra 的角色即 `REFUSED reason=caller_not_main`；Claude 子代理经 Bash 调启动器起 Luna、Haiku 以外的角色，被派发钩子 D3 拒绝。子代理与被派会话只能调探索角色：`cx_explore`、`cx_web`（Luna），`explore`、`research`、`research_web`（Haiku）。
 - **反向（Codex 派 Claude）**：Codex 会话里跑 `claude-tui`，目标只许解析为 Sonnet 或 Haiku（如 `review_a`、`explore`），否则 `REFUSED reason=reverse_target`。只读沙箱的 Codex 起不了 tmux，只从可写角色（build）发起。
 - 同一会话内派 Claude 子代理仍用 Agent 工具，显式写 `model` 与 `effort`（按分工表），不走启动器。
 
 ## 取结果、核验、关会话
 
 ```bash
-cc collect --call <输出根>/<编号>/call.json --timeout 3600   # 前台等；也可放进 Bash 后台任务，结束时宿主通知
-cc verify  --call <输出根>/<编号>/call.json                  # 事后复核
-cc close   --call <输出根>/<编号>/call.json                  # review、think、draw 与已交回的 Claude 会话取完即关；chat、operate 等用户说结束
+<CC> collect --call <输出根>/<编号>/call.json --timeout 3600   # 前台等；也可放进 Bash 后台任务，结束时宿主通知
+<CC> verify  --call <输出根>/<编号>/call.json                  # 事后复核
+<CC> close   --call <输出根>/<编号>/call.json                  # review、think、draw 与已交回的 Claude 会话取完即关；chat、operate 等用户说结束
 ```
 
 - 采信条件：Codex 侧 `CODEX_COLLECT=PASS` 之后那一行 `CODEX_CALL=PASS … model=<m> effort=<表值> … sub_bad=0 sub_review=<none|needed>`；build 另需同轮 `BUILD_SCOPE=PASS`。Claude 侧 `CODEX_COLLECT=PASS call=… session=…` 之后那一行 `CLAUDE_CALL=PASS … model=<m> effort=<表值> … sub_bad=0`。`report.md` 只在 PASS 后才出现；不 PASS 时只有 `report.unverified.md`，正文不采信。
 - 强度必须等于表值：实际更高也判 `FAIL reason=effort`；模型不属表中模型族判 `FAIL reason=model`。
 - `sub_review=needed`：父进程不是只读沙箱而后代执行过命令或用过电脑与浏览器工具，先看 `call.json` 里 `verify.subagent_commands` 再采信。`external_tools`／`sub_external_tools` 列出的连接器、电脑控制、浏览器调用，当轮告诉用户。
-- `reason=subagent_model`：打开对应子会话记录看实际型号与强度；Codex 侧常见原因是派发时漏写 `agent_type: "explorer"`（启动器已在提示词末尾自动附这句）；Claude 侧是帮手不是 Haiku 或强度不是 `high`。
+- `reason=subagent_model`：打开对应子会话记录看实际 `model`、`reasoning_effort` 与派发参数里的 `fork_turns`（须 Luna 族、`high`、`none`；Claude 侧须 Haiku、`effort=high`），判定只看这几项。`agent_type` 本身没有判定分支，但仍是派发要求：Codex 侧写别的 `agent_type`（如 `reviewer`）时角色绑定的型号会盖过 `model` 参数而按 Sol 跑，于是在实际 `model` 上判 FAIL；启动器已在提示词末尾自动附「一律写 `agent_type: "explorer"`」。
 - `CLAUDE_CALL=UNVERIFIED reason=claude_fields`：会话记录缺强度字段或首轮还没完成，稍后再 `verify`。
 - `CODEX_COLLECT=FAIL reason=timeout` 可再 collect；`exited`、`exit`、`empty_report`、`CODEX_COLLECT=UNVERIFIED reason=no_match|ambiguous` 都不采信。
 - 不要直接 `tmux kill-session`：没有 close 标记时会话消失会被判 `exited`。删前删后各 `tmux ls`。核验完成前不要手动 `codex resume`／`codex fork` 同一会话。
@@ -89,7 +86,7 @@ cc close   --call <输出根>/<编号>/call.json                  # review、thi
 
 ## 发送类任务两步
 
-经互联网发给别人的内容首轮只起草。用户确认那一版终稿后默认由 Claude 连接器发；要经 Codex 发，只能在用户点名之后由主会话用 `cc tui --as operate --send-task …` 下达带终稿与收件人的任务。「点名用 Sol」与「同意发出这一版」是两件事。
+经互联网发给别人的内容首轮只起草。用户确认那一版终稿后默认由 Claude 连接器发；要经 Codex 发，只能在用户点名之后由主会话用 `<CC> tui --as operate --send-task …` 下达带终稿与收件人的任务。「点名用 Sol」与「同意发出这一版」是两件事。
 
 ## 归档与脱敏
 
@@ -97,7 +94,7 @@ cc close   --call <输出根>/<编号>/call.json                  # review、thi
 
 ## 已知局限
 
-派发钩子读不到策略文件时放行；经 `env`、`bash -c` 包装或带值的解释器选项调启动器可绕过钩子；Workflow 的 `agent()` 不经钩子（事后核模型名，记录无强度）；被派 Claude 会话主线程再起 Claude 会话不受 `caller_not_main` 限制，子代理之下的再下一层不逐层核；Claude 会话轮末通知已落盘而助手尚未回应的瞬间，`collect` 可能取到上一条答复；`claude-tui` 的拒绝行沿用 `CODEX_CALL=` 前缀。其余见正本 `rules/39.md`「已知局限」与 `docs/claude-calls-codex.md`。
+派发钩子读不到策略文件时放行；经 `env`、`bash -c` 包装、shell 函数或别名封装、或带值的解释器选项调启动器可绕过钩子；Workflow 的 `agent()` 不经钩子（事后核模型名，记录无强度）；被派 Claude 会话主线程再起 Claude 会话不受 `caller_not_main` 限制，子代理之下的再下一层不逐层核；Claude 会话轮末通知已落盘而助手尚未回应的瞬间，`collect` 可能取到上一条答复；`claude-tui` 的拒绝行沿用 `CODEX_CALL=` 前缀。其余见正本 `rules/39.md`「已知局限」与 `docs/claude-calls-codex.md`。
 
 ## 安装
 
