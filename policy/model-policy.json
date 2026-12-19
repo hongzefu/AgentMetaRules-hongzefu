@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": 1,
+  "version": 2,
   "page_rev": {
-    "policy/default": 9,
+    "policy/default": 10,
     "policy/proj-robomme2": 5
   },
-  "synced_at": "2026-12-18T18:49:04-05:00",
+  "synced_at": "2026-12-19T10:28:02-05:00",
   "source": {
     "artifact": "b666e2cb-661d-4dab-86e5-d809f78b5066",
     "docs": [
@@ -16,16 +16,16 @@
   "layers": {
     "default": {
       "chat": {
-        "m": "codex:astra",
-        "e": "medium"
+        "e": "medium",
+        "m": "codex:astra"
       },
       "draw_cx": {
-        "m": "codex:astra",
-        "e": "medium"
+        "e": "medium",
+        "m": "codex:astra"
       },
       "review_plan_cx": {
-        "m": "codex:sol",
-        "e": "medium"
+        "e": "medium",
+        "m": "codex:sol"
       },
       "code": {
         "e": "medium",
