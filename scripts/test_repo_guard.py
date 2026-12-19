@@ -148,6 +148,51 @@ class StartHookJsonTests(unittest.TestCase):
         self.assertEqual(data, {"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                        "additionalContext": "REPO_SYNC=NOT_GIT"}})
 
+    # 不是仓库、下一层正好一个已接入规则的仓库 → next=（2026-12-18） -------------------
+
+    def _wrapper_with(self, *kinds: str) -> Path:
+        """建一个非仓库目录，下一层按 kinds 放仓库：onboarded（有子模块）、marked（有标记块）、canon、plain。"""
+        wrap = self.tmp / "wrap"
+        wrap.mkdir()
+        for i, kind in enumerate(kinds):
+            repo = _init_repo(wrap / f"r{i}-{kind}")
+            if kind == "onboarded":
+                (repo / rg.SUBMODULE_PATH).mkdir()
+                _git(repo / rg.SUBMODULE_PATH, "init", "-q")
+            elif kind == "marked":
+                (repo / "AGENTS.md").write_text(
+                    "<!-- AGENTMETARULES:BEGIN common-agents src=" + "0" * 40 + " -->\nx\n", encoding="utf-8")
+            elif kind == "canon":
+                (repo / "CLAUDE.global.md").write_text("x\n", encoding="utf-8")
+                (repo / "scripts").mkdir()
+                (repo / "scripts" / "sync_rules.py").write_text("\n", encoding="utf-8")
+        (wrap / "data").mkdir()  # 普通数据目录不影响判断
+        return wrap
+
+    def test_not_git_next_single_onboarded(self):
+        wrap = self._wrapper_with("onboarded", "plain")
+        self.assertEqual(_run_start(wrap, False).splitlines(),
+                         [f"REPO_SYNC=NOT_GIT next={wrap / 'r0-onboarded'}"])
+        data = json.loads(_run_start(wrap, True))
+        self.assertEqual(data["hookSpecificOutput"]["additionalContext"],
+                         f"REPO_SYNC=NOT_GIT next={wrap / 'r0-onboarded'}")
+        self.assertNotIn("systemMessage", data)
+
+    def test_not_git_next_marked_or_canon(self):
+        for kind in ("marked", "canon"):
+            with self.subTest(kind=kind):
+                wrap = self._wrapper_with(kind)
+                self.assertEqual(_run_start(wrap, False).splitlines(),
+                                 [f"REPO_SYNC=NOT_GIT next={wrap / ('r0-' + kind)}"])
+                shutil.rmtree(wrap)
+
+    def test_not_git_no_next_when_none_or_several(self):
+        for kinds in (("plain",), ("onboarded", "marked"), ()):
+            with self.subTest(kinds=kinds):
+                wrap = self._wrapper_with(*kinds)
+                self.assertEqual(_run_start(wrap, False).splitlines(), ["REPO_SYNC=NOT_GIT"])
+                shutil.rmtree(wrap)
+
     def test_exception_still_valid_json(self):
         for exc in (RuntimeError("boom"), subprocess.TimeoutExpired(["git", "fetch"], 20)):
             buf = io.StringIO()
