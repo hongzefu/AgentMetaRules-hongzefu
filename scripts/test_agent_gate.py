@@ -131,6 +131,21 @@ def test_bash_launcher_hook(policy_file, tmp_path, command, child, denied):
         assert result.stdout == ""
 
 
+@pytest.mark.parametrize("command", [
+    "cd {repo} && python3 scripts/codex_call.py tui --as think",
+    "cd {scripts} && python3 codex_call.py tui --as code",
+])
+def test_bash_launcher_d3_after_cd(policy_file, command):
+    scripts = Path(agent_gate.__file__).resolve().parent
+    event = {
+        "tool_name": "Bash", "cwd": "/tmp", "agent_id": "a1",
+        "tool_input": {"command": command.format(
+            repo=shlex.quote(str(scripts.parent)), scripts=shlex.quote(str(scripts)),
+        )},
+    }
+    assert agent_gate.denial(event).startswith("D3：")
+
+
 def test_bash_launcher_uses_project_from_hook_cwd(policy_file, tmp_path):
     policy = json.loads(policy_file.read_text(encoding="utf-8"))
     policy["layers"]["projects"]["robomme2"]["think"] = {"m": "codex:luna", "e": "high"}

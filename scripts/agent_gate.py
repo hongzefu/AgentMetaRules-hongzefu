@@ -68,12 +68,7 @@ def launcher_invocations(command, cwd):
             while args and args[0] in {"-B", "-E", "-I", "-s", "-S", "-u", "--"}:
                 args = args[1:]
         if args and Path(args[0]).name == "codex_call.py":
-            script = cwd / args[0]
-            try:
-                source = script.read_text(encoding="utf-8")
-            except (OSError, UnicodeError):
-                continue
-            yield script, args[1:], "POLICY_TO_MECH" not in source
+            yield cwd / args[0], args[1:]
 
 
 def startup_role(args):
@@ -90,7 +85,7 @@ def startup_role(args):
 
 
 def subagent_launcher_denial(invocations, cwd):
-    roles = [role for _, args, _ in invocations if (role := startup_role(args))]
+    roles = [role for _, args in invocations if (role := startup_role(args))]
     if not roles:
         return None
     project = policy_sync.project_for(cwd) or ""
@@ -111,8 +106,12 @@ def denial(event):
         if tool == "Agent":
             return agent_denial(event, policy_sync.load_policy(), cwd)
         invocations = list(launcher_invocations(event["tool_input"]["command"], cwd))
-        for script, _, legacy in invocations:
-            if legacy:
+        for script, _ in invocations:
+            try:
+                source = script.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+            if "POLICY_TO_MECH" not in source:
                 policy_sync.load_policy()
                 return f"D5：{script} 不支持 --as。请升级规则子模块，并用支持 --as 的 codex_call.py。"
         if "agent_id" in event:
