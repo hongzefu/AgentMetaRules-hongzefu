@@ -6,7 +6,7 @@
 - ``start``：只读（唯一的网络操作是 fetch）。对当前仓库 ``git fetch --quiet``，对子模块 ``.agentmetarules``
   做 ``git fetch --quiet origin main``，输出三行判定：
 
-    REPO_SYNC=OK|BEHIND n=|DIVERGED|NO_UPSTREAM|FETCH_FAIL|DETACHED|NOT_GIT
+    REPO_SYNC=OK|BEHIND n=|DIVERGED|NO_UPSTREAM|FETCH_FAIL|DETACHED|NOT_GIT [next=<路径>]
     PUSH_STATE=CLEAN|AHEAD n=|EXEMPT reason=sub_worktree|no_upstream|hold
     RULES_SYNC=OK|BEHIND n=|NO_SUBMODULE|NOT_ONBOARDED
 
@@ -217,12 +217,13 @@ class State:
         self.rules = "NO_SUBMODULE"
         self.rules_behind: Optional[int] = None
         self.rules_note = ""
+        self.next_repo: Optional[str] = None  # 当前目录不是仓库时，下一层唯一一个已接入规则的仓库
 
     # 三行判定 -------------------------------------------------------------
 
     def repo_line(self) -> str:
         if self.top is None:
-            return "REPO_SYNC=NOT_GIT"
+            return "REPO_SYNC=NOT_GIT" + (f" next={self.next_repo}" if self.next_repo else "")
         extra = f" dirty={self.dirty}"
         if self.branch is None:
             return "REPO_SYNC=DETACHED" + extra
@@ -295,11 +296,31 @@ def _hold_path(git_dir: str) -> str:
     return os.path.join(git_dir, HOLD_NAME)
 
 
+def _next_onboarded_repo(cwd: str) -> Optional[str]:
+    """当前目录不是 git 仓库时，看下一层：正好有一个已接入规则的仓库（有子模块或标记块，或正本本身）就返回它。"""
+    try:
+        entries = sorted(os.scandir(cwd), key=lambda e: e.name)
+    except OSError:
+        return None
+    found = []
+    for e in entries:
+        if e.name.startswith(".") or not e.is_dir(follow_symlinks=False):
+            continue
+        p = e.path
+        if not os.path.exists(os.path.join(p, ".git")):
+            continue
+        if (os.path.exists(os.path.join(p, SUBMODULE_PATH, ".git")) or _submodule_registered(p)
+                or _has_markers(p) or _is_canon(p)):
+            found.append(p)
+    return found[0] if len(found) == 1 else None
+
+
 def collect(cwd: str, do_fetch: bool = True) -> State:
     """采集状态；do_fetch=False 时不碰网络（post-commit 用）。"""
     st = State()
     top = git_out(["rev-parse", "--show-toplevel"], cwd)
     if not top:
+        st.next_repo = _next_onboarded_repo(cwd)
         return st
     st.top = top
     gd = git_out(["rev-parse", "--absolute-git-dir"], top)

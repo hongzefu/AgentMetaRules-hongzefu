@@ -44,6 +44,7 @@ import subprocess
 import sys
 import time
 import traceback
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
@@ -57,28 +58,42 @@ EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ult
 # 角色矩阵（计划第一部分 3.1、第二部分 1.1）
 # sandbox / approval 为 None 表示沿用用户的 config.toml，不传、不查
 ROLES: Dict[str, Dict[str, Any]] = {
-    "review": {"family": "sol", "default_effort": "high", "sandbox": "read-only", "approval": "never",
+    "review": {"sandbox": "read-only", "approval": "never",
                "header": "standard", "schema": True},
-    "think": {"family": "astra", "default_effort": "high", "sandbox": "read-only", "approval": "never",
+    "think": {"sandbox": "read-only", "approval": "never",
               "header": "standard", "schema": False},
-    "explore": {"family": "luna", "default_effort": "high", "sandbox": "read-only", "approval": "never",
+    "explore": {"sandbox": "read-only", "approval": "never",
                 "header": "standard", "schema": False},
-    "draw": {"family": "astra", "default_effort": "high", "sandbox": "workspace-write", "approval": "never",
+    "research": {"sandbox": "read-only", "approval": "never", "header": "standard", "schema": False},
+    "draw": {"sandbox": "workspace-write", "approval": "never",
              "header": "standard", "schema": False},
-    "chat": {"family": "astra", "default_effort": "high", "sandbox": None, "approval": None,
+    "chat": {"sandbox": None, "approval": None,
              "header": "chat", "schema": False},
-    "operate": {"family": "sol", "default_effort": "high", "sandbox": None, "approval": None,
+    "operate": {"sandbox": None, "approval": None,
                 "header": "chat", "schema": False},
     # build：Sol 在 git worktree 里写代码、短测、提交（2026-12-11）。一律 Codex Auto Mode（--approve-for-me）起，
     # 不传 -s 与 approval_policy；S1 实测生效设置为 sandbox=workspace-write、approval=on-request、
     # approvals_reviewer=auto_review，核验按这三项认。
-    "build": {"family": "sol", "default_effort": "high", "sandbox": "workspace-write", "approval": "on-request",
+    "build": {"sandbox": "workspace-write", "approval": "on-request",
               "reviewer": "auto_review", "header": "build", "schema": False},
 }
 
+POLICY_TO_MECH = {
+    "code": "build", "think": "think", "operate": "operate", "run": "operate",
+    "cx_explore": "explore", "cx_web": "explore", "research_cx": "research",
+    "review_plan_cx": "review", "chat": "chat", "draw_cx": "draw",
+    "review_a": "review", "review_b": "review", "judge": "review", "research_sum": "review",
+    "think2": "think", "draw": "draw",
+    "explore": "explore", "research_web": "explore", "research": "research",
+    "operate_cc": "operate", "orchestrator": "operate", "watch": "operate",
+}
+RESEARCH_EXTRA_CONFIG = ["-c", 'default_permissions="ro_net"',
+                         "-c", 'permissions.ro_net.extends=":read-only"',
+                         "-c", "permissions.ro_net.network.enabled=true"]
+
 SUBCOMMAND_ROLES: Dict[str, Tuple[str, ...]] = {
-    "run": ("review", "think", "explore", "draw", "build"),
-    "tui": ("review", "think", "explore", "draw", "chat", "operate", "build"),
+    "run": ("review", "think", "explore", "research", "draw", "operate", "build"),
+    "tui": tuple(ROLES),
     "resume": ("review", "build"),
 }
 
@@ -311,7 +326,7 @@ def read_retries() -> int:
         return 5
 
 
-def host_check() -> None:
+def host_check() -> str:
     """主机检查（fail-closed）：配置读不到 → machine_config；强制键不存在 → machine_unknown；
     本机条目带 ``"_env": "aws"`` → aws_host。选键规则同 sync_rules.py（强制键优先，否则 hostname 最长前缀）。"""
     try:
@@ -339,16 +354,13 @@ def host_check() -> None:
             raise Refused("machine_unknown", forced)
         if machines[forced].get("_env") == "aws":
             raise Refused("aws_host", forced)
+        return forced
+    if not cands:
+        raise Refused("machine_unknown", host)
+    return hk
 
 
 # ---------------------------------------------------------------- 型号与强度
-
-def effort_rank(effort: Optional[str]) -> int:
-    if effort is None:
-        return -1
-    e = str(effort).strip().strip('"').lower()
-    return EFFORT_ORDER.index(e) if e in EFFORT_ORDER else -1
-
 
 def parse_slug(slug: str) -> Optional[Tuple[Tuple[int, ...], str]]:
     m = SLUG_RE.match(slug or "")
@@ -401,23 +413,55 @@ def cli_version() -> str:
         return "unknown"
 
 
-def check_args(sub: str, role: str, effort: Optional[str], model: Optional[str]) -> str:
-    """参数检查（顺序：主机 → role_mode → bad_args → effort_below_medium → luna_effort → model_not_in_family）。"""
-    host_check()
+def check_caller(family: Optional[str]) -> None:
+    if "AGENT_CALL_PARENT" in os.environ and family in ("sol", "astra"):
+        raise Refused("caller_not_main")
+
+
+def resolve_call_policy(args: argparse.Namespace, host: str) -> str:
+    machine = host_check()
+    if not args.policy_role:
+        raise Refused("policy_role_required")
+    try:
+        import policy_sync
+    except ImportError:
+        raise Refused("policy", "policy_missing")
+    try:
+        project = policy_sync.project_for(args.cwd) if hasattr(policy_sync, "project_for") else None
+        row = policy_sync.resolve(args.policy_role, machine_key=machine, project=project or "")
+    except policy_sync.PolicyError as e:
+        reason = getattr(e, "reason", None) or str(e)
+        if reason == "unknown_role":
+            raise Refused("unknown_role")
+        raise Refused("policy", reason)
+    if row["host"] != host:
+        raise Refused("host_mismatch")
+    args.policy = {"version": row["version"], "digest": row["digest"], "role": args.policy_role,
+                   "resolved": {k: row[k] for k in ("host", "family", "effort")},
+                   "project": project, "machine": machine}
+    return row["effort"]
+
+
+def check_effort(args: argparse.Namespace, effort: str) -> None:
+    if args.effort is not None and args.effort != effort:
+        raise Refused("effort_policy")
+
+
+def check_args(sub: str, args: argparse.Namespace) -> str:
+    effort = resolve_call_policy(args, "codex")
+    family = args.policy["resolved"]["family"]
+    check_caller(family)
     require_interactive(sub)
-    if role not in ROLES or role not in SUBCOMMAND_ROLES.get(sub, ()):
+    role = POLICY_TO_MECH.get(args.policy_role)
+    if args.role is not None and args.role != role:
+        raise Refused("bad_args", "role_policy_mismatch")
+    if role not in SUBCOMMAND_ROLES[sub]:
         raise Refused("role_mode")
-    spec = ROLES[role]
-    eff = (effort or spec["default_effort"]).strip().lower()
-    if eff not in EFFORT_ORDER:
-        raise Refused("bad_args", f"effort={eff}")
-    if effort_rank(eff) < effort_rank("medium"):
-        raise Refused("effort_below_medium")
-    if spec["family"] == "luna" and eff != "high":
-        raise Refused("luna_effort")
-    if model is not None and not in_family(model, spec["family"]):
+    args.role = role
+    check_effort(args, effort)
+    if args.model is not None and not in_family(args.model, family):
         raise Refused("model_not_in_family")
-    return eff
+    return effort
 
 
 # ---------------------------------------------------------------- 时间、编号、文件
@@ -1107,9 +1151,10 @@ def _verify_once(root: Path, thread_id: str, turn_id: str, expect: Dict[str, Any
     }
 
     reasons: List[str] = []
-    if expect.get("model") and model != expect["model"]:
+    if (expect.get("model") and model != expect["model"]) or (
+            expect.get("family") and not in_family(model, expect["family"])):
         reasons.append("model")
-    if expect.get("effort") and effort_rank(effort) < effort_rank(expect["effort"]):
+    if expect.get("effort") and effort != expect["effort"]:
         reasons.append("effort")
     if expect.get("sandbox") and sandbox != expect["sandbox"]:
         reasons.append("sandbox")
@@ -1140,11 +1185,12 @@ def verify_turn(root: Path, thread_id: str, turn_id: str, expect_model: Optional
                 expect_effort: Optional[str], expect_sandbox: Optional[str] = None,
                 expect_approval: Optional[str] = None, exit_code: Optional[int] = None,
                 schema_errors: Optional[List[str]] = None, expect_cwd: Optional[str] = None,
-                subagent_wait: float = 0.0, expect_reviewer: Optional[str] = None) -> Dict[str, Any]:
+                subagent_wait: float = 0.0, expect_reviewer: Optional[str] = None,
+                expect_family: Optional[str] = None) -> Dict[str, Any]:
     """核验一轮。后代仍在运行或记录未落盘时有限等待（subagent_wait 秒），仍不完整即 UNVERIFIED。"""
     expect = {"model": expect_model, "effort": expect_effort, "sandbox": expect_sandbox,
               "approval": expect_approval, "exit_code": exit_code, "schema_errors": schema_errors,
-              "cwd": expect_cwd, "reviewer": expect_reviewer}
+              "cwd": expect_cwd, "reviewer": expect_reviewer, "family": expect_family}
     deadline = time.time() + max(0.0, subagent_wait)
     while True:
         res = _verify_once(root, thread_id, turn_id, expect)
@@ -1215,13 +1261,16 @@ def read_text(path: Path) -> str:
         return ""
 
 
-def exec_argv(model: str, effort: str, sandbox: str, workdir: str, schema: Optional[str],
-              image: Optional[str], report: Path, auto: bool = False) -> List[str]:
+def exec_argv(model: str, effort: str, sandbox: Optional[str], workdir: str, schema: Optional[str],
+              image: Optional[str], report: Path, auto: bool = False,
+              extra_config: Sequence[str] = ()) -> List[str]:
     """auto=True（build）：Codex Auto Mode，带 --approve-for-me，不传 -s 与 approval_policy（两者与之冲突）。"""
     argv = [codex_bin(), "exec", "-m", model, "-c", f'model_reasoning_effort="{effort}"']
     if auto:
         argv += ["--approve-for-me"]
-    else:
+    elif extra_config:
+        argv += ["-c", 'approval_policy="never"', *extra_config]
+    elif sandbox is not None:
         argv += ["-c", 'approval_policy="never"', "-s", sandbox]
     argv += ["-C", workdir, "--skip-git-repo-check", "--json"]
     if schema:
@@ -1572,7 +1621,7 @@ def check_inputs(args: argparse.Namespace) -> None:
 
 def prepare(sub: str, args: argparse.Namespace) -> Tuple[str, List[str], str]:
     """参数检查 + 输入检查 + 选型。返回 (强度, 候选型号, luna 型号)。"""
-    effort = check_args(sub, args.role, args.effort, args.model)
+    effort = check_args(sub, args)
     check_inputs(args)
     if args.role == "build":
         args.build_ctx = build_context(args.cwd, getattr(args, "allow_dirty", None) or [])
@@ -1586,9 +1635,10 @@ def prepare(sub: str, args: argparse.Namespace) -> Tuple[str, List[str], str]:
     luna = select_family(cat, "luna")
     if not luna:
         raise CatalogError("目录里没有可见的 Luna 族型号")
-    fam = select_family(cat, ROLES[args.role]["family"])
+    family = args.policy["resolved"]["family"]
+    fam = select_family(cat, family)
     if not args.model and not fam:
-        raise CatalogError(f"目录里没有可见的 {ROLES[args.role]['family']} 族型号")
+        raise CatalogError(f"目录里没有可见的 {family} 族型号")
     model = args.model or fam[0]
     # 同族里版本低于所用型号的最高一个，供型号不可用时调用方用 --model 重起（脚本不自动换）
     mv = parse_slug(model)[0]  # type: ignore[index]
@@ -1621,7 +1671,8 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
     if not schema and spec["schema"] and mode == "run":
         schema = str(templates_dir() / "codex_review_schema.json")
     call = {
-        "call_id": call_id, "role": role, "mode": mode, "detach": bool(getattr(args, "detach", False)),
+        "call_id": call_id, "role": role, "policy": args.policy, "mode": mode,
+        "detach": bool(getattr(args, "detach", False)),
         "model": model, "effort": effort, "sandbox": spec["sandbox"], "approval": spec["approval"],
         "caller_dir": caller, "workdir": workdir, "out_dir": str(out), "tmux_session": None,
         "schema": schema, "image": getattr(args, "image", None), "luna_model": luna,
@@ -1644,9 +1695,59 @@ def init_call(args: argparse.Namespace, mode: str, effort: str, model: str, luna
     return call_id, out, call
 
 
+def unverified_report(path: Path) -> Path:
+    return path.with_suffix(".unverified.md")
+
+
+def demote_report(path: Path) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        path.replace(unverified_report(path))
+
+
+def report_verdict(call: Dict[str, Any], rec: Dict[str, Any], thread: str, turn: str,
+                   report_text: str, schema: Optional[str], exit_code: Optional[int],
+                   subagent_wait: float) -> Dict[str, Any]:
+    if not report_text.strip():
+        return {"verdict": "FAIL", "reason": "empty_report", "fields": {"thread": thread, "turn": turn},
+                "details": {}}
+    resolved = (call.get("policy") or {}).get("resolved", {})
+    schema_errors = check_report_schema(report_text, schema) if schema else None
+    res = verify_turn(Path(call["sessions_root"]), thread, turn, rec.get("model"),
+                      resolved.get("effort", rec.get("effort")), rec.get("sandbox"), rec.get("approval"),
+                      exit_code=exit_code, schema_errors=schema_errors, expect_cwd=rec.get("cwd"),
+                      subagent_wait=subagent_wait, expect_reviewer=rec.get("reviewer"),
+                      expect_family=resolved.get("family"))
+    res["details"]["schema_errors"] = schema_errors or []
+    return res
+
+
+def publish_report(cpath: Path, idx: int, thread: str, turn: str, text: str,
+                   res: Dict[str, Any], mode: str) -> None:
+    # 交互 build 在绑定轮完成时冻结范围快照；verify 只复用已存结果或正常结束的快照。
+    build_scope_for_turn(cpath, idx, ended=mode == "tui" and res["reason"] != "empty_report")
+
+    with call_lock(cpath):
+        c = read_json(cpath)
+        apply_exit_override(c, idx, res, mode)
+        rec = c["turns"][idx]
+        rec.update(thread_id=thread, turn_id=turn, verdict=res["verdict"], reason=res["reason"],
+                   verify=res["details"], fields=res["fields"], verified_at=time.time())
+        write_json(cpath, c)
+        path = cpath.parent / rec.get("report", "report.md")
+        raw = unverified_report(path)
+        scope_ok = c.get("role") != "build" or (rec.get("build_scope") or {}).get("verdict") == "PASS"
+        if text.strip():
+            raw.write_text(text, encoding="utf-8")
+        if res["verdict"] == "PASS" and scope_ok:
+            raw.replace(path)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+
+
 def finalize_bound(cpath: Path, idx: int, thread: str, turn: str, exit_code: Optional[int],
                    schema: Optional[str], subagent_wait: float, report_from_rollout: bool,
-                   report_src: Optional[Path] = None, mode: str = "run") -> Dict[str, Any]:
+                   mode: str = "run") -> Dict[str, Any]:
     """绑定后：取报告（空报告即 FAIL）、校验 schema、核验；在写回判定的同一把锁内重读退出码，
     非 0 即覆盖为 FAIL reason=exit；交互界面会话已消失而退出码仍缺失即 exited。"""
     with call_lock(cpath):
@@ -1662,28 +1763,11 @@ def finalize_bound(cpath: Path, idx: int, thread: str, turn: str, exit_code: Opt
             last = Rollout(p).turn_completed.get(turn, {}).get("last_agent_message")
     except DuplicateRollout:
         pass
-    text = "" if report_from_rollout else read_text(report_src or report_path)
+    text = "" if report_from_rollout else (read_text(unverified_report(report_path)) or read_text(report_path))
     if not text.strip() and isinstance(last, str):
         text = last
-    if not text.strip():
-        with contextlib.suppress(FileNotFoundError):
-            report_path.unlink()
-        res = {"verdict": "FAIL", "reason": "empty_report", "fields": {"thread": thread, "turn": turn},
-               "details": {}}
-    else:
-        report_path.write_text(text, encoding="utf-8")
-        schema_errors = check_report_schema(text, schema) if schema else None
-        res = verify_turn(root, thread, turn, rec.get("model"), rec.get("effort"), rec.get("sandbox"),
-                          rec.get("approval"), exit_code=exit_code, schema_errors=schema_errors,
-                          expect_cwd=rec.get("cwd"), subagent_wait=subagent_wait,
-                          expect_reviewer=rec.get("reviewer"))
-        res["details"]["schema_errors"] = schema_errors or []
-
-    def upd(c: Dict[str, Any]) -> None:
-        apply_exit_override(c, idx, res, mode)
-        c["turns"][idx].update({"thread_id": thread, "turn_id": turn, "verdict": res["verdict"],
-                                "reason": res["reason"], "verify": res["details"], "fields": res["fields"]})
-    update_call(cpath, upd)
+    res = report_verdict(call, rec, thread, turn, text, schema, exit_code, subagent_wait)
+    publish_report(cpath, idx, thread, turn, text, res, mode)
     return res
 
 
@@ -1713,14 +1797,16 @@ def cmd_run(args: argparse.Namespace) -> int:
     call_id, out, call = init_call(args, "run", effort, cands[0], luna)
     cpath = out / "call.json"
     spec = ROLES[args.role]
-    report = out / "report.md"
+    report = unverified_report(out / "report.md")
     q = shlex.quote
 
     is_build = args.role == "build"
     hooks = (call.get("build") or {}).get("hooks_dir")
+    extra_config = RESEARCH_EXTRA_CONFIG if args.role == "research" else ()
+    parent = f"AGENT_CALL_PARENT=codex:{call_id}"
     if args.detach:
         argv = exec_argv(cands[0], effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], report,
-                         auto=is_build)
+                         auto=is_build, extra_config=extra_config)
         log = out / "run.log"
         env_lines = []
         if is_build:
@@ -1754,7 +1840,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         (out / "run.sh").write_text(script, encoding="utf-8")
         name = tmux_session_name(call_id)
         update_call(cpath, lambda c: c.update(tmux_session=name))
-        rc = run_tmux(["new-session", "-d", "-s", name, f"bash {q(str(out / 'run.sh'))}"])
+        rc = run_tmux(["new-session", "-d", "-s", name, "-e", parent, f"bash {q(str(out / 'run.sh'))}"])
         if rc != 0:
             emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} detail=tmux_new_session_rc_{rc}")
             return 1
@@ -1764,11 +1850,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     used = cands[0]
     root = Path(call["sessions_root"])
-    # 只尝试一次，不自动换型号；codex 的 -o 先写到暂存文件，零退出且唯一绑定成功后才发布为 report.md
-    pending = out / "report.pending.md"
-    argv = exec_argv(used, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], pending,
-                     auto=is_build)
-    env = push_block_env(Path(hooks), email=build_email(call_id)) if is_build else None
+    argv = exec_argv(used, effort, spec["sandbox"], call["workdir"], call["schema"], call["image"], report,
+                     auto=is_build, extra_config=extra_config)
+    env = push_block_env(Path(hooks), email=build_email(call_id)) if is_build else dict(os.environ)
+    env["AGENT_CALL_PARENT"] = f"codex:{call_id}"
     with open(out / "prompt.full.md", "rb") as fin, open(out / "events.jsonl", "wb") as fev, \
             open(out / "stderr.log", "wb") as ferr:
         try:
@@ -1785,14 +1870,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     update_call(cpath, upd)
     if is_build:
         build_scope_for_turn(cpath, 0, ended=True)  # 进程一结束就拍结束快照并存下，不等后面的核验与等待
-    ret = _run_tail(args, cpath, call, out, root, call_id, rc, pending)
+    ret = _run_tail(args, cpath, call, out, root, call_id, rc)
     # build：进程一结束就拍结束快照比对（不论退出码与绑定结果），BUILD_SCOPE 行跟在 CODEX_CALL 行之后
     scope_ok = emit_build_scope(cpath, 0)
     return ret if scope_ok else 1
 
 
 def _run_tail(args: argparse.Namespace, cpath: Path, call: Dict[str, Any], out: Path, root: Path, call_id: str,
-              rc: int, pending: Path) -> int:
+              rc: int) -> int:
     if rc != 0:
         # 已知非 0 退出码优先于一切；型号诊断放 detail，并给出同族下一代供调用方用 --model 重起
         emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} exit_code={rc}"
@@ -1806,10 +1891,7 @@ def _run_tail(args: argparse.Namespace, cpath: Path, call: Dict[str, Any], out: 
     if turn is None:
         emit(f"CODEX_CALL=UNVERIFIED reason={why} call={call_id} role={args.role} thread={thread}")
         return 1
-    res = finalize_bound(cpath, 0, thread, turn, 0, call["schema"], args.subagent_wait, report_from_rollout=False,
-                         report_src=pending, mode="run")
-    with contextlib.suppress(FileNotFoundError):
-        pending.unlink()
+    res = finalize_bound(cpath, 0, thread, turn, 0, call["schema"], args.subagent_wait, report_from_rollout=False)
     emit(format_call_line(res, call_id, args.role))
     return 0 if res["verdict"] == "PASS" else 1
 
@@ -1827,6 +1909,8 @@ def cmd_record_exit(args: argparse.Namespace) -> int:
         c["exit_code"] = code
         if c.get("turns"):
             c["turns"][0]["exit_code"] = code
+            if code:
+                demote_report(cpath.parent / c["turns"][0].get("report", "report.md"))
     update_call(cpath, upd)
     return 0
 
@@ -1855,6 +1939,8 @@ def cmd_tui(args: argparse.Namespace) -> int:
             "export GIT_CONFIG_COUNT=$((n + 1))",
             f"export GIT_COMMITTER_EMAIL={q(build_email(call_id))}",
         ]
+    elif args.role == "research":
+        parts += [q(a) for a in ["-c", 'approval_policy="never"', *RESEARCH_EXTRA_CONFIG]]
     elif spec["sandbox"] is not None:
         parts += ["-c", q('approval_policy="never"'), "-s", q(spec["sandbox"])]
     parts += ["-C", q(call["workdir"]), f'"$(cat {q(str(out / "prompt.full.md"))})"']
@@ -1874,13 +1960,135 @@ def cmd_tui(args: argparse.Namespace) -> int:
     ]), encoding="utf-8")
     name = tmux_session_name(call_id)
     update_call(cpath, lambda c: c.update(tmux_session=name))
-    rc = run_tmux(["new-session", "-d", "-x", "120", "-y", "40", "-s", name, f"bash {q(str(out / 'tui.sh'))}"])
+    rc = run_tmux(["new-session", "-d", "-x", "120", "-y", "40", "-s", name,
+                   "-e", f"AGENT_CALL_PARENT=codex:{call_id}", f"bash {q(str(out / 'tui.sh'))}"])
     if rc != 0:
+        record_trust(cpath, "FAIL")
         emit(f"CODEX_CALL=FAIL reason=exit call={call_id} role={args.role} detail=tmux_new_session_rc_{rc}")
         return 1
+    auto_trust(cpath, name, "codex")
     emit(f"CODEX_CALL=STARTED call={call_id} role={args.role} mode=tui session={name} call_json={q(str(cpath))}")
     emit(f"ATTACH: tmux attach -t '={name}'")
+    print_term_wall_url()
     return 0
+
+
+def cmd_claude_tui(args: argparse.Namespace) -> int:
+    effort = resolve_call_policy(args, "claude")
+    model = args.policy["resolved"]["family"]
+    if os.environ.get("AGENT_CALL_PARENT", "").startswith("codex:") and model not in ("sonnet", "haiku"):
+        raise Refused("reverse_target")
+    check_effort(args, effort)
+    check_inputs(args)
+    role = args.policy_role
+    call_id = new_call_id(role)
+    session_id = str(uuid.uuid4())
+    name = f"cc-claude-{call_id}"
+    out = Path(args.out) / call_id
+    header = (templates_dir() / "claude_call_header.md").read_text(encoding="utf-8")
+    body = Path(args.prompt).read_text(encoding="utf-8")
+    prompt = f"AGENT_CALL_ID={call_id}\n{header.rstrip()}\n\n{body}"
+    if len(prompt.encode()) > TUI_PROMPT_LIMIT:
+        raise Refused("prompt_too_large", f"bytes={len(prompt.encode())}")
+    out.mkdir(parents=True, exist_ok=False)
+    prompt_path = out / "prompt.full.md"
+    prompt_path.write_text(prompt, encoding="utf-8")
+    cpath = out / "call.json"
+    write_json(cpath, {"host": "claude", "mode": "tui", "call_id": call_id, "role": role,
+                      "session_id": session_id, "cwd": args.cwd, "out_dir": str(out),
+                      "policy": args.policy, "model": model, "effort": effort, "tmux_session": name,
+                      "started_at_et": now_et().isoformat(timespec="seconds"), "turns": [{}]})
+    script = out / "claude.sh"
+    command = shlex.join(["claude", "--session-id", session_id, "--remote-control", call_id,
+                          "-n", call_id, "--model", model, "--effort", effort,
+                          "--permission-mode", "auto"])
+    # 末尾的点避免命令替换吃掉提示词末尾的换行，传参前再去掉它。
+    script.write_text(
+        f"#!/bin/bash\nprompt=\"$(cat {shlex.quote(str(prompt_path))} && printf .)\" || exit $?\n"
+        f'exec {command} "${{prompt%.}}"\n',
+        encoding="utf-8",
+    )
+    rc = run_tmux(["new-session", "-d", "-s", name, "-c", args.cwd,
+                   "-e", f"AGENT_CALL_PARENT=claude:{call_id}", f"bash {shlex.quote(str(script))}"])
+    if rc:
+        record_trust(cpath, "FAIL")
+        emit(f"CLAUDE_CALL=FAIL reason=exit call={call_id} role={role} detail=tmux_new_session_rc_{rc}")
+        return 1
+    auto_trust(cpath, name, "claude")
+    emit(f"CLAUDE_CALL=STARTED call={call_id} role={role} mode=tui session={name} call_json={shlex.quote(str(cpath))}")
+    emit(f"ATTACH: tmux attach -t '={name}'")
+    print_term_wall_url()
+    return 0
+
+
+def record_trust(cpath: Path, status: str, seen: bool = False, pressed_at: Optional[str] = None) -> None:
+    update_call(cpath, lambda c: c.update(trust_auto={"seen": seen, "pressed_at": pressed_at,
+                                                     "ok": status != "FAIL"}))
+    emit(f"TRUST_AUTO={status}")
+
+
+def capture_trust_pane(target: str) -> Optional[str]:
+    try:
+        result = subprocess.run([tmux_bin(), "capture-pane", "-p", "-t", target],
+                                capture_output=True, text=True)
+    except OSError:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def auto_trust(cpath: Path, name: str, host: str) -> None:
+    target = f"{name}:"
+    marker = "Yes, I trust this folder" if host == "claude" else "Trust and continue"
+    ready = r"(?m)^\s*❯" if host == "claude" else r"esc to interrupt|GPT-\S+ \S+ · /"
+    for attempt in range(30):
+        if attempt:
+            time.sleep(1)
+        pane = capture_trust_pane(target)
+        if pane is None:
+            record_trust(cpath, "FAIL")
+            return
+        if marker in pane:
+            break
+        if re.search(ready, pane):
+            record_trust(cpath, "SKIP")
+            return
+    else:
+        record_trust(cpath, "SKIP")
+        return
+
+    if host == "claude":
+        if run_tmux(["send-keys", "-t", target, "Down"]):
+            record_trust(cpath, "FAIL", seen=True)
+            return
+        time.sleep(0.5)
+    pressed_at = now_et().isoformat(timespec="seconds")
+    if run_tmux(["send-keys", "-t", target, "Enter"]) == 0:
+        for _ in range(5):
+            time.sleep(1)
+            pane = capture_trust_pane(target)
+            if pane is None:
+                break
+            if marker not in pane:
+                record_trust(cpath, "PASS", seen=True, pressed_at=pressed_at)
+                return
+    record_trust(cpath, "FAIL", seen=True, pressed_at=pressed_at)
+
+
+def print_term_wall_url() -> None:
+    script = SCRIPT_PATH.with_name("term_wall_ensure.sh")
+    if not script.is_file():
+        emit("TERM_WALL=WARN reason=missing")
+        return
+    try:
+        result = subprocess.run([str(script), "--print-url"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        emit("TERM_WALL=WARN reason=exit")
+        return
+    if result.returncode:
+        emit("TERM_WALL=WARN reason=exit")
+    else:
+        print(result.stdout.decode(), end="", flush=True)
 
 
 # ---------------------------------------------------------------- 子命令：collect
@@ -1896,7 +2104,11 @@ def _exit_detail(cpath: Path) -> str:
 
 def _record_fail(cpath: Path, reason: str) -> None:
     """collect 判 exit／exited 时把判定存进 call.json，之后 verify --call 不会把它改写成 PASS。"""
-    update_call(cpath, lambda c: c["turns"][0].update(verdict="FAIL", reason=reason) if c.get("turns") else None)
+    def upd(c: Dict[str, Any]) -> None:
+        if c.get("turns"):
+            c["turns"][0].update(verdict="FAIL", reason=reason)
+            demote_report(cpath.parent / c["turns"][0].get("report", "report.md"))
+    update_call(cpath, upd)
 
 
 def _persisted_exit(cpath: Path) -> Optional[int]:
@@ -1904,8 +2116,192 @@ def _persisted_exit(cpath: Path) -> Optional[int]:
         return read_json(cpath).get("exit_code")
 
 
+def claude_jsonl(path: Path) -> List[dict]:
+    try:
+        data = path.read_bytes()
+        if data and not data.endswith(b"\n"):
+            return []
+        return [json.loads(line) for line in data.splitlines() if line]
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def claude_blocks(record: dict) -> List[dict]:
+    content = record.get("message", {}).get("content")
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return content if isinstance(content, list) else []
+
+
+def claude_text(blocks: List[dict]) -> str:
+    return "\n".join(block["text"] for block in blocks if block.get("type") == "text")
+
+
+def claude_model_matches(model: Any, family: str) -> bool:
+    return isinstance(model, str) and (model == family or model.startswith(f"claude-{family}-"))
+
+
+def claude_effort(record: dict) -> Optional[str]:
+    return record.get("effort") or (record.get("output_config") or {}).get("effort")
+
+
+def claude_system_reminder(blocks: List[dict]) -> bool:
+    return all(block.get("type") == "text" for block in blocks) and re.fullmatch(
+        r"<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>",
+        claude_text(blocks).strip(), re.DOTALL,
+    ) is not None
+
+
+def claude_first_turn(records: List[dict], call_id: str) -> List[dict]:
+    start = None
+    for index, record in enumerate(records):
+        if (record.get("type") != "user" or record.get("isMeta") or record.get("isSidechain")
+                or record.get("queueTranscriptOnly")):
+            continue
+        kind = (record.get("origin") or {}).get("kind")
+        if kind not in (None, "human"):
+            continue
+        blocks = claude_blocks(record)
+        if any(block.get("type") == "tool_result" for block in blocks):
+            continue
+        text = claude_text(blocks)
+        if not text.strip() or (kind is None and claude_system_reminder(blocks)):
+            continue
+        if start is not None:
+            return records[start:index]
+        if text.splitlines()[0] != f"AGENT_CALL_ID={call_id}":
+            return []
+        start = index + 1
+    return records[start:] if start is not None else []
+
+
+def claude_turn_result(path: Path, call: dict) -> Optional[Tuple[str, str, str, dict]]:
+    records = claude_jsonl(path)
+    turn = claude_first_turn(records, call["call_id"])
+    assistant = [r for r in turn if r.get("type") == "assistant" and not r.get("isSidechain")]
+    messages = [r for r in turn if r.get("type") in ("user", "assistant")]
+    if not assistant or assistant[-1]["message"].get("stop_reason") != "end_turn":
+        return None
+    if messages[-1] is not assistant[-1]:
+        final_index = next(i for i, record in enumerate(turn) if record is assistant[-1])
+        duration = turn[final_index + 1]
+        if duration.get("type") != "system" or duration.get("subtype") != "turn_duration":
+            return None
+        # 计时落盘后，未触发新回复的通知和提醒可留在本轮末尾。
+        for record in turn[final_index + 2:]:
+            if record.get("type") == "assistant":
+                return None
+            if record.get("type") == "user":
+                kind = (record.get("origin") or {}).get("kind")
+                if kind not in ("task-notification", "peer") and not (
+                        kind is None and claude_system_reminder(claude_blocks(record))):
+                    return None
+    # 日志把 thinking 和文本分开写，两条都可能带 end_turn。
+    report = next((text for r in reversed(assistant) if (text := claude_text(claude_blocks(r)))), "")
+    if not claude_text(claude_blocks(assistant[-1])) and not any(
+            r.get("subtype") == "turn_duration" for r in turn):
+        return None
+
+    tools = {b["id"] for r in assistant for b in claude_blocks(r) if b.get("type") == "tool_use"}
+    completed = {b["tool_use_id"] for r in turn if r.get("type") == "user"
+                 for b in claude_blocks(r) if b.get("type") == "tool_result"}
+    if tools - completed:
+        return None
+    launched = [r["toolUseResult"] for r in turn if isinstance(r.get("toolUseResult"), dict)]
+    base = path.with_suffix("")
+    workflow_dir = base / "workflows"
+    sub_dir = base / "subagents"
+    try:
+        sub_meta = {p: read_json(p) for p in sub_dir.glob("*.meta.json")}
+    except (FileNotFoundError, ValueError):
+        return None
+    if any(meta.get("finished") is not True for meta in sub_meta.values()):
+        return None
+    for result in launched:
+        if result.get("status") != "async_launched":
+            continue
+        if result.get("agentId"):
+            agent = sub_dir / f"agent-{result['agentId']}"
+            if agent.with_suffix(".meta.json") not in sub_meta or not read_text(agent.with_suffix(".jsonl")):
+                return None
+        elif result.get("runId") and not (workflow_dir / f"{result['runId']}.json").is_file():
+            return None
+
+    # 正式样本中元数据的 toolUseId 和 Workflow 的 runId 用于排除后续轮次。
+    first_runs = {r["runId"] for r in launched if r.get("runId")}
+    later_runs = {r["toolUseResult"].get("runId") for r in records
+                  if isinstance(r.get("toolUseResult"), dict)} - first_runs
+    workflows = [read_json(p) for p in sorted(workflow_dir.glob("*.json")) if p.stem not in later_runs]
+    if any(w.get("status") in ("running", "pending") for w in workflows):
+        return None
+    sub_count = sub_bad = 0
+    for p in sorted(sub_dir.glob("*.jsonl")):
+        meta = sub_meta.get(p.with_suffix(".meta.json"), {})
+        if meta.get("toolUseId") and meta["toolUseId"] not in tools:
+            continue
+        sub_count += 1
+        rows = [r for r in claude_jsonl(p) if r.get("type") == "assistant"]
+        if not rows or any(not claude_model_matches(r["message"].get("model"), "haiku")
+                           or claude_effort(r) != "high" for r in rows):
+            sub_bad += 1
+    workflow_bad = any(not claude_model_matches(agent.get("model"), "haiku")
+                       for w in workflows for agent in w.get("workflowProgress", [])
+                       if agent.get("type") == "workflow_agent")
+
+    policy = call["policy"]["resolved"]
+    stats = {"model": assistant[-1]["message"].get("model") or "-", "effort": claude_effort(assistant[-1]) or "-",
+             "subagents": sub_count, "sub_bad": sub_bad, "workflows": len(workflows)}
+    if any(not claude_model_matches(r["message"].get("model"), policy["family"]) for r in assistant):
+        return "FAIL", "model", report, stats
+    efforts = [claude_effort(r) for r in assistant]
+    if any(e is not None and e != policy["effort"] for e in efforts):
+        return "FAIL", "effort", report, stats
+    if sub_bad or workflow_bad:
+        return "FAIL", "subagent_model", report, stats
+    if None in efforts:
+        return "UNVERIFIED", "claude_fields", report, stats
+    return "PASS", "", report, stats
+
+
+def verify_claude(cpath: Path, call: dict, timeout: Optional[float] = None) -> int:
+    session = call["session_id"]
+    call_id = call["call_id"]
+    project = re.sub(r"[^A-Za-z0-9]", "-", call["cwd"])
+    path = Path.home() / ".claude" / "projects" / project / f"{session}.jsonl"
+    deadline = time.monotonic() + (timeout or 0)
+    while (result := claude_turn_result(path, call)) is None:
+        if time.monotonic() >= deadline:
+            if timeout is not None:
+                emit(f"CODEX_COLLECT=FAIL reason=timeout call={call_id}")
+            else:
+                emit(f"CLAUDE_CALL=UNVERIFIED reason=claude_fields call={call_id} role={call['role']} "
+                     f"model=- effort=- session={session} subagents=0 sub_bad=0 workflows=0")
+            return 1
+        time.sleep(min(poll_interval() or 0.05, max(0, deadline - time.monotonic())))
+
+    verdict, reason, text, stats = result
+    report = cpath.parent / "report.md"
+    raw = unverified_report(report)
+    with call_lock(cpath):
+        saved = read_json(cpath)
+        publish, stale = (report, raw) if verdict == "PASS" else (raw, report)
+        stale.unlink(missing_ok=True)
+        publish.write_text(text, encoding="utf-8")
+        saved["turns"][0].update(verdict=verdict, reason=reason, **stats)
+        write_json(cpath, saved)
+    if timeout is not None:
+        emit(f"CODEX_COLLECT=PASS call={call_id} session={session}")
+    why = f" reason={reason}" if reason else ""
+    emit(f"CLAUDE_CALL={verdict}{why} call={call_id} role={call['role']} model={stats['model']} "
+         f"effort={stats['effort']} session={session} subagents={stats['subagents']} "
+         f"sub_bad={stats['sub_bad']} workflows={stats['workflows']}")
+    return 0 if verdict == "PASS" else 1
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
     cpath, call = load_call(args.call)
+    if call.get("host") == "claude":
+        return verify_claude(cpath, call, args.timeout)
     call_id = call["call_id"]
     role = call.get("role", "-")
     root = Path(call["sessions_root"])
@@ -2005,12 +2401,11 @@ def cmd_collect(args: argparse.Namespace) -> int:
         return fail_exit(ec)
     ro = Rollout(find_rollout(root, thread))  # type: ignore[arg-type]
     extra = len([t for t in ro.turn_order if t != turn])
-    if not detach:
-        # 交互界面：报告只取绑定轮自己的最终回答；先删掉旧报告
-        with contextlib.suppress(FileNotFoundError):
-            (cpath.parent / "report.md").unlink()
     last = ro.turn_completed[turn].get("last_agent_message")
     if not detach and not (isinstance(last, str) and last.strip()):
+        # 空报告不能沿用交互会话以前发布的内容。
+        with contextlib.suppress(FileNotFoundError):
+            (cpath.parent / "report.md").unlink()
         emit(f"CODEX_COLLECT=FAIL reason=empty_report call={call_id} thread={thread} turn={turn}")
         return 1
     update_call(cpath, lambda c: c.update(extra_turns=extra))
@@ -2043,18 +2438,19 @@ def cmd_resume(args: argparse.Namespace) -> int:
     build 一律带 --approve-for-me（G5），工作目录或模式（沙箱、审批、自动审核员）变了即 RESUME=UNSUPPORTED。"""
     host_check()  # 先于读取调用文件
     require_interactive("resume")
-    effort_arg = args.effort.lower() if args.effort else None
-    if effort_arg is not None and effort_arg not in EFFORT_ORDER:
-        raise Refused("bad_args", f"effort={effort_arg}")
     cpath, call = load_call(args.call)
     role = call.get("role")
     if role not in SUBCOMMAND_ROLES["resume"] or call.get("mode") != "run":
         raise Refused("role_mode")
     is_build = role == "build"
     spec = ROLES[role]
-    effort = effort_arg or call.get("effort") or "high"
-    if effort_rank(effort) < effort_rank("medium"):
-        raise Refused("effort_below_medium")
+    resolved = (call.get("policy") or {}).get("resolved", {})
+    model = call["model"]
+    parsed_model = parse_slug(model)
+    check_caller(resolved.get("family") or (parsed_model[1] if parsed_model else None))
+    effort = resolved.get("effort", call.get("effort"))
+    if args.effort is not None and args.effort != effort:
+        raise Refused("effort_policy")
     if not (os.path.exists(args.prompt) and not os.path.isdir(args.prompt)):
         raise Failed("input_missing", f"prompt={args.prompt}")
     ctx: Optional[Dict[str, Any]] = None
@@ -2081,7 +2477,6 @@ def cmd_resume(args: argparse.Namespace) -> int:
     if not first_cwd:
         emit(f"CODEX_CALL=UNVERIFIED reason=missing_fields call={call['call_id']} detail=first_turn_cwd")
         return 1
-    model = call["model"]
     schema = None if is_build else (call.get("schema") or str(templates_dir() / "codex_review_schema.json"))
     body = Path(args.prompt).read_text(encoding="utf-8")
     before = build_snapshot(ctx) if ctx else None
@@ -2100,7 +2495,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     n, rid = update_call(cpath, alloc)  # 加锁分配轮次，并发 resume 得到不同的 .r<n>
     out = cpath.parent
     (out / f"prompt.r{n}.md").write_text(f"CODEX_CALL_ID={rid}\n{body.rstrip(chr(10))}\n{AGENT_TYPE_LINE}\n", encoding="utf-8")
-    report = out / f"report.r{n}.md"
+    report = unverified_report(out / f"report.r{n}.md")
     if is_build:
         # exec resume 不收 --approve-for-me 与 -C，须放在 exec 层（codex-cli 0.177.1 实测）
         argv = [codex_bin(), "exec", "--approve-for-me", "-C", call["workdir"], "resume", thread, "-m", model,
@@ -2110,7 +2505,8 @@ def cmd_resume(args: argparse.Namespace) -> int:
         argv = [codex_bin(), "exec", "resume", thread, "-m", model, "-c", f'model_reasoning_effort="{effort}"',
                 "-c", 'approval_policy="never"', "-c", 'sandbox_mode="read-only"', "--skip-git-repo-check", "--json",
                 "--output-schema", str(schema), "-o", str(report), "-"]
-        env = None
+        env = dict(os.environ)
+    env["AGENT_CALL_PARENT"] = f"codex:{rid}"
     with open(out / f"prompt.r{n}.md", "rb") as fin, open(out / f"events.r{n}.jsonl", "wb") as fev, \
             open(out / f"stderr.r{n}.log", "wb") as ferr:
         try:
@@ -2173,47 +2569,38 @@ def cmd_verify(args: argparse.Namespace) -> int:
             raise Refused("bad_args", f"turn={args.turn}")
         if idx < 0:
             raise Refused("bad_args", f"turn={idx}")
+        if call.get("host") == "claude" and idx == 0:
+            return verify_claude(cpath, call)
         turns = call.get("turns") or []
         if idx >= len(turns):
             emit(f"CODEX_CALL=UNVERIFIED reason=no_turn call={call.get('call_id')}")
             return 1
         rec = turns[idx]
+        report_path = cpath.parent / rec.get("report", "report.md")
         # 先处理已持久化的失败，再看是否已绑定
         ec = rec.get("exit_code") if idx > 0 else call.get("exit_code", rec.get("exit_code"))
         if ec not in (None, 0):
+            demote_report(report_path)
             update_call(cpath, lambda c: c["turns"][idx].update(verdict="FAIL", reason="exit"))
             emit(f"CODEX_CALL=FAIL reason=exit call={rec.get('call_id')} role={call.get('role', '-')} "
                  f"exit_code={ec}")
             emit_build_scope(cpath, idx)
             return 1
         if rec.get("reason") in ("exit", "exited") and ec != 0:
+            demote_report(report_path)
             emit(f"CODEX_CALL=FAIL reason={rec['reason']} call={rec.get('call_id')} role={call.get('role', '-')}")
             emit_build_scope(cpath, idx)
             return 1
         if not rec.get("thread_id") or not rec.get("turn_id"):
+            demote_report(report_path)
             emit(f"CODEX_CALL=UNVERIFIED reason=unbound call={rec.get('call_id')}")
             emit_build_scope(cpath, idx)
             return 1
-        # 重新确认报告文件存在且非空
-        report_text = read_text(cpath.parent / rec.get("report", "report.md"))
-        if not report_text.strip():
-            res = {"verdict": "FAIL", "reason": "empty_report",
-                   "fields": {"thread": rec["thread_id"], "turn": rec["turn_id"]}, "details": {}}
-        else:
-            schema = call.get("schema") if call.get("mode") == "run" else None
-            schema_errors = check_report_schema(report_text, schema) if schema else None
-            res = verify_turn(Path(call["sessions_root"]), rec["thread_id"], rec["turn_id"], rec.get("model"),
-                              rec.get("effort"), rec.get("sandbox"), rec.get("approval"),
-                              exit_code=rec.get("exit_code"), schema_errors=schema_errors,
-                              expect_cwd=rec.get("cwd"), subagent_wait=args.subagent_wait,
-                              expect_reviewer=rec.get("reviewer"))
-            res["details"]["schema_errors"] = schema_errors or []
-
-        def upd(c: Dict[str, Any]) -> None:  # 打印判定前先把本次核验结果写回 call.json（同一把锁内重读退出码）
-            apply_exit_override(c, idx, res, "verify")
-            c["turns"][idx].update({"verdict": res["verdict"], "reason": res["reason"], "verify": res["details"],
-                                    "fields": res["fields"], "verified_at": time.time()})
-        update_call(cpath, upd)
+        report_text = read_text(report_path) or read_text(unverified_report(report_path))
+        schema = call.get("schema") if call.get("mode") == "run" else None
+        res = report_verdict(call, rec, rec["thread_id"], rec["turn_id"], report_text, schema,
+                             rec.get("exit_code"), args.subagent_wait)
+        publish_report(cpath, idx, rec["thread_id"], rec["turn_id"], report_text, res, "verify")
         emit(format_call_line(res, rec.get("call_id", "-"), call.get("role", "-")))
         scope_ok = emit_build_scope(cpath, idx)  # build：报出已存的 BUILD_SCOPE（没有才现拍现比）
         return 0 if (res["verdict"] == "PASS" and scope_ok) else 1
@@ -2277,7 +2664,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("models", help="读实时模型目录，打印三族选中的型号与 CLI 版本")
 
     def common(p: argparse.ArgumentParser, with_schema: bool) -> None:
-        p.add_argument("--role", required=True)
+        p.add_argument("--as", dest="policy_role", help="分工表角色（必填）")
+        p.add_argument("--role", help="兼容参数，须与 --as 映射出的机制角色一致")
         p.add_argument("--prompt", required=True, help="任务正文文件")
         p.add_argument("--cwd", required=True, help="调用方目录")
         p.add_argument("--out", required=True, help="输出根目录；本次调用写到 <out>/<调用编号>/")
@@ -2306,6 +2694,13 @@ def build_parser() -> argparse.ArgumentParser:
     common(p, False)
     p.add_argument("--send-task", action="store_true",
                    help="仅 operate：本任务即主会话下达的、带用户已确认终稿的发送任务")
+
+    p = sub.add_parser("claude-tui", help="在 tmux 启动 Claude 交互会话")
+    p.add_argument("--as", dest="policy_role", help="分工表角色（必填）")
+    p.add_argument("--prompt", required=True)
+    p.add_argument("--cwd", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--effort")
 
     p = sub.add_parser("collect", help="绑定交互界面或 --detach 的调用并取结果")
     p.add_argument("--call", required=True)
@@ -2355,7 +2750,8 @@ def absolutize(args: argparse.Namespace) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    handlers = {"models": cmd_models, "run": cmd_run, "tui": cmd_tui, "collect": cmd_collect,
+    handlers = {"models": cmd_models, "run": cmd_run, "tui": cmd_tui, "claude-tui": cmd_claude_tui,
+                "collect": cmd_collect,
                 "resume": cmd_resume, "verify": cmd_verify, "close": cmd_close, "record-exit": cmd_record_exit}
     try:
         args = build_parser().parse_args(argv)

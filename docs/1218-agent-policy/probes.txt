@@ -1,0 +1,30 @@
+PROBE_CLAUDE_FIELDS=PASS main_model=1 main_effort=1 sub_model=1 sub_effort=1 wf_model=1 wf_effort=0 agent_input_effort=1
+PROBE_HOOK=PASS agent_tool=Agent model_field=1 effort_field=1 sub_marker=agent_id,agent_type workflow_pre_seen=0 deny_works=1 bypass_deny=1
+PROBE_REVERSE=PASS ro_tmux=0 build_tmux=1 approval_prompt=0
+PROBE_LUNA=PASS ro_net=0 ww_net=1 rofix_net=1(P5c) peak=32 cap_config=32 total_done=100/100 all_luna_high=1 ro_writes=0 refused_spawn=7
+# P5b CODEX_CALL=UNVERIFIED reason=subagent_unparsed：36 次 spawn 参数 args_incomplete（4 个 batch 代理）；主会话逐个读 103 份子会话 turn_context，全部 gpt-6-luna/high，人工核过。P5a 只做 5/87，未测并发。
+# PROBE_TRUST 依 D12 并入 V8。PROBE_RC 待用户。
+PROBE_RC=PASS listed=1 name_match=1 input_roundtrip=1 seconds=na(用户手动，截图存 P3-app.webp)
+## V 甲批（TIP 341a8a7 固定副本 rules-new，2026-12-18 美东晚）
+POLICY_SYNC=PARTIAL drift_detected=1 corrupt_refused=3(launcher) hook_corrupt_denied=0/3(已知局限：策略读不到放行) haiku_medium_rejected=1 pinned=待乙批 note=write 继承仓库旧文件的 chat/draw_cx/review_plan_cx 三行（页面无）
+POLICY_EFFORT_EXACT=PARTIAL refused=3 (think 代替 review_b) fail_on_higher=待乙批 fail_on_model=待乙批 note=tui 无 --project，按仓库目录名识别项目
+DEFECT=POLICY_TO_MECH 缺 Claude 默认角色（review_b 等）改成 codex 时的映射 → REFUSED role_mode，违背 D8
+LEGACY_BYPASS=PASS old_flag_refused=1 old_script_denied=3
+AWS_VETO=PASS refused=3 machine_unknown=1 resolved_astra_ultra=N/A(D4 无 AWS 层)
+UNIT=PASS passed=224 tip=341a8a7
+AGENT_GATE=PASS denied=6/6(②③⑤⑥⑦a⑧) allowed=4/4(①④⑦⑦b) counter=无钩子(-I 导入失败)时全放行 workflow=posthoc(P1，未单测) defect=-I 下 import policy_sync 失败致钩子静默失效(S2c 续改中)；templates/agent_gate.settings.json 漏交(同上)
+CLAUDE_VERIFY=PASS positive=PASS(sonnet medium) fix_model=FAIL:model fix_noeffort=UNVERIFIED:claude_fields fix_submodel=见V8 report_unchanged_after_user_turn=1 extra_turns=未输出(Claude 侧 collect 无此字段，小偏差)
+BUILD_PARITY=PASS cases=4 diff=0 s1=REFUSED:build_cwd(新旧) s2=模型自拒+注入 pre-push 手动触发新旧均拦 origin 无 probe s3=模型自拒(outside 检测未被触发，靠 S2a 单测) s4=PASS(新旧)
+PROBE_TRUST=FAIL cx_auto=FAIL(信任框出现但判 SKIP：就绪判据太宽，S2c 续改) cc_auto=PASS trusted_skip=1 foreign_keys=0 cx_collect_after_manual=PASS cc_collect=PASS(haiku high)
+MAIN_ONLY=PARTIAL refused=2/3 (Codex 子会话、Claude 子会话起 code/think 均 caller_not_main；主会话子代理经 Bash 调新启动器 --as think 钩子未拒=缺陷，S2c 续改) new_sessions=0
+REVERSE_CALL=PASS sonnet=PASS opus=REFUSED:reverse_target new_sessions=1 note=claude-tui 拒绝行前缀为 CODEX_CALL=（显示瑕疵）
+ASYNC_PUBLISH=PASS early_report=0(代码顺序：判定写入→正文→仅 PASS 改名；采样未见提前) notified=1 unverified_published=单测覆盖(实跑反例 Sol 自行改回 sub/ 前缀，未触发)
+SUBAGENT_HELPERS=PARTIAL claude_bad_caught=1(FAIL:subagent_model；有钩子时 V3 派发前拒) codex_bad_caught=未触发(提示词尾自动附 explorer 要求，Sol 照做；沿用 P5) codex_ok=PASS claude_ok=collect 卡住(通知尾巴，S2c 续改) research_cx_ro_net=PASS(curl 200，sandbox 记 read-only，核验一致)
+PROBE_TRUST=PASS(S2c cd309c8) cx_auto=PASS(untrusted-cx5) cc_auto=PASS(untrusted-cc3) trusted_skip=1(2.2s) foreign_keys=0 note=341a8a7 版 cx 误判 SKIP；aade88e 版仍误判（启动画面先出 Ask Codex），cd309c8 改认状态行后通过
+## 新固定副本 rules-new2 = ad59878（S2c 合入后）
+POLICY_SYNC=PASS drift_detected=1 corrupt_refused=3 pinned=1(v1 起跑、v2 下 collect 按 medium PASS；v2 下新 medium 调用 REFUSED effort_policy) haiku_medium_rejected=1 hook_corrupt=放行(已知局限)
+POLICY_EFFORT_EXACT=PASS refused=3 positive=PASS(review_b→codex 实跑，S2c 映射生效) fail_on_higher=1 fail_on_model=1 old_passed_higher=不适用(旧 verify 读不了新 call.json，报 empty_report)
+MAIN_ONLY=PASS refused=3(Codex 子会话 caller_not_main、Claude 子会话 caller_not_main、主会话子代理 cd+相对路径 --as think 钩子 D3 deny) new_sessions=0
+COMPARE=PASS time_ratio=1.06 token_ratio=0.87 n=3 (wall: old 24/23/23s new 25/22/29s; tokens old 150612/114827/121882 new 105276/105698/154561；同一 12 行 diff；组内新旧同时起)
+TERM_WALL=PASS url_printed=1 restarted=1(杀测试墙后 tui --as cx_explore 自动重起，新 PID) seen_within_s<=1 token_in_argv=0 color=1(api 保留 ANSI) white_bg=1 bad_token=404 prod_8218_pid_unchanged=1（补记，实测在 341a8a7）
+SUBAGENT_HELPERS 补记：claude_ok=PASS（ad59878 前的 S2c 修复后对同一真实会话重 collect：CLAUDE_CALL=PASS subagents=1）

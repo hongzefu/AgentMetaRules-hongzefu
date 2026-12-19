@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "version": 1,
+  "page_rev": {
+    "policy/default": 9,
+    "policy/proj-robomme2": 5
+  },
+  "synced_at": "2026-12-18T18:49:04-05:00",
+  "source": {
+    "artifact": "b666e2cb-661d-4dab-86e5-d809f78b5066",
+    "docs": [
+      "policy/default",
+      "policy/proj-robomme2"
+    ]
+  },
+  "layers": {
+    "default": {
+      "chat": {
+        "m": "codex:astra",
+        "e": "medium"
+      },
+      "draw_cx": {
+        "m": "codex:astra",
+        "e": "medium"
+      },
+      "review_plan_cx": {
+        "m": "codex:sol",
+        "e": "medium"
+      },
+      "code": {
+        "e": "medium",
+        "m": "codex:sol"
+      },
+      "cx_explore": {
+        "e": "high",
+        "m": "codex:luna"
+      },
+      "cx_web": {
+        "e": "high",
+        "m": "codex:luna"
+      },
+      "draw": {
+        "e": "medium",
+        "m": "claude:fable"
+      },
+      "explore": {
+        "e": "high",
+        "m": "claude:haiku"
+      },
+      "judge": {
+        "e": "medium",
+        "m": "claude:opus"
+      },
+      "operate": {
+        "e": "medium",
+        "m": "codex:sol"
+      },
+      "operate_cc": {
+        "e": "medium",
+        "m": "claude:opus"
+      },
+      "orchestrator": {
+        "e": "medium",
+        "m": "claude:opus"
+      },
+      "research": {
+        "e": "high",
+        "m": "claude:haiku"
+      },
+      "research_cx": {
+        "e": "medium",
+        "m": "codex:sol"
+      },
+      "research_sum": {
+        "e": "medium",
+        "m": "claude:sonnet"
+      },
+      "research_web": {
+        "e": "high",
+        "m": "claude:haiku"
+      },
+      "review_a": {
+        "e": "medium",
+        "m": "claude:sonnet"
+      },
+      "review_b": {
+        "e": "medium",
+        "m": "claude:opus"
+      },
+      "run": {
+        "e": "medium",
+        "m": "codex:sol"
+      },
+      "think": {
+        "e": "medium",
+        "m": "codex:astra"
+      },
+      "think2": {
+        "e": "medium",
+        "m": "claude:fable"
+      },
+      "watch": {
+        "e": "medium",
+        "m": "claude:opus"
+      }
+    },
+    "machines": {},
+    "projects": {
+      "robomme2": {}
+    }
+  }
+}

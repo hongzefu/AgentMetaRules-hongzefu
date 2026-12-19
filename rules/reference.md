@@ -7,6 +7,7 @@
 - 未接入时，Codex 查实际 `CODEX_HOME`（默认 `~/.codex`）下 `AGENTS.md` 的 `realpath` 所在目录。旧软链指向正本 `AGENTS.md` 时仍取该目录。Claude 查用户全局文件标记外的本机正本绝对路径，再读本机正本 `AGENTS.md`、`CLAUDE.md` 的入口和[全局适用索引](claude/global.md)。普通主检出按[第 29 条](29.md)核对版本和入口。
 - 细则触发时读同版 `rules/NN.md` 全文，Claude 再读命中的专节。多项取并集，同版已读不重复，任务切换或丢失上下文再补读。子工作树缺子模块，主会话在委派写明版本和禁区、附同版绝对可读路径或适用条文全文。缺同版文件时暂停受影响的写入、提交、推送、外发、启动作业、停止进程和清理，可做独立只读核实。
 - AWS Codex 角色、模式、递归与续接均固定 `gpt-6-astra` 与 `ultra`，无此配置或无法确认实际生效时停止该项，不回退。完整模型核对规则见[第 26 条](26.md)。
+- 非 AWS 上派活的模型族与强度以用户的模型分工表为唯一来源（claude.ai artifact `b666e2cb-661d-4dab-86e5-d809f78b5066`），正本同步副本为 [`policy/model-policy.json`](../policy/model-policy.json)，读写与解析用 [`scripts/policy_sync.py`](../scripts/policy_sync.py)，见[第 44 条](44.md)。
 
 ## 旧引言和附录的迁移
 
