@@ -2039,7 +2039,7 @@ def capture_trust_pane(target: str) -> Optional[str]:
 def auto_trust(cpath: Path, name: str, host: str) -> None:
     target = f"{name}:"
     marker = "Yes, I trust this folder" if host == "claude" else "Trust and continue"
-    ready = r"(?m)^\s*❯" if host == "claude" else r"(?m)Ask Codex|^\s*[•›]\s+\S"
+    ready = r"(?m)^\s*❯" if host == "claude" else "Ask Codex to do anything"
     for attempt in range(30):
         if attempt:
             time.sleep(1)

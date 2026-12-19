@@ -228,7 +228,7 @@ if log:
 if args[:1] == ["has-session"]:
     sys.exit(0 if os.path.exists(os.environ.get("FAKE_TMUX_ALIVE_FILE", "/nonexistent")) else 1)
 if args[:1] == ["capture-pane"]:
-    print("Ask Codex\n❯")
+    print("› Ask Codex to do anything\n❯")
 sys.exit(int(os.environ.get("FAKE_TMUX_RC", "0")))
 '''
 
@@ -1798,10 +1798,19 @@ class TestTrustAuto(Base):
         self.check_trust("claude", ["Yes, I trust this folder", "❯"], "PASS", ["Down", "Enter"])
 
     def test_already_trusted(self):
-        self.check_trust("codex", ["Ask Codex"], "SKIP")
+        self.check_trust("codex", ["› Ask Codex to do anything"], "SKIP")
 
     def test_slow_start(self):
         self.check_trust("codex", ["", "", "Trust and continue", "• 正在读取"], "PASS", ["Enter"])
+
+    def test_codex_startup_lines_before_trust_prompt(self):
+        self.check_trust(
+            "codex",
+            ["• 启动中", "› 正在读取", "Trust this folder?\n› 1. Trust and continue",
+             "› Ask Codex to do anything"],
+            "PASS",
+            ["Enter"],
+        )
 
     def test_prompt_does_not_disappear(self):
         self.check_trust("codex", ["Trust and continue"] * 6, "FAIL", ["Enter"])
