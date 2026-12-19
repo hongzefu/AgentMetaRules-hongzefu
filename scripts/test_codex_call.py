@@ -228,7 +228,7 @@ if log:
 if args[:1] == ["has-session"]:
     sys.exit(0 if os.path.exists(os.environ.get("FAKE_TMUX_ALIVE_FILE", "/nonexistent")) else 1)
 if args[:1] == ["capture-pane"]:
-    print("› Ask Codex to do anything\n❯")
+    print("  GPT-6-Luna high · /x\n❯")
 sys.exit(int(os.environ.get("FAKE_TMUX_RC", "0")))
 '''
 
@@ -1763,6 +1763,8 @@ class TestPostMerge(Base):
 
 
 class TestTrustAuto(Base):
+    CODEX_STARTUP = "› Ask Codex to do anything\n? for shortcuts"
+
     def check_trust(self, host, panes, expected, keys=()):
         name = f"cc-{host}-explore-1218200432-12c3"
         path = self.tmp / "call.json"
@@ -1798,7 +1800,10 @@ class TestTrustAuto(Base):
         self.check_trust("claude", ["Yes, I trust this folder", "❯"], "PASS", ["Down", "Enter"])
 
     def test_already_trusted(self):
-        self.check_trust("codex", ["› Ask Codex to do anything"], "SKIP")
+        for ready in ("esc to interrupt\n  GPT-6-Luna high · /x",
+                      "esc to interrupt", "  GPT-6-Luna high · /x"):
+            with self.subTest(ready=ready):
+                self.check_trust("codex", [self.CODEX_STARTUP, ready], "SKIP")
 
     def test_slow_start(self):
         self.check_trust("codex", ["", "", "Trust and continue", "• 正在读取"], "PASS", ["Enter"])
@@ -1806,7 +1811,7 @@ class TestTrustAuto(Base):
     def test_codex_startup_lines_before_trust_prompt(self):
         self.check_trust(
             "codex",
-            ["• 启动中", "› 正在读取", "Trust this folder?\n› 1. Trust and continue",
+            [self.CODEX_STARTUP, self.CODEX_STARTUP, "Trust this folder?\n› 1. Trust and continue",
              "› Ask Codex to do anything"],
             "PASS",
             ["Enter"],
