@@ -128,3 +128,38 @@ def test_hook_protocol(policy_file, tmp_path, tool, request_fields, expected):
         assert output["hookEventName"] == "PreToolUse"
         assert output["permissionDecision"] == "deny"
         assert output["permissionDecisionReason"].startswith(expected)
+
+
+def assert_isolated_hook_denies(command, cwd, *, shell=False):
+    event = {
+        "tool_name": "Agent",
+        "cwd": str(cwd),
+        "tool_input": {"model": "haiku", "effort": "medium"},
+    }
+    result = subprocess.run(
+        command, cwd=cwd, shell=shell, input=json.dumps(event),
+        text=True, capture_output=True, check=True,
+    )
+    assert result.stderr == ""
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["hookEventName"] == "PreToolUse"
+    assert output["permissionDecision"] == "deny"
+    assert output["permissionDecisionReason"].startswith("D2")
+
+
+def test_isolated_hook(policy_file, tmp_path):
+    script = Path(agent_gate.__file__).resolve()
+    assert_isolated_hook_denies(["python3", "-I", str(script)], tmp_path)
+
+
+def test_hook_settings_template(policy_file, tmp_path):
+    root = Path(agent_gate.__file__).resolve().parents[1]
+    template = root / "templates" / "agent_gate.settings.json"
+    settings = json.loads(template.read_text(encoding="utf-8"))
+    (entry,) = settings["hooks"]["PreToolUse"]
+    assert entry["matcher"] == "Agent|Task|Bash"
+    (hook,) = entry["hooks"]
+    assert hook["type"] == "command"
+    assert hook["command"] == 'python3 -I "$AGENTMETARULES_ROOT/scripts/agent_gate.py"'
+    command = hook["command"].replace("$AGENTMETARULES_ROOT", str(root))
+    assert_isolated_hook_denies(command, tmp_path, shell=True)

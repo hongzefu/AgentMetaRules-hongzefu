@@ -8,6 +8,8 @@ import re
 import shlex
 import sys
 
+# 隔离模式不会把脚本目录加入模块搜索路径。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import policy_sync
 
 
