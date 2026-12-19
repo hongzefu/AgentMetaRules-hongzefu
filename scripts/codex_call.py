@@ -1987,17 +1987,25 @@ def cmd_claude_tui(args: argparse.Namespace) -> int:
     if len(prompt.encode()) > TUI_PROMPT_LIMIT:
         raise Refused("prompt_too_large", f"bytes={len(prompt.encode())}")
     out.mkdir(parents=True, exist_ok=False)
-    (out / "prompt.full.md").write_text(prompt, encoding="utf-8")
+    prompt_path = out / "prompt.full.md"
+    prompt_path.write_text(prompt, encoding="utf-8")
     cpath = out / "call.json"
     write_json(cpath, {"host": "claude", "mode": "tui", "call_id": call_id, "role": role,
                       "session_id": session_id, "cwd": args.cwd, "out_dir": str(out),
                       "policy": args.policy, "model": model, "effort": effort, "tmux_session": name,
                       "started_at_et": now_et().isoformat(timespec="seconds"), "turns": [{}]})
+    script = out / "claude.sh"
     command = shlex.join(["claude", "--session-id", session_id, "--remote-control", call_id,
                           "-n", call_id, "--model", model, "--effort", effort,
-                          "--permission-mode", "auto", prompt])
+                          "--permission-mode", "auto"])
+    # 末尾的点避免命令替换吃掉提示词末尾的换行，传参前再去掉它。
+    script.write_text(
+        f"#!/bin/bash\nprompt=\"$(cat {shlex.quote(str(prompt_path))} && printf .)\" || exit $?\n"
+        f'exec {command} "${{prompt%.}}"\n',
+        encoding="utf-8",
+    )
     rc = run_tmux(["new-session", "-d", "-s", name, "-c", args.cwd,
-                   "-e", f"AGENT_CALL_PARENT=claude:{call_id}", command])
+                   "-e", f"AGENT_CALL_PARENT=claude:{call_id}", f"bash {shlex.quote(str(script))}"])
     if rc:
         record_trust(cpath, "FAIL")
         emit(f"CLAUDE_CALL=FAIL reason=exit call={call_id} role={role} detail=tmux_new_session_rc_{rc}")

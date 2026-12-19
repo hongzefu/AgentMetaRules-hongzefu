@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""codex_call.py 的单测（只用 unittest，不起真实 codex 与 tmux）。
+"""codex_call.py 的单测（用 unittest，不起真实 codex 或 Claude）。
 
 运行：``uv run --no-project python scripts/test_codex_call.py``，末行打印
 ``CODEX_CALL_TESTS=PASS n=<用例数>`` 或 ``CODEX_CALL_TESTS=FAIL ...``。
@@ -9,6 +9,7 @@
   task_complete），支持 ``debug models``、``--version``、``exec``、``exec resume`` 与交互方式；
 - 假 tmux 不执行命令：new-session 只记录参数并立即返回，has-session 按「存活标记文件」是否存在回答。
   后台与交互界面的时序（日志追加、退出码写回、会话消失）由测试分步驱动。
+- 长提示词回归另用私有 tmux socket 执行启动脚本，Claude 由 printf 桩替代。
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import uuid
@@ -1820,15 +1822,17 @@ class TestClaude(Base):
         args = json.loads(self.tmux_log.read_text().splitlines()[0])
         self.assertEqual(args[:-1], ["new-session", "-d", "-s", name, "-c", str(self.work), "-e",
                                      f"AGENT_CALL_PARENT=claude:{call['call_id']}"])
-        argv = shlex.split(args[-1])
-        self.assertEqual(argv[:-1], ["claude", "--session-id", call["session_id"],
+        self.assertEqual(shlex.split(args[-1]), ["bash", str(cpath.parent / "claude.sh")])
+        script = (cpath.parent / "claude.sh").read_text(encoding="utf-8")
+        argv = shlex.split(script.splitlines()[-1])
+        self.assertEqual(argv[:-1], ["exec", "claude", "--session-id", call["session_id"],
                                      "--remote-control", call["call_id"], "-n", call["call_id"],
                                      "--model", "haiku", "--effort", "high", "--permission-mode", "auto"])
-        self.assertEqual(argv[-1], (cpath.parent / "prompt.full.md").read_text())
-        self.assertEqual(argv[-1].splitlines()[0], f"AGENT_CALL_ID={call['call_id']}")
+        prompt = (cpath.parent / "prompt.full.md").read_text(encoding="utf-8")
+        self.assertEqual(prompt.splitlines()[0], f"AGENT_CALL_ID={call['call_id']}")
         self.assertEqual(str(uuid.UUID(call["session_id"])), call["session_id"])
         self.policy.resolve.side_effect = AssertionError("核验只用钉住的策略")
-        self.write_log(transcript, self.user("元数据", isMeta=True), self.user(argv[-1]),
+        self.write_log(transcript, self.user("元数据", isMeta=True), self.user(prompt),
                        dict(self.assistant(effort=None), output_config={"effort": "high"}),
                        self.user("追问"), self.assistant(model="claude-opus-5-5", text="第二轮"))
         for command in (("collect", "--timeout", "0"), ("verify",)):
@@ -1840,6 +1844,46 @@ class TestClaude(Base):
         self.assertEqual(rc, 0, out)
         self.assertEqual(json.loads(self.tmux_log.read_text().splitlines()[-1]),
                          ["kill-session", "-t", f"={name}"])
+
+    def test_long_prompt_uses_short_tmux_command(self):
+        self.out = self.tmp / "out 'quoted'"
+        body = "中文 \" ' $(false)\n".encode()
+        body = body + b"x" * (50 * 1024 - len(body) - 2) + b"\n\n"
+        self.prompt.write_bytes(body)
+        cpath, _, _ = self.start()
+        args = json.loads(self.tmux_log.read_text().splitlines()[0])
+        script = cpath.parent / "claude.sh"
+        prompt = cpath.parent / "prompt.full.md"
+        self.assertLess(len(args[-1].encode()), 1024)
+        self.assertEqual(shlex.split(args[-1]), ["bash", str(script)])
+        self.assertIn(f"cat {shlex.quote(str(prompt))}", script.read_text(encoding="utf-8"))
+        self.assertTrue(prompt.read_bytes().endswith(body))
+
+        tmux_bin = shutil.which("tmux")
+        if tmux_bin is None:
+            self.skipTest("本机未安装 tmux")
+        received = self.tmp / "received"
+        pending = self.tmp / "received.tmp"
+        stub = self.bin / "claude"
+        stub.write_text(
+            "#!/bin/bash\n"
+            f'printf %s "${{@: -1}}" > {shlex.quote(str(pending))} && '
+            f"mv {shlex.quote(str(pending))} {shlex.quote(str(received))}\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        env = dict(os.environ, TMUX_TMPDIR=str(self.tmp), PATH=f"{self.bin}:{os.environ['PATH']}")
+        tmux = [tmux_bin, "-L", f"s2bfix{os.getpid()}", "-f", "/dev/null"]
+        try:
+            result = subprocess.run([*tmux, *args], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            deadline = time.monotonic() + 5
+            while not received.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(received.is_file(), "Claude 桩未收到提示词")
+            self.assertEqual(received.read_bytes(), prompt.read_bytes())
+        finally:
+            subprocess.run([*tmux, "kill-server"], env=env, capture_output=True, timeout=5)
 
     def test_launch_refusals(self):
         self.policy_rows["plan"] = ("claude", "opus", "high")
