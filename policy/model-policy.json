@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "version": 2,
+  "version": 3,
   "page_rev": {
     "policy/default": 10,
-    "policy/proj-robomme2": 5
+    "policy/proj-robomme2": 6
   },
-  "synced_at": "2026-12-19T10:28:02-05:00",
+  "synced_at": "2026-12-23T17:51:55-05:00",
   "source": {
     "artifact": "b666e2cb-661d-4dab-86e5-d809f78b5066",
     "docs": [
@@ -106,7 +106,24 @@
     },
     "machines": {},
     "projects": {
-      "robomme2": {}
+      "robomme2": {
+        "code": {
+          "e": "medium",
+          "m": "claude:opus"
+        },
+        "review_a": {
+          "e": "medium",
+          "m": "claude:sonnet"
+        },
+        "review_b": {
+          "e": "medium",
+          "m": "codex:sol"
+        },
+        "run": {
+          "e": "medium",
+          "m": "claude:sonnet"
+        }
+      }
     }
   }
 }
