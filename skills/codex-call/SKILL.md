@@ -82,7 +82,7 @@ Codex 宿主读不到页面，只能按同步副本走；页面改了而还没�
 
 ## 审查范围（第 41 条）
 
-审查提示词须写「分级」一节（被审对象是核心机制还是一次性脚本、核心机制的守卫清单与调用方），末尾原样附正本 `templates/review_scope.md` 全文；`tui` 下没有审查 schema，提示词写明报告格式。调了 Sol 的审查主会话手写 `SOL_REVIEW=PASS|FAIL findings=<n> blocking=<n> call=<编号>`，起不来写 `SOL_REVIEW=SKIPPED reason=<原因>`。审查人选见第 26 条（分工表 `review_a`、`review_b`、`review_plan_cx`、`judge`）。
+审查提示词须写「分级」一节（被审对象是核心机制还是一次性脚本、核心机制的守卫清单与调用方），末尾原样附正本 `templates/review_scope.md` 全文；被审对象是计划或文档、不含代码时，分级写「计划／文档」，守卫清单填「不适用」，按范围声明第四节审：只审计划本身，不审尚未写出的代码（2026-12-26）；`tui` 下没有审查 schema，提示词写明报告格式。调了 Sol 的审查主会话手写 `SOL_REVIEW=PASS|FAIL findings=<n> blocking=<n> call=<编号>`，起不来写 `SOL_REVIEW=SKIPPED reason=<原因>`。审查人选见第 26 条（分工表 `review_a`、`review_b`、`review_plan_cx`、`judge`）。
 
 ## 发送类任务两步
 
