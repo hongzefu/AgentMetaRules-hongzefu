@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 680 424" role="img"><title>什么时候用 DAgger，什么时候用 offline RL</title><desc>左右两列。左列是有唯一正确答案的问题，例如按钮按下了没有：仿真器知道答案，直接教给 writer，这是 DAgger。右列是没有唯一答案的问题，例如坐标怎么写更好抓：只能看之后的子目标做成没有，做成的写法多学，这是 offline RL。两列最后汇到一起：先做左边，再做右边，右边用的是左边跑出来的数据。</desc>
+<style>
+svg{background:#fff;--b:#8a8a84;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+.th{font-size:14px;font-weight:500;fill:#1f1f1d}.ts{font-size:12px;fill:#55554f}
+.box{fill:#f1efe8;stroke:#8a8a84}.arr{stroke:#73726c;stroke-width:1.5}
+.c-purple rect{fill:#eeedfe;stroke:#534ab7}.c-teal rect{fill:#e1f5ee;stroke:#0f6e56}.c-blue rect{fill:#e6f1fb;stroke:#185fa5}
+.c-green rect{fill:#eaf3de;stroke:#3b6d11}.c-red rect{fill:#fcebeb;stroke:#a32d2d}.c-gray rect{fill:#e4e2da;stroke:#5f5e5a}
+</style><defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5"/></marker></defs>
+<rect class="box" x="40" y="40" width="280" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="180" y="58" text-anchor="middle" dominant-baseline="central">问题：按钮按下了没有</text>
+<text class="ts" x="180" y="78" text-anchor="middle" dominant-baseline="central">只有一个正确答案</text>
+<line x1="180" y1="96" x2="180" y2="132" class="arr" marker-end="url(#arrow)"/>
+<g class="c-teal">
+<rect x="40" y="136" width="280" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="180" y="154" text-anchor="middle" dominant-baseline="central">仿真器知道答案</text>
+<text class="ts" x="180" y="174" text-anchor="middle" dominant-baseline="central">每一拍该写什么是确定的</text>
+</g>
+<line x1="180" y1="192" x2="180" y2="228" class="arr" marker-end="url(#arrow)"/>
+<g class="c-teal">
+<rect x="40" y="232" width="280" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="180" y="250" text-anchor="middle" dominant-baseline="central">直接把答案教给 writer</text>
+<text class="ts" x="180" y="270" text-anchor="middle" dominant-baseline="central">这是 DAgger，学得快</text>
+</g>
+<rect class="box" x="360" y="40" width="280" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="500" y="58" text-anchor="middle" dominant-baseline="central">问题：坐标怎么写更好抓</text>
+<text class="ts" x="500" y="78" text-anchor="middle" dominant-baseline="central">没有唯一正确答案</text>
+<line x1="500" y1="96" x2="500" y2="132" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="360" y="136" width="280" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="500" y="154" text-anchor="middle" dominant-baseline="central">只能看后果</text>
+<text class="ts" x="500" y="174" text-anchor="middle" dominant-baseline="central">之后的子目标做成了没有</text>
+</g>
+<line x1="500" y1="192" x2="500" y2="228" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="360" y="232" width="280" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="500" y="250" text-anchor="middle" dominant-baseline="central">做成的写法多学，没做成的少学</text>
+<text class="ts" x="500" y="270" text-anchor="middle" dominant-baseline="central">这是 offline RL，能超过老师</text>
+</g>
+<line x1="180" y1="288" x2="180" y2="324" class="arr" marker-end="url(#arrow)"/>
+<line x1="500" y1="288" x2="500" y2="324" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="40" y="328" width="600" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="340" y="346" text-anchor="middle" dominant-baseline="central">顺序：先做左边，再做右边</text>
+<text class="ts" x="340" y="366" text-anchor="middle" dominant-baseline="central">右边用的数据，就是左边训练过程中跑出来的那些局</text>
+</svg>

@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 680 880" role="img"><title>整体方案：先 DAgger 再 offline RL，部署时不带 harness</title><desc>第一段是不带 harness 的闭环运行：相机和 SAM-3、当前版本的 writer、记录、reasoner、π0.5、仿真环境，循环往复，每一拍存下当时的输入、writer 写的那一行、仿真环境的标准子目标、子目标后来成没成功。第二段是阶段一 DAgger：标签是这一拍本该写什么，由标准子目标的切换时刻算出，和原版示范数据合并重训 writer，换上新 writer 回到第一段再跑，两到三轮。第三段是阶段二 offline RL：把各轮跑出来的局全部留下，按子目标成败给每一拍贴好或差，标签用 writer 当时自己写的那一行，输入前加上好或差，在阶段一的 writer 基础上接着训。第四段是部署：不带 harness，writer 输入里固定写好。</desc>
+<style>
+svg{background:#fff;--b:#8a8a84;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+.th{font-size:14px;font-weight:500;fill:#1f1f1d}.ts{font-size:12px;fill:#55554f}
+.box{fill:#f1efe8;stroke:#8a8a84}.arr{stroke:#73726c;stroke-width:1.5}
+.c-purple rect{fill:#eeedfe;stroke:#534ab7}.c-teal rect{fill:#e1f5ee;stroke:#0f6e56}.c-blue rect{fill:#e6f1fb;stroke:#185fa5}
+.c-green rect{fill:#eaf3de;stroke:#3b6d11}.c-red rect{fill:#fcebeb;stroke:#a32d2d}.c-gray rect{fill:#e4e2da;stroke:#5f5e5a}
+</style><defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5"/></marker></defs>
+<rect x="30" y="30" width="620" height="206" rx="8" fill="none" stroke="var(--b)" stroke-width="0.5" stroke-dasharray="4 4"/>
+<text class="th" x="46" y="50" dominant-baseline="central">① 闭环运行：不带 harness，在训练场景里跑（两个阶段都从这里取数据）</text>
+<rect class="box" x="46" y="70" width="84" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="88" y="86" text-anchor="middle" dominant-baseline="central">相机+SAM-3</text>
+<text class="ts" x="88" y="104" text-anchor="middle" dominant-baseline="central">画面和坐标</text>
+<line x1="130" y1="95" x2="142" y2="95" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="146" y="70" width="84" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="188" y="86" text-anchor="middle" dominant-baseline="central">writer</text>
+<text class="ts" x="188" y="104" text-anchor="middle" dominant-baseline="central">当前版本</text>
+</g>
+<line x1="230" y1="95" x2="242" y2="95" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="246" y="70" width="84" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="288" y="86" text-anchor="middle" dominant-baseline="central">记录</text>
+<text class="ts" x="288" y="104" text-anchor="middle" dominant-baseline="central">直接写入</text>
+<line x1="330" y1="95" x2="342" y2="95" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="346" y="70" width="84" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="388" y="86" text-anchor="middle" dominant-baseline="central">reasoner</text>
+<text class="ts" x="388" y="104" text-anchor="middle" dominant-baseline="central">出子目标</text>
+</g>
+<line x1="430" y1="95" x2="442" y2="95" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="446" y="70" width="84" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="488" y="86" text-anchor="middle" dominant-baseline="central">π0.5</text>
+<text class="ts" x="488" y="104" text-anchor="middle" dominant-baseline="central">执行 16 步</text>
+<line x1="530" y1="95" x2="542" y2="95" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="546" y="70" width="88" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="590" y="86" text-anchor="middle" dominant-baseline="central">仿真环境</text>
+<text class="ts" x="590" y="104" text-anchor="middle" dominant-baseline="central">出新画面</text>
+<path d="M590 120 L590 138 L88 138 L88 124" fill="none" class="arr" marker-end="url(#arrow)"/>
+<line x1="340" y1="138" x2="340" y2="156" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="46" y="160" width="588" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="340" y="178" text-anchor="middle" dominant-baseline="central">每一拍存下四样东西</text>
+<text class="ts" x="340" y="198" text-anchor="middle" dominant-baseline="central">当时的输入 · writer 写的那一行 · 仿真环境的标准子目标 · 子目标后来成没成功</text>
+<line x1="190" y1="216" x2="190" y2="276" class="arr" marker-end="url(#arrow)"/>
+<line x1="490" y1="216" x2="490" y2="276" class="arr" marker-end="url(#arrow)"/>
+
+<rect x="30" y="280" width="300" height="280" rx="8" fill="none" stroke="var(--b)" stroke-width="0.5" stroke-dasharray="4 4"/>
+<text class="th" x="46" y="300" dominant-baseline="central">② 阶段一：DAgger（先做）</text>
+<g class="c-teal">
+<rect x="46" y="318" width="268" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="180" y="336" text-anchor="middle" dominant-baseline="central">标签：这一拍本该写什么</text>
+<text class="ts" x="180" y="356" text-anchor="middle" dominant-baseline="central">由标准子目标的切换时刻算出</text>
+</g>
+<line x1="180" y1="374" x2="180" y2="390" class="arr" marker-end="url(#arrow)"/>
+<g class="c-teal">
+<rect x="46" y="394" width="268" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="180" y="412" text-anchor="middle" dominant-baseline="central">和原版示范数据合并</text>
+<text class="ts" x="180" y="432" text-anchor="middle" dominant-baseline="central">照着标签重训 writer</text>
+</g>
+<line x1="180" y1="450" x2="180" y2="466" class="arr" marker-end="url(#arrow)"/>
+<g class="c-teal">
+<rect x="46" y="470" width="268" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="180" y="488" text-anchor="middle" dominant-baseline="central">换上新 writer，回到 ① 再跑</text>
+<text class="ts" x="180" y="508" text-anchor="middle" dominant-baseline="central">两到三轮，直到不再误报、漏报</text>
+</g>
+<path d="M46 498 L16 498 L16 95 L42 95" fill="none" class="arr" marker-end="url(#arrow)"/>
+
+<rect x="350" y="280" width="300" height="280" rx="8" fill="none" stroke="var(--b)" stroke-width="0.5" stroke-dasharray="4 4"/>
+<text class="th" x="366" y="300" dominant-baseline="central">③ 阶段二：offline RL（后做）</text>
+<g class="c-blue">
+<rect x="366" y="318" width="268" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="500" y="336" text-anchor="middle" dominant-baseline="central">把各轮跑出来的局全部留下</text>
+<text class="ts" x="500" y="356" text-anchor="middle" dominant-baseline="central">成功的、失败的都要，不再新跑</text>
+</g>
+<line x1="500" y1="374" x2="500" y2="390" class="arr" marker-end="url(#arrow)"/>
+<g class="c-blue">
+<rect x="366" y="394" width="268" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="500" y="412" text-anchor="middle" dominant-baseline="central">按子目标成败给每一拍贴「好」「差」</text>
+<text class="ts" x="500" y="432" text-anchor="middle" dominant-baseline="central">标签用 writer 当时自己写的那一行</text>
+</g>
+<line x1="500" y1="450" x2="500" y2="466" class="arr" marker-end="url(#arrow)"/>
+<g class="c-blue">
+<rect x="366" y="470" width="268" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="500" y="488" text-anchor="middle" dominant-baseline="central">输入前加「好／差」，重训 writer</text>
+<text class="ts" x="500" y="508" text-anchor="middle" dominant-baseline="central">在阶段一的 writer 基础上接着训</text>
+</g>
+<line x1="314" y1="498" x2="362" y2="498" class="arr" marker-end="url(#arrow)"/>
+<line x1="500" y1="526" x2="500" y2="586" class="arr" marker-end="url(#arrow)"/>
+
+<rect x="30" y="590" width="620" height="120" rx="8" fill="none" stroke="var(--b)" stroke-width="0.5" stroke-dasharray="4 4"/>
+<text class="th" x="46" y="610" dominant-baseline="central">④ 部署：不带 harness，不加模型</text>
+<rect class="box" x="46" y="634" width="137" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="114" y="650" text-anchor="middle" dominant-baseline="central">相机+SAM-3</text>
+<text class="ts" x="114" y="668" text-anchor="middle" dominant-baseline="central">画面和坐标</text>
+<line x1="183" y1="659" x2="193" y2="659" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="197" y="634" width="137" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="265" y="650" text-anchor="middle" dominant-baseline="central">writer（最终版）</text>
+<text class="ts" x="265" y="668" text-anchor="middle" dominant-baseline="central">输入里固定写「好」</text>
+</g>
+<line x1="334" y1="659" x2="344" y2="659" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="348" y="634" width="137" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="416" y="650" text-anchor="middle" dominant-baseline="central">记录</text>
+<text class="ts" x="416" y="668" text-anchor="middle" dominant-baseline="central">直接写入</text>
+<line x1="485" y1="659" x2="495" y2="659" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="499" y="634" width="137" height="50" rx="8" stroke-width="0.5"/>
+<text class="th" x="567" y="650" text-anchor="middle" dominant-baseline="central">reasoner → π0.5</text>
+<text class="ts" x="567" y="668" text-anchor="middle" dominant-baseline="central">子目标，再到动作</text>
+</g>
+
+<rect class="box" x="30" y="740" width="620" height="74" rx="8" stroke-width="0.5"/>
+<text class="th" x="340" y="758" text-anchor="middle" dominant-baseline="central">两个阶段的分工</text>
+<text class="ts" x="340" y="778" text-anchor="middle" dominant-baseline="central">阶段一有标准答案，直接教：解决误报和漏报，最多做到和标准答案一致</text>
+<text class="ts" x="340" y="796" text-anchor="middle" dominant-baseline="central">阶段二只看结果：学标准答案里没有的写法，有可能做得更好</text>
+<text class="ts" x="340" y="846" text-anchor="middle" dominant-baseline="central">紫：训练的模型　青：阶段一　蓝：阶段二　灰：不训练</text>
+</svg>

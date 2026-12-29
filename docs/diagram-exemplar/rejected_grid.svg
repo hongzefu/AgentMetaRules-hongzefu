@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 680 400" role="img"><title>writer 提前报完成时，三种做法在连续三拍里的表现</title><desc>表格式对比。列是第 6、7、8 拍的画面：前两拍按钮还看得见，第 8 拍按钮被机械臂挡住。行是三种做法。原版 harness 前两拍暂缓，第 8 拍通过。writer 不重训跑两次，第 6 拍第二遍仍说已完成并写进记录，之后去按第二个按钮，任务失败。学出来的检查器目标是和 harness 一样：前两拍暂缓，第 8 拍通过。灰色表示等待，绿色表示正确推进，红色表示出错。</desc>
+<style>
+svg{background:#fff;--b:#8a8a84;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+.th{font-size:14px;font-weight:500;fill:#1f1f1d}.ts{font-size:12px;fill:#55554f}
+.box{fill:#f1efe8;stroke:#8a8a84}.arr{stroke:#73726c;stroke-width:1.5}
+.c-purple rect{fill:#eeedfe;stroke:#534ab7}.c-teal rect{fill:#e1f5ee;stroke:#0f6e56}.c-blue rect{fill:#e6f1fb;stroke:#185fa5}
+.c-green rect{fill:#eaf3de;stroke:#3b6d11}.c-red rect{fill:#fcebeb;stroke:#a32d2d}.c-gray rect{fill:#e4e2da;stroke:#5f5e5a}
+</style><defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5"/></marker></defs>
+<rect class="box" x="40" y="40" width="150" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="115" y="58" text-anchor="middle" dominant-baseline="central">writer 第 6 拍写</text>
+<text class="ts" x="115" y="78" text-anchor="middle" dominant-baseline="central">「已按下第一个按钮」</text>
+<rect class="box" x="200" y="40" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="270" y="58" text-anchor="middle" dominant-baseline="central">第 6 拍画面</text>
+<text class="ts" x="270" y="78" text-anchor="middle" dominant-baseline="central">按钮还看得见</text>
+<rect class="box" x="350" y="40" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="420" y="58" text-anchor="middle" dominant-baseline="central">第 7 拍画面</text>
+<text class="ts" x="420" y="78" text-anchor="middle" dominant-baseline="central">按钮还看得见</text>
+<rect class="box" x="500" y="40" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="570" y="58" text-anchor="middle" dominant-baseline="central">第 8 拍画面</text>
+<text class="ts" x="570" y="78" text-anchor="middle" dominant-baseline="central">按钮被机械臂挡住</text>
+
+<rect class="box" x="40" y="116" width="150" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="115" y="134" text-anchor="middle" dominant-baseline="central">原版 harness</text>
+<text class="ts" x="115" y="154" text-anchor="middle" dominant-baseline="central">手写规则检查</text>
+<g class="c-gray">
+<rect x="200" y="116" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="270" y="134" text-anchor="middle" dominant-baseline="central">暂缓</text>
+<text class="ts" x="270" y="154" text-anchor="middle" dominant-baseline="central">不进记录，继续按</text>
+</g>
+<g class="c-gray">
+<rect x="350" y="116" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="420" y="134" text-anchor="middle" dominant-baseline="central">重查，仍暂缓</text>
+<text class="ts" x="420" y="154" text-anchor="middle" dominant-baseline="central">继续按</text>
+</g>
+<g class="c-green">
+<rect x="500" y="116" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="570" y="134" text-anchor="middle" dominant-baseline="central">通过</text>
+<text class="ts" x="570" y="154" text-anchor="middle" dominant-baseline="central">换第二个按钮</text>
+</g>
+
+<rect class="box" x="40" y="192" width="150" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="115" y="210" text-anchor="middle" dominant-baseline="central">writer 跑两次</text>
+<text class="ts" x="115" y="230" text-anchor="middle" dominant-baseline="central">不重训</text>
+<g class="c-red">
+<rect x="200" y="192" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="270" y="210" text-anchor="middle" dominant-baseline="central">第二遍仍说已完成</text>
+<text class="ts" x="270" y="230" text-anchor="middle" dominant-baseline="central">写进记录</text>
+</g>
+<g class="c-red">
+<rect x="350" y="192" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="420" y="210" text-anchor="middle" dominant-baseline="central">去按第二个按钮</text>
+<text class="ts" x="420" y="230" text-anchor="middle" dominant-baseline="central">第一个其实没按下</text>
+</g>
+<g class="c-red">
+<rect x="500" y="192" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="570" y="210" text-anchor="middle" dominant-baseline="central">任务失败</text>
+<text class="ts" x="570" y="230" text-anchor="middle" dominant-baseline="central">错误没有被发现</text>
+</g>
+
+<rect class="box" x="40" y="268" width="150" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="115" y="286" text-anchor="middle" dominant-baseline="central">学出来的检查器</text>
+<text class="ts" x="115" y="306" text-anchor="middle" dominant-baseline="central">用 harness 判决训练</text>
+<g class="c-gray">
+<rect x="200" y="268" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="270" y="286" text-anchor="middle" dominant-baseline="central">判暂缓</text>
+<text class="ts" x="270" y="306" text-anchor="middle" dominant-baseline="central">不进记录，继续按</text>
+</g>
+<g class="c-gray">
+<rect x="350" y="268" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="420" y="286" text-anchor="middle" dominant-baseline="central">重查，仍暂缓</text>
+<text class="ts" x="420" y="306" text-anchor="middle" dominant-baseline="central">继续按</text>
+</g>
+<g class="c-green">
+<rect x="500" y="268" width="140" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="570" y="286" text-anchor="middle" dominant-baseline="central">判通过</text>
+<text class="ts" x="570" y="306" text-anchor="middle" dominant-baseline="central">换第二个按钮</text>
+</g>
+<text class="ts" x="340" y="356" text-anchor="middle" dominant-baseline="central">灰色：等待；绿色：正确推进；红色：出错。第三行是要验证的目标，还没有实验结果</text>
+</svg>

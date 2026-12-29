@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 680 1170" role="img"><title>最简验证的完整流程：闭环采集、重标、两组训练、不带 harness 评测</title><desc>第一段闭环采集：相机每拍取 5 帧，SAM-3 给出物体坐标，writer 用发布的 0.8B 权重写一行或什么都不写，直接进记录，reasoner 读全部记录出子目标，π0.5 执行 16 个控制步，仿真环境出新画面回到相机；writer 还读记录的最近 8 行；每一拍存一条日志，包含 writer 读到的全部输入、writer 写的那一行、仿真环境此刻的标准子目标、子目标后来成没成功。第二段重标：按标准子目标的切换时刻算出每一拍本该写什么。第三段训练两组 writer：对照组只用原版示范数据，实验组加上闭环数据，都从发布的 writer 接着训同样步数，LoRA 配置不变。第四段评测也就是部署时的样子：流程与第一段相同，只把 writer 换成对照组或实验组的权重，其余部件用发布的权重不重训，不带 harness，两组各记提前报完成的比例、该报没报的比例、任务成功率。最后是成立和不成立两种结果，以及原文参照数。</desc>
+<style>
+svg{background:#fff;--b:#8a8a84;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+.th{font-size:14px;font-weight:500;fill:#1f1f1d}.ts{font-size:12px;fill:#55554f}
+.box{fill:#f1efe8;stroke:#8a8a84}.arr{stroke:#73726c;stroke-width:1.5}
+.c-purple rect{fill:#eeedfe;stroke:#534ab7}.c-teal rect{fill:#e1f5ee;stroke:#0f6e56}.c-blue rect{fill:#e6f1fb;stroke:#185fa5}
+.c-green rect{fill:#eaf3de;stroke:#3b6d11}.c-red rect{fill:#fcebeb;stroke:#a32d2d}.c-gray rect{fill:#e4e2da;stroke:#5f5e5a}
+</style><defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#73726c" stroke-width="1.5"/></marker></defs>
+
+<rect x="30" y="30" width="620" height="326" rx="8" fill="none" stroke="var(--b)" stroke-width="0.5" stroke-dasharray="4 4"/>
+<text class="th" x="46" y="50" dominant-baseline="central">① 闭环采集：发布的 0.8B 权重，不带 harness，两个按钮任务的训练场景，每 16 步一拍</text>
+<rect class="box" x="46" y="70" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="111" y="88" text-anchor="middle" dominant-baseline="central">相机</text>
+<text class="ts" x="111" y="108" text-anchor="middle" dominant-baseline="central">每拍取 5 帧画面</text>
+<line x1="176" y1="98" x2="192" y2="98" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="196" y="70" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="261" y="88" text-anchor="middle" dominant-baseline="central">SAM-3</text>
+<text class="ts" x="261" y="108" text-anchor="middle" dominant-baseline="central">不训，给出物体坐标</text>
+<line x1="326" y1="98" x2="342" y2="98" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="346" y="70" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="411" y="88" text-anchor="middle" dominant-baseline="central">writer</text>
+<text class="ts" x="411" y="108" text-anchor="middle" dominant-baseline="central">写一行，或什么都不写</text>
+</g>
+<line x1="476" y1="98" x2="492" y2="98" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="496" y="70" width="138" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="565" y="88" text-anchor="middle" dominant-baseline="central">记录</text>
+<text class="ts" x="565" y="108" text-anchor="middle" dominant-baseline="central">writer 写的直接进</text>
+<line x1="565" y1="126" x2="565" y2="172" class="arr" marker-end="url(#arrow)"/>
+<path d="M520 126 L520 150 L411 150 L411 130" fill="none" class="arr" marker-end="url(#arrow)"/>
+<text class="ts" x="465" y="163" text-anchor="middle" dominant-baseline="central">读最近 8 行</text>
+<g class="c-purple">
+<rect x="496" y="176" width="138" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="565" y="194" text-anchor="middle" dominant-baseline="central">reasoner</text>
+<text class="ts" x="565" y="214" text-anchor="middle" dominant-baseline="central">读全部记录，出子目标</text>
+</g>
+<line x1="496" y1="204" x2="480" y2="204" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="346" y="176" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="411" y="194" text-anchor="middle" dominant-baseline="central">π0.5</text>
+<text class="ts" x="411" y="214" text-anchor="middle" dominant-baseline="central">执行 16 个控制步</text>
+</g>
+<line x1="346" y1="204" x2="330" y2="204" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="196" y="176" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="261" y="194" text-anchor="middle" dominant-baseline="central">仿真环境</text>
+<text class="ts" x="261" y="214" text-anchor="middle" dominant-baseline="central">出新画面</text>
+<path d="M196 204 L111 204 L111 130" fill="none" class="arr" marker-end="url(#arrow)"/>
+<line x1="411" y1="232" x2="411" y2="258" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="46" y="262" width="588" height="74" rx="8" stroke-width="0.5"/>
+<text class="th" x="340" y="280" text-anchor="middle" dominant-baseline="central">每一拍存一条日志</text>
+<text class="ts" x="340" y="300" text-anchor="middle" dominant-baseline="central">writer 读到的输入：5 帧画面 · 检测坐标 · 记录最近 8 行 · reasoner 上一拍的子目标 · 任务指令</text>
+<text class="ts" x="340" y="318" text-anchor="middle" dominant-baseline="central">writer 写的那一行 · 仿真环境此刻的标准子目标 · 子目标后来成没成功</text>
+
+<line x1="340" y1="336" x2="340" y2="376" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="46" y="380" width="588" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="340" y="398" text-anchor="middle" dominant-baseline="central">② 重标：按标准子目标的切换时刻，算出每一拍本该写什么</text>
+<text class="ts" x="340" y="418" text-anchor="middle" dominant-baseline="central">切换的那一拍标「已完成」，其余标「什么都不写」；writer 自己写的那一行不用</text>
+<line x1="188" y1="436" x2="188" y2="462" class="arr" marker-end="url(#arrow)"/>
+<line x1="492" y1="436" x2="492" y2="462" class="arr" marker-end="url(#arrow)"/>
+
+<rect class="box" x="46" y="466" width="284" height="92" rx="8" stroke-width="0.5"/>
+<text class="th" x="188" y="484" text-anchor="middle" dominant-baseline="central">③ 训练 writer：对照组</text>
+<text class="ts" x="188" y="504" text-anchor="middle" dominant-baseline="central">只用原版示范数据</text>
+<text class="ts" x="188" y="522" text-anchor="middle" dominant-baseline="central">从发布的 writer 接着训，步数相同</text>
+<text class="ts" x="188" y="540" text-anchor="middle" dominant-baseline="central">LoRA 配置不变（rank 16，学习率 1e-4）</text>
+<g class="c-teal">
+<rect x="350" y="466" width="284" height="92" rx="8" stroke-width="0.5"/>
+<text class="th" x="492" y="484" text-anchor="middle" dominant-baseline="central">③ 训练 writer：实验组</text>
+<text class="ts" x="492" y="504" text-anchor="middle" dominant-baseline="central">原版示范数据 + ② 的闭环数据</text>
+<text class="ts" x="492" y="522" text-anchor="middle" dominant-baseline="central">从发布的 writer 接着训，步数相同</text>
+<text class="ts" x="492" y="540" text-anchor="middle" dominant-baseline="central">LoRA 配置不变（rank 16，学习率 1e-4）</text>
+</g>
+<line x1="188" y1="558" x2="188" y2="586" class="arr" marker-end="url(#arrow)"/>
+<line x1="492" y1="558" x2="492" y2="586" class="arr" marker-end="url(#arrow)"/>
+
+<rect x="30" y="590" width="620" height="308" rx="8" fill="none" stroke="var(--b)" stroke-width="0.5" stroke-dasharray="4 4"/>
+<text class="th" x="46" y="610" dominant-baseline="central">④ 评测（也就是部署时的样子）：不带 harness，没见过的场景，两组各跑一遍</text>
+<rect class="box" x="46" y="630" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="111" y="648" text-anchor="middle" dominant-baseline="central">相机</text>
+<text class="ts" x="111" y="668" text-anchor="middle" dominant-baseline="central">每拍取 5 帧画面</text>
+<line x1="176" y1="658" x2="192" y2="658" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="196" y="630" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="261" y="648" text-anchor="middle" dominant-baseline="central">SAM-3</text>
+<text class="ts" x="261" y="668" text-anchor="middle" dominant-baseline="central">不训，给出物体坐标</text>
+<line x1="326" y1="658" x2="342" y2="658" class="arr" marker-end="url(#arrow)"/>
+<g class="c-teal">
+<rect x="346" y="630" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="411" y="648" text-anchor="middle" dominant-baseline="central">writer</text>
+<text class="ts" x="411" y="668" text-anchor="middle" dominant-baseline="central">对照组或实验组的权重</text>
+</g>
+<line x1="476" y1="658" x2="492" y2="658" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="496" y="630" width="138" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="565" y="648" text-anchor="middle" dominant-baseline="central">记录</text>
+<text class="ts" x="565" y="668" text-anchor="middle" dominant-baseline="central">writer 写的直接进</text>
+<line x1="565" y1="686" x2="565" y2="732" class="arr" marker-end="url(#arrow)"/>
+<path d="M520 686 L520 710 L411 710 L411 690" fill="none" class="arr" marker-end="url(#arrow)"/>
+<text class="ts" x="465" y="723" text-anchor="middle" dominant-baseline="central">读最近 8 行</text>
+<g class="c-purple">
+<rect x="496" y="736" width="138" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="565" y="754" text-anchor="middle" dominant-baseline="central">reasoner</text>
+<text class="ts" x="565" y="774" text-anchor="middle" dominant-baseline="central">发布的权重，不重训</text>
+</g>
+<line x1="496" y1="764" x2="480" y2="764" class="arr" marker-end="url(#arrow)"/>
+<g class="c-purple">
+<rect x="346" y="736" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="411" y="754" text-anchor="middle" dominant-baseline="central">π0.5</text>
+<text class="ts" x="411" y="774" text-anchor="middle" dominant-baseline="central">发布的权重，不重训</text>
+</g>
+<line x1="346" y1="764" x2="330" y2="764" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="196" y="736" width="130" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="261" y="754" text-anchor="middle" dominant-baseline="central">仿真环境</text>
+<text class="ts" x="261" y="774" text-anchor="middle" dominant-baseline="central">出新画面，判定成败</text>
+<path d="M196 764 L111 764 L111 690" fill="none" class="arr" marker-end="url(#arrow)"/>
+<line x1="411" y1="792" x2="411" y2="818" class="arr" marker-end="url(#arrow)"/>
+<rect class="box" x="46" y="822" width="588" height="56" rx="8" stroke-width="0.5"/>
+<text class="th" x="340" y="840" text-anchor="middle" dominant-baseline="central">两组各记三个数</text>
+<text class="ts" x="340" y="860" text-anchor="middle" dominant-baseline="central">提前报完成的比例 · 该报没报的比例 · 任务成功率</text>
+
+<line x1="188" y1="878" x2="188" y2="926" class="arr" marker-end="url(#arrow)"/>
+<line x1="492" y1="878" x2="492" y2="926" class="arr" marker-end="url(#arrow)"/>
+<g class="c-green">
+<rect x="46" y="930" width="284" height="74" rx="8" stroke-width="0.5"/>
+<text class="th" x="188" y="948" text-anchor="middle" dominant-baseline="central">⑤ 结果一：方案成立</text>
+<text class="ts" x="188" y="968" text-anchor="middle" dominant-baseline="central">实验组提前报完成的比例明显更低</text>
+<text class="ts" x="188" y="986" text-anchor="middle" dominant-baseline="central">成功率也更高 → 再做多轮和阶段二</text>
+</g>
+<g class="c-red">
+<rect x="350" y="930" width="284" height="74" rx="8" stroke-width="0.5"/>
+<text class="th" x="492" y="948" text-anchor="middle" dominant-baseline="central">⑤ 结果二：方案不成立</text>
+<text class="ts" x="492" y="968" text-anchor="middle" dominant-baseline="central">提前报完成降了，但该报没报变多</text>
+<text class="ts" x="492" y="986" text-anchor="middle" dominant-baseline="central">成功率没升 → 画面里看不出，换思路</text>
+</g>
+<rect class="box" x="46" y="1030" width="588" height="74" rx="8" stroke-width="0.5"/>
+<text class="th" x="340" y="1048" text-anchor="middle" dominant-baseline="central">参照数：原文 0.8B 在这两个任务上的成功率</text>
+<text class="ts" x="340" y="1068" text-anchor="middle" dominant-baseline="central">ButtonUnmask：不带 harness 53.3，带 harness 76.7</text>
+<text class="ts" x="340" y="1086" text-anchor="middle" dominant-baseline="central">ButtonUnmaskSwap：不带 harness 6.7，带 harness 25.6</text>
+<text class="ts" x="340" y="1136" text-anchor="middle" dominant-baseline="central">紫：发布的权重，不训　青：这次训出来的 writer　灰：不是训练对象　绿：成立　红：不成立</text>
+</svg>

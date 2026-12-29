@@ -1,6 +1,6 @@
 # AgentMetaRules-hongzefu
 
-本仓库维护 hongzefu 名下项目共用的工作规则。项目用 [AGENTS.md](AGENTS.md) 的 0–47 条短入口定位细则，Claude Code 从 [CLAUDE.md](CLAUDE.md) 导入项目入口并按需读 [宿主细则](rules/claude/)。适用的项目另接 [集群规约](greatlakes.md)。
+本仓库维护 hongzefu 名下项目共用的工作规则。项目用 [AGENTS.md](AGENTS.md) 的 0–48 条短入口定位细则，Claude Code 从 [CLAUDE.md](CLAUDE.md) 导入项目入口并按需读 [宿主细则](rules/claude/)。适用的项目另接 [集群规约](greatlakes.md)。
 
 项目根目录保留带 AGENTMETARULES 标记的逐字短块和自己的覆盖项。标记的 src 对应 .agentmetarules/ 子模块版本，完整细则随该版本提供。先判定环境，纯审计与跨会话唤醒分别先读第 19、28 条。只有普通主检出开工才按第 29 条执行 [repo_guard.py](scripts/repo_guard.py) 的 fix，提交后检查推送。
 
@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| [AGENTS.md](AGENTS.md) | 第 0–47 条通用短入口与必读时点。同步标记名为 common-agents |
+| [AGENTS.md](AGENTS.md) | 第 0–48 条通用短入口与必读时点。同步标记名为 common-agents |
 | [rules/](rules/) | 按两位条号编号的完整细则，另有 [规则参考](rules/reference.md) 与 [Claude Code 专节](rules/claude/) |
 | [CLAUDE.md](CLAUDE.md) | Claude Code 短入口，只导入一次项目的 AGENTS.md。同步标记名为 common-claude |
 | [`greatlakes.md`](greatlakes.md) | **正本 3**：GreatLakes Slurm 提交规约通用部分（认证 / 占位 job 与资源约束 / 路径 / venv / ControlMaster 流程 / Okta / 占位 job 与运行器骨架 / job array / PENDING 读法 / 放行制度 / 算力使用规则）。通用块 = H1 标题之后到文末，标记名 `common-greatlakes` |
@@ -51,6 +51,8 @@
 | [`docs/codex-ssh-update.md`](docs/codex-ssh-update.md) | Codex SSH App 更新、常驻后端切换及桌面模型菜单验证记录（2026-10-01） |
 | [`docs/subagent-claude-vs-codex.md`](docs/subagent-claude-vs-codex.md) | Claude Code 与 Codex 统一角色政策、各自 Harness 生命周期及带日期官方依据／历史实测对照（2026-10-10 规则修订，非新实测） |
 | [`docs/1206-guard-scope-experiment/`](docs/1206-guard-scope-experiment/) | `AGENTS.md` 第 41 条的对照试验归档（2026-12-06）：同一份审查材料加不加范围声明时 Sol 的 finding 数对照，提示词、报告与调用清单 |
+| [`docs/diagram-exemplar/`](docs/diagram-exemplar/) | `AGENTS.md` 第 48 条的讲解用图范例与反例（2026-12-28）：一张用户确认的完整流程图、一张次一级参照、两张被否定的简化图 |
+| [`docs/1228-diagram-rule-review/`](docs/1228-diagram-rule-review/) | 第 48 条两轮文档双审的提示词与 Sol 报告（2026-12-28） |
 | [`codex/aspen/agents/`](codex/aspen/agents/) | Aspen 六角色配置文件：`default` 与 `explorer` 绑定 `gpt-6-luna`／`high`（不写 `agent_type` 即落 Luna），planner、reviewer、tester、worker 四个 Sol 角色绑定 `gpt-6.2-sol`，只供手动写 `agent_type` 调用；型号不能被 `model` 参数覆盖（第 26 条，2026-12-17） |
 
 ## 来源锚定
